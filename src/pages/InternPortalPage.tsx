@@ -30,7 +30,8 @@ import { useBootstrapStore } from "@/store/bootstrapStore";
 import { confirmDialog } from "@/utils/appDialog";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo } from "@/utils/date";
-import { markInternDevice } from "@/utils/internDevice";
+import { clearInternDevice, markInternDevice } from "@/utils/internDevice";
+import { addOwnWorkspaceId } from "@/services/authService";
 
 /**
  * Кабинет стажёра — `/intern` (14.11.2026, раздел «Стажёры»).
@@ -231,7 +232,7 @@ function SignedIn({ uid, email, pendingCode, clearCode }: { uid: string; email: 
           <GraduationCap className="h-5 w-5 shrink-0 text-primary" aria-hidden />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">Кабинет стажёра{seat?.workspaceName ? ` · ${seat.workspaceName}` : ""}</p>
-            <p className="truncate text-[11px] text-muted-foreground">{seat ? seat.name : email}</p>
+            <p className="truncate text-[11px] text-muted-foreground">{seat ? seat.nick || seat.name : email}</p>
           </div>
           <Button
             variant="ghost"
@@ -269,6 +270,8 @@ function SignedIn({ uid, email, pendingCode, clearCode }: { uid: string; email: 
           >
             {me.message}
           </Alert>
+        ) : !seat && seats.some((s) => s.promoted) ? (
+          <PromotedBox uid={uid} seat={seats.find((s) => s.promoted)!} />
         ) : !seat ? (
           <JoinBox
             email={email}
@@ -297,10 +300,62 @@ function SignedIn({ uid, email, pendingCode, clearCode }: { uid: string; email: 
                 ))}
               </div>
             ) : null}
-            <Cabinet seat={seat} onChanged={load} />
+            {seat.approved ? (
+              <Cabinet seat={seat} onChanged={load} />
+            ) : (
+              <>
+                <section className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/[0.06] p-4">
+                  <Clock className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden />
+                  <div>
+                    <p className="font-semibold">Ждём подтверждения ответственного</p>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      Ответственный проверит, что это вы, и даст вам ник. После этого здесь появится первое задание — страница обновится
+                      сама. Пока можно прочитать общие инструкции.
+                    </p>
+                  </div>
+                </section>
+                <GeneralBlock text={seat.general} updatedAt={seat.generalUpdatedAt} />
+              </>
+            )}
           </>
         )}
       </main>
+    </div>
+  );
+}
+
+/** Стажёра взяли в команду — один шаг до рабочего кабинета. */
+function PromotedBox({ uid, seat }: { uid: string; seat: InternSeat }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="mx-auto mt-6 flex w-full max-w-sm flex-col gap-3 rounded-xl border border-success/40 bg-card p-5">
+      <CheckCircle2 className="h-8 w-8 text-success" aria-hidden />
+      <div>
+        <h1 className="text-lg font-semibold">Вас взяли в команду!</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Стажировка пройдена. Теперь вы «Технарь»{seat.nick ? ` с ником «${seat.nick}»` : ""}
+          {seat.workspaceName ? ` в ${seat.workspaceName}` : ""}: вам открыты заказы. В рабочем кабинете нажмите «Новый стол» — это ваш
+          рабочий стол.
+        </p>
+      </div>
+      <Button
+        className="min-h-11"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await addOwnWorkspaceId(uid, seat.workspaceId);
+            clearInternDevice();
+            window.location.assign("/");
+          } catch {
+            toast.error("Не удалось открыть рабочий кабинет — попробуйте ещё раз");
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+        Открыть рабочий кабинет
+      </Button>
     </div>
   );
 }

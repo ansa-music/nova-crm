@@ -1,5 +1,6 @@
-import { Fragment } from "react";
-import { Check } from "lucide-react";
+import { Fragment, useState } from "react";
+import { toast } from "sonner";
+import { Check, Copy } from "lucide-react";
 import { INTERN_STAGES, openTaskOf, stageScore, type InternStage, type InternTask } from "@/services/internService";
 import { cn } from "@/utils/cn";
 
@@ -21,15 +22,97 @@ function linkify(line: string) {
   );
 }
 
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* ниже — запасной путь */
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Готовый промпт: рамка моноширинным шрифтом и одна кнопка «Копировать». */
+function PromptBlock({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="my-1.5 overflow-hidden rounded-lg border border-primary/30 bg-muted/50">
+      <div className="flex items-center justify-between gap-2 border-b border-primary/20 px-2.5 py-1">
+        <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Промпт</span>
+        <button
+          type="button"
+          className={cn(
+            "inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[12px] font-medium transition-colors",
+            copied ? "text-success" : "text-primary hover:bg-primary/10"
+          )}
+          onClick={async () => {
+            if (await copyToClipboard(text)) {
+              setCopied(true);
+              toast.success("Промпт скопирован");
+              window.setTimeout(() => setCopied(false), 1800);
+            } else {
+              toast.error("Не удалось скопировать — выделите текст вручную");
+            }
+          }}
+        >
+          {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
+          {copied ? "Скопировано" : "Копировать"}
+        </button>
+      </div>
+      <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words px-2.5 py-2 font-mono text-[12px] leading-5 text-foreground">{text}</pre>
+    </div>
+  );
+}
+
+type TextBlock = { kind: "line"; text: string } | { kind: "prompt"; text: string };
+
+function splitBlocks(text: string): TextBlock[] {
+  const out: TextBlock[] = [];
+  let fence: string[] | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^```/.test(line.trim())) {
+      if (fence) {
+        out.push({ kind: "prompt", text: fence.join("\n").trim() });
+        fence = null;
+      } else {
+        fence = [];
+      }
+      continue;
+    }
+    if (fence) fence.push(line);
+    else out.push({ kind: "line", text: line });
+  }
+  // Незакрытый блок — всё равно показываем как промпт, текст не теряется.
+  if (fence) out.push({ kind: "prompt", text: fence.join("\n").trim() });
+  return out;
+}
+
 /**
  * Текст как написан (переносы строк), ссылки — кликабельны. Строка с «## » —
- * заголовок раздела (длинные памятки и сценарии читаются по разделам).
+ * заголовок раздела (длинные памятки и сценарии читаются по разделам), текст
+ * между строками ``` — готовый промпт с кнопкой «Копировать».
  */
 export function InternText({ text, className }: { text: string; className?: string }) {
-  const lines = text.split(/\r?\n/);
+  const blocks = splitBlocks(text);
   return (
     <div className={cn("whitespace-pre-wrap break-words text-sm leading-6", className)}>
-      {lines.map((line, i) => {
+      {blocks.map((block, i) => {
+        if (block.kind === "prompt") return block.text ? <PromptBlock key={i} text={block.text} /> : null;
+        const line = block.text;
         const heading = /^#{1,3}\s+(.*)$/.exec(line);
         if (heading) {
           return (

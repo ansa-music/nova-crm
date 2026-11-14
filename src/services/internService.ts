@@ -11,18 +11,19 @@ import { isSbMissingError } from "@/services/sb/sbCollections";
  * единого чтения Firestore. Ведут отдел ответственный (назначает Owner) и Owner:
  * страница `/interns`.
  *
- * Задания идут по очереди: База → Премка → Ультима → Эконом. У стажёра одно
+ * Задания идут по очереди: Эконом → База → Премка → Ультима. У стажёра одно
  * открытое задание; он отмечает «Я закончил» — ответственному уведомление
  * (пишет база, `kind: "intern"`); тот ставит 1–10 или возвращает на доработку.
  */
 
 export type InternStage = "base" | "premium" | "ultima" | "econom";
 
+/** Порядок этапов = порядок стажировки (просьба 14.11.2026: «эконом — база — премка — ультима»). */
 export const INTERN_STAGES: ReadonlyArray<{ key: InternStage; label: string }> = [
+  { key: "econom", label: "Эконом" },
   { key: "base", label: "База" },
   { key: "premium", label: "Премка" },
   { key: "ultima", label: "Ультима" },
-  { key: "econom", label: "Эконом" },
 ];
 
 export function stageLabel(stage: InternStage): string {
@@ -55,6 +56,8 @@ export interface InternTask {
 export interface Intern {
   id: string;
   name: string;
+  /** Ник, который дали при подтверждении входа; с ним стажёра берут в команду. */
+  nick: string | null;
   code: string;
   uid: string | null;
   accountEmail: string | null;
@@ -62,6 +65,10 @@ export interface Intern {
   archived: boolean;
   createdAt: number;
   joinedAt: number | null;
+  /** Вход подтверждён (ответственный или Owner дал ник). */
+  approvedAt: number | null;
+  /** Взят в команду — стал участником компании («Технарь»). */
+  promotedAt: number | null;
   lastSeenAt: number | null;
   tasks: InternTask[];
 }
@@ -158,6 +165,7 @@ export function parseIntern(v: unknown): Intern | null {
   return {
     id: o.id,
     name: str(o.name),
+    nick: strOrNull(o.nick),
     code: str(o.code),
     uid: strOrNull(o.uid),
     accountEmail: strOrNull(o.accountEmail),
@@ -165,9 +173,16 @@ export function parseIntern(v: unknown): Intern | null {
     archived: o.archived === true,
     createdAt: numOrNull(o.createdAt) ?? 0,
     joinedAt: numOrNull(o.joinedAt),
+    approvedAt: numOrNull(o.approvedAt),
+    promotedAt: numOrNull(o.promotedAt),
     lastSeenAt: numOrNull(o.lastSeenAt),
     tasks: parseTasks(o.tasks),
   };
+}
+
+/** Как показывать стажёра: ник, иначе имя. */
+export function internLabel(intern: Pick<Intern, "name" | "nick">): string {
+  return intern.nick?.trim() || intern.name;
 }
 
 export function parseStageNotes(v: unknown): InternStageNotes {
@@ -237,10 +252,12 @@ export function averageScore(tasks: readonly InternTask[]): number | null {
   return Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10;
 }
 
-export type InternState = "archived" | "invited" | "review" | "returned" | "working" | "waiting" | "done";
+export type InternState = "promoted" | "archived" | "invited" | "confirm" | "review" | "returned" | "working" | "waiting" | "done";
 
 export function internStateOf(intern: Intern): InternState {
+  if (intern.promotedAt) return "promoted";
   if (intern.archived) return "archived";
+  if (intern.uid && !intern.approvedAt) return "confirm";
   const open = openTaskOf(intern.tasks);
   if (open?.status === "submitted") return "review";
   if (open) return open.returns > 0 ? "returned" : "working";
@@ -249,7 +266,9 @@ export function internStateOf(intern: Intern): InternState {
 }
 
 export const INTERN_STATE_LABEL: Record<InternState, string> = {
+  promoted: "В команде",
   archived: "В архиве",
+  confirm: "Ждёт подтверждения",
   invited: "Не вошёл",
   review: "На проверке",
   returned: "На доработке",
@@ -260,13 +279,15 @@ export const INTERN_STATE_LABEL: Record<InternState, string> = {
 
 /** Порядок списка: сначала то, что ждёт ответственного. */
 const STATE_ORDER: Record<InternState, number> = {
-  review: 0,
-  waiting: 1,
-  invited: 2,
-  returned: 3,
-  working: 4,
-  done: 5,
-  archived: 6,
+  confirm: 0,
+  review: 1,
+  waiting: 2,
+  invited: 3,
+  returned: 4,
+  working: 5,
+  done: 6,
+  archived: 7,
+  promoted: 8,
 };
 
 export function sortInterns(list: readonly Intern[]): Intern[] {
@@ -320,6 +341,20 @@ export function internErrorText(error: { code?: string; message?: string }, fall
   if (msg.includes("not staff")) return "Это может только ответственный за стажёров или Owner.";
   if (msg.includes("mentor not a member")) return "Ответственным можно назначить только участника компании.";
   if (msg.includes("name required")) return "Впишите имя.";
+  if (msg.includes("nick taken by intern")) return "Такой ник уже у другого стажёра.";
+  if (msg.includes("nick taken:")) {
+    const who = msg.split("nick taken:")[1]?.trim();
+    return `Ник уже закреплён за участником${who ? ` (${who})` : ""} — смените стажёру ник.`;
+  }
+  if (msg.includes("nick required")) return "Впишите ник.";
+  if (msg.includes("nick too long")) return "Ник — до 32 знаков.";
+  if (msg.includes("not approved")) return "Сначала подтвердите вход стажёра и дайте ник.";
+  if (msg.includes("not joined")) return "Стажёр ещё не вошёл по приглашению.";
+  if (msg.includes("already promoted")) return "Стажёр уже в команде.";
+  if (msg.includes("already member")) return "Этот аккаунт уже участник компании.";
+  if (msg.includes("no seats")) return "Нет свободных мест в компании — попросите Nova увеличить предел.";
+  if (msg.includes("members not in supabase"))
+    return "Участники компании ещё не перенесены в Supabase — возьмите стажёра через заявку на «Пользователях».";
   if (msg.includes("scenario required")) return "Впишите сценарий.";
   if (msg.includes("title required")) return "Впишите название.";
   if (msg.includes("too many templates")) return "В библиотеке уже 300 заданий — удалите ненужные.";
@@ -526,6 +561,37 @@ export async function deleteInternTemplate(ws: string, id: string) {
   afterStaffWrite(ws);
 }
 
+export async function approveIntern(ws: string, id: string, nick: string) {
+  await rpc("intern_approve", { p_workspace: ws, p_id: id, p_nick: nick }, "Не удалось подтвердить вход", () => null);
+  afterStaffWrite(ws);
+}
+
+/**
+ * «Взять в команду»: стажёр становится участником компании («Технарь», его
+ * ник). Запись участника и копию прав делает база; тень участника в
+ * Firestore — следом, best-effort (её пишет руководство; у ответственного-
+ * технаря правила не пустят — тогда тень допишет сессия Owner при сверке).
+ */
+export async function promoteIntern(ws: string, id: string): Promise<{ uid: string; nickLabel: string | null }> {
+  const res = await rpc("intern_promote", { p_workspace: ws, p_id: id }, "Не удалось взять в команду", (data) => {
+    const o = asObject(data);
+    return { uid: str(o.uid), nickLabel: strOrNull(o.nickLabel) };
+  });
+  afterStaffWrite(ws);
+  if (res.uid) {
+    void (async () => {
+      try {
+        const { fetchCoreMember, shadowMemberSet } = await import("@/services/coreStore");
+        const member = await fetchCoreMember(ws, res.uid);
+        if (member) await shadowMemberSet(ws, res.uid, member as unknown as Record<string, unknown>);
+      } catch {
+        /* нет прав на тень — допишет сессия Owner */
+      }
+    })();
+  }
+  return res;
+}
+
 export async function giveInternTask(ws: string, internId: string, stage: InternStage, scenario: string, instructions: string) {
   await rpc(
     "intern_give",
@@ -708,7 +774,12 @@ export interface InternSeat {
   workspaceName: string;
   internId: string;
   name: string;
+  nick: string | null;
   archived: boolean;
+  /** Вход подтверждён — можно получать задания. */
+  approved: boolean;
+  /** Взят в команду — пора в рабочий кабинет. */
+  promoted: boolean;
   joinedAt: number | null;
   general: string;
   generalUpdatedAt: number | null;
@@ -727,7 +798,10 @@ export function parseInternMe(data: unknown): InternSeat[] {
       workspaceName: str(s.workspaceName),
       internId: s.internId,
       name: str(s.name),
+      nick: strOrNull(s.nick),
       archived: s.archived === true,
+      approved: s.approved === true,
+      promoted: s.promoted === true,
       joinedAt: numOrNull(s.joinedAt),
       general: str(s.general),
       generalUpdatedAt: numOrNull(s.generalUpdatedAt),

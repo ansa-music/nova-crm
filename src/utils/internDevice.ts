@@ -14,6 +14,15 @@ export function markInternDevice() {
   }
 }
 
+/** Стажёра взяли в команду — дальше он обычный участник, кабинет не нужен. */
+export function clearInternDevice() {
+  try {
+    window.localStorage.removeItem(INTERN_DEVICE_KEY);
+  } catch {
+    /* не страшно */
+  }
+}
+
 export function isInternDevice(): boolean {
   try {
     return window.localStorage.getItem(INTERN_DEVICE_KEY) === "1";

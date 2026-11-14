@@ -123,6 +123,24 @@ select tst.expect('чужой код уже занят',
 select tst.expect('второй код тем же аккаунтом в той же компании — отказ',
   tst.val('IX1', format($q$select intern_join(%L)->>'reason'$q$, tst.code('Боря'))), 'already intern');
 select tst.run('IX2', format($q$select intern_join(%L)$q$, tst.code('Боря')));
+
+-- Подтверждение входа и ник (20261056).
+select tst.expect('без подтверждения задание не выдать',
+  tst.try('IM', format($q$select intern_give('WIN', %L, 'base', 'С', '')$q$, tst.intern('Аня'))), 'error');
+select tst.expect('стажёр без подтверждения заданий не видит',
+  tst.val('IX1', $q$select (intern_me()->'interns'->0->>'approved') || ':' || jsonb_array_length(intern_me()->'interns'->0->'tasks')$q$), 'false:0');
+select tst.expect('меню: ждут подтверждения 2', tst.val('IM', $q$select intern_nav('WIN')->>'waiting'$q$), '2');
+select tst.expect('технарь не подтверждает', tst.try('IT', format($q$select intern_approve('WIN', %L, 'Аня')$q$, tst.intern('Аня'))), 'error');
+select tst.expect('стажёр не подтверждает себя', tst.try('IX1', format($q$select intern_approve('WIN', %L, 'Аня')$q$, tst.intern('Аня'))), 'error');
+select tst.expect('пустой ник — отказ', tst.try('IM', format($q$select intern_approve('WIN', %L, '  ')$q$, tst.intern('Аня'))), 'error');
+select tst.expect('ник длиннее 32 — отказ', tst.try('IM', format($q$select intern_approve('WIN', %L, %L)$q$, tst.intern('Аня'), repeat('я', 33))), 'error');
+select tst.run('IM', format($q$select intern_approve('WIN', %L, 'Аня-стажёр')$q$, tst.intern('Аня')));
+select tst.expect('ник стажёра не повторяется (без учёта регистра)',
+  tst.try('IO', format($q$select intern_approve('WIN', %L, 'аня-СТАЖЁР')$q$, tst.intern('Боря'))), 'error');
+select tst.run('IO', format($q$select intern_approve('WIN', %L, 'Боря-стажёр')$q$, tst.intern('Боря')));
+select tst.expect('стажёр видит подтверждение и ник',
+  tst.val('IX1', $q$select (intern_me()->'interns'->0->>'approved') || ':' || (intern_me()->'interns'->0->>'nick')$q$), 'true:Аня-стажёр');
+select tst.expect('меню: подтверждённые не ждут', tst.val('IM', $q$select intern_nav('WIN')->>'waiting'$q$), '0');
 select tst.expect('стажёр не стал участником компании',
   (select count(*)::text from public.rows_members where uid in ('IX1', 'IX2')), '0');
 select tst.expect('стажёр не видит страницу стажёров', tst.try('IX1', $q$select intern_staff_state('WIN')$q$), 'error');
@@ -249,9 +267,61 @@ select tst.expect('новый код — аккаунт отвязан', (select
 select tst.expect('старый код больше не действует',
   tst.val('IX1', format($q$select intern_join(%L)->>'reason'$q$, (select c from old_code))), 'bad code');
 select tst.expect('новый код пускает', tst.val('IX1', format($q$select intern_join(%L)->>'ok'$q$, tst.code('Анна'))), 'true');
+select tst.expect('после нового кода — снова ждёт подтверждения',
+  tst.val('IX1', $q$select intern_me()->'interns'->0->>'approved'$q$), 'false');
+select tst.run('IO', format($q$select intern_approve('WIN', %L, 'Анна-стажёр')$q$, tst.intern('Анна')));
 select tst.expect('история заданий сохранилась',
   tst.val('IX1', $q$select jsonb_array_length(intern_me()->'interns'->0->'tasks')::text$q$), '2');
 select tst.expect('неизвестное действие — отказ', tst.try('IO', format($q$select intern_manage('WIN', %L, 'drop')$q$, tst.intern('Анна'))), 'error');
+
+-- ---------------------------------------------------------------------
+-- «Взять в команду» (20261056).
+-- ---------------------------------------------------------------------
+-- Как у core_approve_join: участников пишет только живое хранилище компании.
+update public.rows_workspaces set live = true where workspace_id in ('WIN', 'WIN2');
+insert into public.core_docs (workspace_id, kind, parent_id, id, data) values
+  ('WIN', 'meta', '', 'imported_member', '{}'::jsonb),
+  ('WIN', 'workspace', '', 'WIN', '{"techNickOptions":[{"value":"opt_gena","label":"Гена","color":"0 0% 50%"}]}'::jsonb),
+  ('WIN', 'member', '', 'IT', '{"uid":"IT","role":"manager","status":"active","techNick":"Гена","techNickValue":"opt_gena"}'::jsonb)
+on conflict do nothing;
+select tst.run('IO', $q$select intern_add('WIN', 'Вера')$q$);
+select tst.run('IX4', format($q$select intern_join(%L)$q$, tst.code('Вера')));
+select tst.expect('без подтверждения в команду не взять', tst.try('IT', format($q$select intern_promote('WIN', %L)$q$, tst.intern('Вера'))), 'error');
+select tst.run('IT', format($q$select intern_approve('WIN', %L, 'Вера')$q$, tst.intern('Вера')));
+select tst.expect('бывший ответственный не берёт в команду', tst.try('IM', format($q$select intern_promote('WIN', %L)$q$, tst.intern('Вера'))), 'error');
+select tst.expect('стажёр не берёт себя в команду', tst.try('IX4', format($q$select intern_promote('WIN', %L)$q$, tst.intern('Вера'))), 'error');
+select tst.expect('Тимлид без назначения не берёт', tst.try('ITL', format($q$select intern_promote('WIN', %L)$q$, tst.intern('Вера'))), 'error');
+select tst.expect('ответственный берёт в команду',
+  tst.val_mail('IT', format($q$select intern_promote('WIN', %L)->>'nickLabel'$q$, tst.intern('Вера'))), 'Вера');
+select tst.expect('участник: роль Технарь и его ник',
+  (select (data->>'role') || ':' || (data->>'techNick') from public.core_docs where workspace_id = 'WIN' and kind = 'member' and id = 'IX4' and not deleted),
+  'manager:Вера');
+select tst.expect('копия прав rows_members — Технарь', (select role from public.rows_members where workspace_id = 'WIN' and uid = 'IX4'), 'manager');
+select tst.expect('ник добавлен в список ников технарей',
+  (select count(*)::text from public.core_docs w, jsonb_array_elements(w.data->'techNickOptions') o
+   where w.workspace_id = 'WIN' and w.kind = 'workspace' and w.id = 'WIN' and o->>'label' = 'Вера'), '1');
+select tst.expect('старый ник в списке не потерян',
+  (select count(*)::text from public.core_docs w, jsonb_array_elements(w.data->'techNickOptions') o
+   where w.workspace_id = 'WIN' and w.kind = 'workspace' and w.id = 'WIN' and o->>'label' = 'Гена'), '1');
+select tst.expect('кабинет: взят в команду', tst.val('IX4', $q$select intern_me()->'interns'->0->>'promoted'$q$), 'true');
+select tst.expect('Owner получил уведомление «взят в команду»', tst.notes('IO', 'Стажёр взят%'), '1');
+select tst.expect('второй раз — отказ', tst.try('IT', format($q$select intern_promote('WIN', %L)$q$, tst.intern('Вера'))), 'error');
+select tst.expect('взятого в команду не вернуть из архива', tst.try('IO', format($q$select intern_manage('WIN', %L, 'restore')$q$, tst.intern('Вера'))), 'error');
+select tst.expect('новый участник — участник по правам', tst.val('IX4', $q$select public.rows_is_member('WIN')::text$q$), 'true');
+-- Ник уже закреплён за участником.
+select tst.run('IO', $q$select intern_add('WIN', 'Гена-стажёр')$q$);
+select tst.run('IX5', format($q$select intern_join(%L)$q$, tst.code('Гена-стажёр')));
+select tst.run('IO', format($q$select intern_approve('WIN', %L, 'гена')$q$, tst.intern('Гена-стажёр')));
+select tst.expect('ник занят участником — в команду не взять',
+  tst.try('IO', format($q$select intern_promote('WIN', %L)$q$, tst.intern('Гена-стажёр'))), 'error');
+select tst.expect('после отказа участник не создан',
+  (select count(*)::text from public.core_docs where workspace_id = 'WIN' and kind = 'member' and id = 'IX5'), '0');
+-- Участники компании ещё в Firestore — честный отказ.
+select tst.run('IO2', $q$select intern_add('WIN2', 'Дима')$q$);
+select tst.run('IX6', format($q$select intern_join(%L)$q$, (select code from public.interns where workspace_id = 'WIN2' and name = 'Дима')));
+select tst.run('IO2', format($q$select intern_approve('WIN2', %L, 'Дима')$q$, (select id from public.interns where workspace_id = 'WIN2' and name = 'Дима')));
+select tst.expect('участники не в Supabase — отказ',
+  tst.try('IO2', format($q$select intern_promote('WIN2', %L)$q$, (select id from public.interns where workspace_id = 'WIN2' and name = 'Дима'))), 'error');
 
 -- ---------------------------------------------------------------------
 -- Инструкции этапов и библиотека заданий.
@@ -311,8 +381,11 @@ select tst.expect('приостановлена: кабинет читается
 update public.rows_workspaces set status = 'active' where workspace_id = 'WIN';
 
 \ir ../migrations/20261055_interns.sql
+\ir ../migrations/20261056_interns_nick_promote.sql
 select tst.expect('после повторного наката данные на месте',
-  tst.val('IO', $q$select jsonb_array_length(intern_staff_state('WIN')->'interns')::text$q$), '2');
+  tst.val('IO', $q$select jsonb_array_length(intern_staff_state('WIN')->'interns')::text$q$), '4');
+select tst.expect('после повторного наката ник и подтверждение на месте',
+  (select nick || ':' || (approved_at is not null)::text from public.interns where workspace_id = 'WIN' and name = 'Анна'), 'Анна-стажёр:true');
 
 -- ---------------------------------------------------------------------
 select case when ok then '  OK  ' else 'FAIL  ' end || label || case when ok then '' else '  → ' || got end

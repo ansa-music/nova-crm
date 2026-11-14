@@ -35,6 +35,9 @@ import {
   INTERN_STAGES,
   INTERN_STATE_LABEL,
   addIntern,
+  approveIntern,
+  internLabel,
+  promoteIntern,
   deleteInternTemplate,
   saveInternStageNote,
   saveInternTemplate,
@@ -84,6 +87,8 @@ import { roleLabel, type WorkspaceMember } from "@/types";
 type Tab = "list" | "library" | "general";
 
 const STATE_TONE: Record<InternState, string> = {
+  confirm: "border-warning/40 bg-warning/[0.12] text-warning",
+  promoted: "border-success/40 bg-success/[0.12] text-success",
   review: "border-warning/40 bg-warning/[0.12] text-warning",
   waiting: "border-primary/40 bg-primary/[0.10] text-primary",
   invited: "border-border text-muted-foreground",
@@ -145,7 +150,7 @@ export default function InternsPage() {
       className="mb-0"
       eyebrow="Команда"
       title="Стажёры"
-      description="Задания по очереди: База → Премка → Ультима → Эконом. Стажёр жмёт «Я закончил» — вам приходит уведомление, вы ставите оценку от 1 до 10."
+      description="Задания по очереди: Эконом → База → Премка → Ультима. Стажёр жмёт «Я закончил» — вам приходит уведомление, вы ставите оценку от 1 до 10."
       actions={
         data && tab === "list" ? (
           <Button size="sm" className="min-h-11 sm:min-h-9" onClick={() => setAdding(true)} disabled={adding}>
@@ -443,7 +448,7 @@ function Summary({ interns }: { interns: Intern[] }) {
   const scores: number[] = [];
   for (const intern of interns) {
     const s = internStateOf(intern);
-    if (s === "review") counts.review++;
+    if (s === "review" || s === "confirm") counts.review++;
     else if (s === "waiting") counts.waiting++;
     else if (s === "working" || s === "returned") counts.working++;
     else if (s === "invited") counts.invited++;
@@ -452,7 +457,7 @@ function Summary({ interns }: { interns: Intern[] }) {
   if (!interns.length) return null;
   const avg = scores.length ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10 : null;
   const cells: Array<{ label: string; value: string; tone?: string }> = [
-    { label: "На проверке", value: String(counts.review), tone: counts.review ? "text-warning" : undefined },
+    { label: "Ждут вас", value: String(counts.review), tone: counts.review ? "text-warning" : undefined },
     { label: "Ждут задание", value: String(counts.waiting), tone: counts.waiting ? "text-primary" : undefined },
     { label: "В работе", value: String(counts.working) },
     { label: "Средний балл", value: avg === null ? "—" : String(avg) },
@@ -558,6 +563,7 @@ function stateMeta(intern: Intern, state: InternState): string {
     return `${stageLabel(open.stage)} · ${durationLabel(now - (open.returnedAt ?? open.issuedAt))}`;
   }
   if (state === "invited") return `добавлен ${timeAgo(intern.createdAt)}`;
+  if (state === "confirm") return `вошёл ${intern.joinedAt ? timeAgo(intern.joinedAt) : ""} · ${intern.accountEmail ?? intern.accountName ?? "аккаунт"}`;
   if (intern.lastSeenAt) return `был в сети ${timeAgo(intern.lastSeenAt)}`;
   return "";
 }
@@ -593,7 +599,15 @@ function InternCard({
   const avg = averageScore(intern.tasks);
   const meta = stateMeta(intern, state);
   const primary =
-    state === "review" ? "Проверить" : state === "waiting" || state === "done" ? "Выдать задание" : state === "invited" ? "Приглашение" : null;
+    state === "confirm"
+      ? "Подтвердить и дать ник"
+      : state === "review"
+        ? "Проверить"
+        : state === "waiting" || state === "done"
+          ? "Выдать задание"
+          : state === "invited"
+            ? "Приглашение"
+            : null;
 
   return (
     <article
@@ -601,7 +615,7 @@ function InternCard({
       id={`intern-${intern.id}`}
       className={cn(
         "scroll-mt-20 rounded-xl border bg-card transition-colors",
-        state === "review" ? "border-warning/50" : open ? "border-primary/40" : "border-border"
+        state === "review" || state === "confirm" ? "border-warning/50" : open ? "border-primary/40" : "border-border"
       )}
     >
       <div
@@ -622,7 +636,10 @@ function InternCard({
           <MemberAvatar id={intern.id} name={intern.name} className="h-9 w-9" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="truncate font-medium">{intern.name}</span>
+              <span className="truncate font-medium">{internLabel(intern)}</span>
+              {intern.nick && intern.nick !== intern.name ? (
+                <span className="truncate text-[12px] text-muted-foreground">{intern.name}</span>
+              ) : null}
               <span className={cn("inline-flex h-6 items-center rounded-md border px-1.5 text-[11px] font-medium", STATE_TONE[state])}>
                 {INTERN_STATE_LABEL[state]}
               </span>
@@ -656,6 +673,7 @@ function InternCard({
       {open ? (
         <div className="flex flex-col gap-3 border-t border-border p-3">
           {state === "invited" ? <InviteBox intern={intern} /> : null}
+          {state === "confirm" ? <ApproveForm ws={ws} intern={intern} /> : null}
           {task ? <TaskView task={task} /> : null}
           {state === "review" && task ? <ReviewForm ws={ws} intern={intern} task={task} /> : null}
           {(state === "working" || state === "returned") && task ? (
@@ -687,10 +705,92 @@ function InternCard({
           ) : null}
           {(state === "waiting" || state === "done") ? <GiveForm ws={ws} intern={intern} lastByStage={lastByStage} templates={templates} /> : null}
           <History intern={intern} byUid={byUid} />
+          {intern.approvedAt && state !== "confirm" ? <PromoteBox ws={ws} intern={intern} /> : null}
           <ManageRow ws={ws} intern={intern} />
         </div>
       ) : null}
     </article>
+  );
+}
+
+/** Подтвердить вход и дать ник — без этого задания не выдаются. */
+function ApproveForm({ ws, intern }: { ws: string; intern: Intern }) {
+  const [nick, setNick] = useState(intern.nick ?? "");
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/[0.05] p-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!nick.trim() || busy) return;
+        setBusy(true);
+        try {
+          await approveIntern(ws, intern.id, nick);
+          toast.success(`Вход подтверждён: ${nick.trim()}`);
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : "Не удалось подтвердить");
+          setBusy(false);
+        }
+      }}
+    >
+      <p className="text-sm">
+        По приглашению вошёл аккаунт <span className="font-medium">{intern.accountEmail ?? intern.accountName ?? "без почты"}</span>.
+        Если это {intern.name} — дайте ник и подтвердите. Не тот человек — «⋯ → Новый код».
+      </p>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Input
+          value={nick}
+          onChange={(e) => setNick(e.target.value)}
+          placeholder="Ник стажёра (с ним его потом возьмут в команду)"
+          maxLength={32}
+          className="min-h-11 sm:min-h-9 sm:flex-1"
+          aria-label="Ник стажёра"
+        />
+        <Button type="submit" className="min-h-11 sm:min-h-9" disabled={!nick.trim() || busy}>
+          <Check className="h-4 w-4" />
+          Подтвердить вход
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** «Взять в команду»: участник компании, роль «Технарь», ник стажёра. */
+function PromoteBox({ ws, intern }: { ws: string; intern: Intern }) {
+  const [busy, setBusy] = useState(false);
+  const label = internLabel(intern);
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-success/30 bg-success/[0.05] px-3 py-2">
+      <p className="min-w-0 flex-1 text-[12px] text-muted-foreground">
+        Всё хорошо? Возьмите стажёра в команду: он станет «Технарём» с ником «{label}», откроет свой стол и получит доступ к заказам.
+      </p>
+      <Button
+        variant="outline"
+        size="sm"
+        className="min-h-11 border-success/40 text-success sm:min-h-9"
+        disabled={busy}
+        onClick={async () => {
+          const ok = await confirmDialog({
+            title: `Взять ${label} в команду?`,
+            description:
+              `Стажёр станет участником компании: роль «Технарь», ник «${label}», доступ к заказам. Свой стол он откроет сам кнопкой «Новый стол». Стажировка закроется (открытое задание отменится), запись уйдёт в архив с пометкой «В команде».`,
+            confirmLabel: "Взять в команду",
+          });
+          if (!ok) return;
+          setBusy(true);
+          try {
+            const res = await promoteIntern(ws, intern.id);
+            toast.success(`${res.nickLabel ?? label} теперь в команде — роль «Технарь»`);
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : "Не удалось взять в команду");
+            setBusy(false);
+          }
+        }}
+      >
+        <UserCog className="h-4 w-4" />
+        Взять в команду
+      </Button>
+    </div>
   );
 }
 
@@ -866,7 +966,7 @@ function GiveForm({
   templates: InternTemplate[];
 }) {
   const suggested = nextStage(intern.tasks);
-  const [stage, setStage] = useState<InternStage>(suggested ?? "base");
+  const [stage, setStage] = useState<InternStage>(suggested ?? INTERN_STAGES[0].key);
   const [scenario, setScenario] = useState("");
   const [instructions, setInstructions] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
@@ -1060,6 +1160,23 @@ function ManageRow({ ws, intern }: { ws: string; intern: Intern }) {
             <Pencil className="h-4 w-4" />
             Переименовать
           </DropdownMenuItem>
+          {intern.approvedAt ? (
+            <DropdownMenuItem
+              onSelect={async () => {
+                const nick = await promptDialog({ title: "Ник стажёра", defaultValue: intern.nick ?? "", maxLength: 32, confirmLabel: "Сохранить" });
+                if (!nick || !nick.trim() || nick.trim() === intern.nick) return;
+                try {
+                  await approveIntern(ws, intern.id, nick);
+                  toast.success("Ник изменён");
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : "Не удалось");
+                }
+              }}
+            >
+              <Pencil className="h-4 w-4" />
+              Сменить ник
+            </DropdownMenuItem>
+          ) : null}
           {intern.uid ? (
             <DropdownMenuItem
               onSelect={async () => {
@@ -1112,11 +1229,18 @@ function ArchivedRow({ ws, intern }: { ws: string; intern: Intern }) {
     <div className="flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
       <MemberAvatar id={intern.id} name={intern.name} className="h-7 w-7 opacity-70" />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm text-muted-foreground">{intern.name}</p>
+        <p className="truncate text-sm text-muted-foreground">
+          {internLabel(intern)}
+          {intern.promotedAt ? (
+            <span className="ml-2 inline-flex h-5 items-center rounded border border-success/40 bg-success/[0.12] px-1.5 text-[10px] font-medium text-success">
+              В команде
+            </span>
+          ) : null}
+        </p>
         <StageTrack tasks={intern.tasks} size="sm" />
       </div>
       {avg !== null ? <span className="font-mono text-sm tabular-nums text-muted-foreground">{avg}</span> : null}
-      <Button
+      {intern.promotedAt ? null : <Button
         variant="ghost"
         size="sm"
         onClick={async () => {
@@ -1130,7 +1254,7 @@ function ArchivedRow({ ws, intern }: { ws: string; intern: Intern }) {
       >
         <RotateCcw className="h-4 w-4" />
         Вернуть
-      </Button>
+      </Button>}
     </div>
   );
 }
@@ -1203,7 +1327,7 @@ function GeneralEditor({ ws, data }: { ws: string; data: InternStaffData }) {
 const STAGE_VALUES = INTERN_STAGES.map((s) => s.key);
 
 function LibraryTab({ ws, data }: { ws: string; data: InternStaffData }) {
-  const [stage, setStage] = useUrlState<InternStage>("s", "base", { values: STAGE_VALUES });
+  const [stage, setStage] = useUrlState<InternStage>("s", INTERN_STAGES[0].key, { values: STAGE_VALUES });
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const list = data.templates.filter((t) => t.stage === stage);
 
@@ -1287,7 +1411,7 @@ function StageNoteEditor({ ws, stage, text }: { ws: string; stage: InternStage; 
           onChange={(e) => setDraft(e.target.value)}
           rows={14}
           maxLength={100000}
-          placeholder="Памятка, порядок работы, промпты этого этапа. Строка, начинающаяся с «## », станет заголовком."
+          placeholder={"Памятка, порядок работы, промпты этого этапа.\nСтрока с «## » — заголовок. Промпт — между строками ```, у него будет кнопка «Копировать»."}
           aria-label={`Инструкция этапа ${stageLabel(stage)}`}
         />
         <div className="flex flex-wrap gap-2">
