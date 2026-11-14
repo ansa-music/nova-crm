@@ -9,20 +9,37 @@ import { cn } from "@/utils/cn";
 
 const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
 
-/** Текст как написан (переносы строк), ссылки — кликабельны. */
+function linkify(line: string) {
+  return line.split(URL_RE).map((part, i) =>
+    i % 2 === 1 ? (
+      <a key={i} href={part} target="_blank" rel="noopener noreferrer" className="break-all text-primary underline underline-offset-2">
+        {part}
+      </a>
+    ) : (
+      <Fragment key={i}>{part}</Fragment>
+    )
+  );
+}
+
+/**
+ * Текст как написан (переносы строк), ссылки — кликабельны. Строка с «## » —
+ * заголовок раздела (длинные памятки и сценарии читаются по разделам).
+ */
 export function InternText({ text, className }: { text: string; className?: string }) {
-  const parts = text.split(URL_RE);
+  const lines = text.split(/\r?\n/);
   return (
     <div className={cn("whitespace-pre-wrap break-words text-sm leading-6", className)}>
-      {parts.map((part, i) =>
-        i % 2 === 1 ? (
-          <a key={i} href={part} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
-            {part}
-          </a>
-        ) : (
-          <Fragment key={i}>{part}</Fragment>
-        )
-      )}
+      {lines.map((line, i) => {
+        const heading = /^#{1,3}\s+(.*)$/.exec(line);
+        if (heading) {
+          return (
+            <p key={i} className={cn("font-semibold text-foreground", i > 0 && "mt-3")}>
+              {linkify(heading[1])}
+            </p>
+          );
+        }
+        return line.trim() ? <p key={i}>{linkify(line)}</p> : <p key={i} className="h-2" aria-hidden />;
+      })}
     </div>
   );
 }

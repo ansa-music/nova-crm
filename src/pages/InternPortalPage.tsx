@@ -477,6 +477,8 @@ function ActiveTask({ seat, task, onChanged }: { seat: InternSeat; task: InternT
 
       <TaskBody task={task} />
 
+      <StageNote stage={task.stage} text={seat.stageNotes[task.stage]} />
+
       <div className="flex flex-col gap-2 border-t border-border pt-4">
         <Input
           value={link}
@@ -523,6 +525,30 @@ function ActiveTask({ seat, task, onChanged }: { seat: InternSeat; task: InternT
         </Button>
       </div>
     </section>
+  );
+}
+
+/** Инструкция этапа (памятка, промпты) — под заданием, раскрывается по нажатию. */
+function StageNote({ stage, text }: { stage: InternTask["stage"]; text: string }) {
+  const [open, setOpen] = useState(false);
+  if (!text.trim()) return null;
+  return (
+    <div className="rounded-lg border border-border">
+      <button
+        type="button"
+        className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm font-medium"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
+        <span className="flex-1">Инструкция и промпты этапа «{stageLabel(stage)}»</span>
+      </button>
+      {open ? (
+        <div className="max-h-[70vh] overflow-y-auto border-t border-border px-3 py-3">
+          <InternText text={text} />
+        </div>
+      ) : null}
+    </div>
   );
 }
 

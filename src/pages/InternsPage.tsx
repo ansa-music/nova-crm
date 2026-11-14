@@ -32,8 +32,12 @@ import { useAuth } from "@/hooks/useAuth";
 import { useUrlState } from "@/hooks/useUrlState";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import {
+  INTERN_STAGES,
   INTERN_STATE_LABEL,
   addIntern,
+  deleteInternTemplate,
+  saveInternStageNote,
+  saveInternTemplate,
   averageScore,
   cancelInternTask,
   durationLabel,
@@ -56,6 +60,7 @@ import {
   type InternStage,
   type InternState,
   type InternTask,
+  type InternTemplate,
 } from "@/services/internService";
 import { copyText } from "@/services/promptService";
 import { confirmDialog, promptDialog } from "@/utils/appDialog";
@@ -76,7 +81,7 @@ import { roleLabel, type WorkspaceMember } from "@/types";
  * читается вовсе. `?i=<id>` (ссылка из уведомления) раскрывает стажёра.
  */
 
-type Tab = "list" | "general";
+type Tab = "list" | "library" | "general";
 
 const STATE_TONE: Record<InternState, string> = {
   review: "border-warning/40 bg-warning/[0.12] text-warning",
@@ -94,7 +99,7 @@ export default function InternsPage() {
   const ws = activeWorkspaceId ?? "";
   const snap = useInternStaff(activeWorkspaceId);
   const data = snap.data;
-  const [tab, setTab] = useUrlState<Tab>("v", "list", { values: ["list", "general"] });
+  const [tab, setTab] = useUrlState<Tab>("v", "list", { values: ["list", "library", "general"] });
   const [searchParams, setSearchParams] = useSearchParams();
   const focusId = searchParams.get("i");
   const [openId, setOpenId] = useState<string | null>(focusId);
@@ -196,6 +201,9 @@ export default function InternsPage() {
         <button type="button" role="tab" aria-selected={tab === "list"} className={pageChipClass(tab === "list")} onClick={() => setTab("list")}>
           Стажёры · {active.length}
         </button>
+        <button type="button" role="tab" aria-selected={tab === "library"} className={pageChipClass(tab === "library")} onClick={() => setTab("library")}>
+          Задания · {data.templates.length}
+        </button>
         <button type="button" role="tab" aria-selected={tab === "general"} className={pageChipClass(tab === "general")} onClick={() => setTab("general")}>
           Общие инструкции
         </button>
@@ -203,6 +211,8 @@ export default function InternsPage() {
 
       {tab === "general" ? (
         <GeneralEditor ws={ws} data={data} />
+      ) : tab === "library" ? (
+        <LibraryTab ws={ws} data={data} />
       ) : (
         <>
           <Summary interns={active} />
@@ -236,6 +246,7 @@ export default function InternsPage() {
                 onToggle={() => toggle(intern.id)}
                 byUid={byUid}
                 lastByStage={lastByStage}
+                templates={data.templates}
               />
             ))}
           </div>
@@ -559,6 +570,7 @@ function InternCard({
   onToggle,
   byUid,
   lastByStage,
+  templates,
 }: {
   ws: string;
   intern: Intern;
@@ -568,6 +580,7 @@ function InternCard({
   onToggle: () => void;
   byUid: Map<string, WorkspaceMember>;
   lastByStage: Map<InternStage, InternTask>;
+  templates: InternTemplate[];
 }) {
   const cardRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -672,7 +685,7 @@ function InternCard({
               </Button>
             </div>
           ) : null}
-          {(state === "waiting" || state === "done") ? <GiveForm ws={ws} intern={intern} lastByStage={lastByStage} /> : null}
+          {(state === "waiting" || state === "done") ? <GiveForm ws={ws} intern={intern} lastByStage={lastByStage} templates={templates} /> : null}
           <History intern={intern} byUid={byUid} />
           <ManageRow ws={ws} intern={intern} />
         </div>
@@ -841,14 +854,28 @@ function ReviewForm({ ws, intern, task }: { ws: string; intern: Intern; task: In
   );
 }
 
-function GiveForm({ ws, intern, lastByStage }: { ws: string; intern: Intern; lastByStage: Map<InternStage, InternTask> }) {
+function GiveForm({
+  ws,
+  intern,
+  lastByStage,
+  templates,
+}: {
+  ws: string;
+  intern: Intern;
+  lastByStage: Map<InternStage, InternTask>;
+  templates: InternTemplate[];
+}) {
   const suggested = nextStage(intern.tasks);
   const [stage, setStage] = useState<InternStage>(suggested ?? "base");
   const [scenario, setScenario] = useState("");
   const [instructions, setInstructions] = useState("");
+  const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const stageTemplates = templates.filter((t) => t.stage === stage);
+  // Какие задания из библиотеки этот стажёр уже получал (по сценарию) — пометка «было».
+  const givenScenarios = useMemo(() => new Set(intern.tasks.filter((t) => t.status !== "cancelled").map((t) => t.scenario)), [intern.tasks]);
   const last = lastByStage.get(stage);
-  const canReuse = Boolean(last && (last.scenario !== scenario || last.instructions !== instructions));
+  const canReuse = !stageTemplates.length && Boolean(last && (last.scenario !== scenario || last.instructions !== instructions));
 
   return (
     <form
@@ -876,14 +903,52 @@ function GiveForm({ ws, intern, lastByStage }: { ws: string; intern: Intern; las
             "Все четыре этапа пройдены — можно дать ещё задание"
           )}
         </p>
-        <StagePicker value={stage} onChange={setStage} suggested={suggested} tasks={intern.tasks} />
+        <StagePicker
+          value={stage}
+          onChange={(next) => {
+            setStage(next);
+            setPicked(null);
+          }}
+          suggested={suggested}
+          tasks={intern.tasks}
+        />
       </div>
+      {stageTemplates.length ? (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-[12px] text-muted-foreground">Из библиотеки — нажмите, сценарий и инструкция подставятся:</p>
+          <div className="flex flex-wrap gap-1.5">
+            {stageTemplates.map((t) => {
+              const on = picked === t.id;
+              const was = givenScenarios.has(t.scenario);
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    setPicked(t.id);
+                    setScenario(t.scenario);
+                    setInstructions(t.instructions);
+                  }}
+                  className={cn(
+                    "inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg border px-2.5 text-left text-[13px] transition-colors",
+                    on ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-accent"
+                  )}
+                >
+                  <span className="truncate">{t.title}</span>
+                  {was ? <span className={cn("shrink-0 text-[10px]", on ? "opacity-80" : "text-muted-foreground")}>было</span> : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
       <Textarea
         value={scenario}
         onChange={(e) => setScenario(e.target.value)}
         placeholder="Сценарий: что нужно сделать (ссылки можно вставлять)"
         rows={5}
-        maxLength={20000}
+        maxLength={100000}
         aria-label="Сценарий"
       />
       <Textarea
@@ -891,7 +956,7 @@ function GiveForm({ ws, intern, lastByStage }: { ws: string; intern: Intern; las
         onChange={(e) => setInstructions(e.target.value)}
         placeholder="Инструкция к этому заданию (необязательно)"
         rows={3}
-        maxLength={20000}
+        maxLength={50000}
         aria-label="Инструкция"
       />
       <div className="flex flex-wrap items-center gap-2">
@@ -1128,5 +1193,310 @@ function GeneralEditor({ ws, data }: { ws: string; data: InternStaffData }) {
         </span>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Библиотека заданий и инструкции этапов.
+// ---------------------------------------------------------------------
+
+const STAGE_VALUES = INTERN_STAGES.map((s) => s.key);
+
+function LibraryTab({ ws, data }: { ws: string; data: InternStaffData }) {
+  const [stage, setStage] = useUrlState<InternStage>("s", "base", { values: STAGE_VALUES });
+  const [editing, setEditing] = useState<string | "new" | null>(null);
+  const list = data.templates.filter((t) => t.stage === stage);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="px-1 text-sm text-muted-foreground">
+        Готовые задания по этапам — при выдаче их выбирают одним нажатием. Инструкцию этапа видят все стажёры на заданиях этого
+        этапа (памятка, промпты).
+      </p>
+      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="tablist" aria-label="Этап">
+        {INTERN_STAGES.map((s) => {
+          const count = data.templates.filter((t) => t.stage === s.key).length;
+          return (
+            <button
+              key={s.key}
+              type="button"
+              role="tab"
+              aria-selected={stage === s.key}
+              className={cn(pageChipClass(stage === s.key), "justify-center")}
+              onClick={() => {
+                setStage(s.key);
+                setEditing(null);
+              }}
+            >
+              {s.label}
+              {count ? <span className="opacity-70">· {count}</span> : null}
+            </button>
+          );
+        })}
+      </div>
+
+      <StageNoteEditor key={stage} ws={ws} stage={stage} text={data.stageNotes[stage]} />
+
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center gap-2 px-1">
+          <h2 className="flex-1 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+            Задания «{stageLabel(stage)}» · {list.length}
+          </h2>
+          <Button size="sm" variant="outline" onClick={() => setEditing("new")} disabled={editing === "new"}>
+            <Plus className="h-4 w-4" />
+            Задание
+          </Button>
+        </div>
+        {editing === "new" ? (
+          <TemplateForm
+            ws={ws}
+            initial={{ id: null, stage, title: "", scenario: "", instructions: "" }}
+            onDone={() => setEditing(null)}
+          />
+        ) : null}
+        {list.map((t) =>
+          editing === t.id ? (
+            <TemplateForm key={t.id} ws={ws} initial={t} onDone={() => setEditing(null)} />
+          ) : (
+            <TemplateRow key={t.id} ws={ws} template={t} onEdit={() => setEditing(t.id)} />
+          )
+        )}
+        {!list.length && editing !== "new" ? (
+          <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-sm text-muted-foreground">
+            Для «{stageLabel(stage)}» заданий пока нет. Нажмите «+ Задание» и вставьте сценарий.
+          </p>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+function StageNoteEditor({ ws, stage, text }: { ws: string; stage: InternStage; text: string }) {
+  const [editing, setEditing] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(text);
+  const [busy, setBusy] = useState(false);
+  const filled = text.trim() !== "";
+
+  if (editing) {
+    return (
+      <div className="flex flex-col gap-2 rounded-xl border border-primary/40 bg-primary/[0.04] p-3">
+        <p className="text-sm font-medium">Инструкция этапа «{stageLabel(stage)}»</p>
+        <Textarea
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          rows={14}
+          maxLength={100000}
+          placeholder="Памятка, порядок работы, промпты этого этапа. Строка, начинающаяся с «## », станет заголовком."
+          aria-label={`Инструкция этапа ${stageLabel(stage)}`}
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button
+            className="min-h-11 sm:min-h-9"
+            disabled={busy || draft === text}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await saveInternStageNote(ws, stage, draft);
+                toast.success(`Инструкция «${stageLabel(stage)}» сохранена`);
+                setEditing(false);
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : "Не удалось сохранить");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Сохранить
+          </Button>
+          <Button
+            variant="ghost"
+            className="min-h-11 sm:min-h-9"
+            onClick={() => {
+              setDraft(text);
+              setEditing(false);
+            }}
+          >
+            Отмена
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-border bg-card">
+      <div className="flex items-center gap-2 px-3 py-2">
+        <button
+          type="button"
+          className="flex min-h-9 min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-medium"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          disabled={!filled}
+        >
+          <ChevronDown
+            className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180", !filled && "opacity-0")}
+            aria-hidden
+          />
+          <span className="truncate">Инструкция этапа «{stageLabel(stage)}»</span>
+          <span className="shrink-0 text-[12px] font-normal text-muted-foreground">
+            {filled ? `· ${text.length.toLocaleString("ru")} зн.` : "· не заполнена"}
+          </span>
+        </button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setDraft(text);
+            setEditing(true);
+          }}
+        >
+          <Pencil className="h-3.5 w-3.5" />
+          {filled ? "Изменить" : "Заполнить"}
+        </Button>
+      </div>
+      {open && filled ? (
+        <div className="max-h-[60vh] overflow-y-auto border-t border-border px-3 py-3">
+          <InternText text={text} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TemplateRow({ ws, template, onEdit }: { ws: string; template: InternTemplate; onEdit: () => void }) {
+  const [open, setOpen] = useState(false);
+  const firstLine = template.scenario.split(/\r?\n/).find((l) => l.trim()) ?? "";
+  return (
+    <article className="rounded-xl border border-border bg-card">
+      <button
+        type="button"
+        className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">{template.title}</span>
+          <span className="block truncate text-[12px] text-muted-foreground">{firstLine.replace(/^#+\s*/, "")}</span>
+        </span>
+      </button>
+      {open ? (
+        <div className="flex flex-col gap-3 border-t border-border px-3 py-3">
+          <div className="max-h-[50vh] overflow-y-auto rounded-lg bg-muted/40 p-3">
+            <Labeled label="Сценарий">
+              <InternText text={template.scenario} />
+            </Labeled>
+            {template.instructions ? (
+              <div className="mt-3">
+                <Labeled label="Инструкция к заданию">
+                  <InternText text={template.instructions} />
+                </Labeled>
+              </div>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={onEdit}>
+              <Pencil className="h-3.5 w-3.5" />
+              Изменить
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-destructive"
+              onClick={async () => {
+                const ok = await confirmDialog({
+                  title: `Удалить «${template.title}»?`,
+                  description: "Задание пропадёт из библиотеки. Уже выданные стажёрам задания не изменятся.",
+                  confirmLabel: "Удалить",
+                  destructive: true,
+                });
+                if (!ok) return;
+                try {
+                  await deleteInternTemplate(ws, template.id);
+                  toast.success("Задание удалено из библиотеки");
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : "Не удалось удалить");
+                }
+              }}
+            >
+              Удалить
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+function TemplateForm({
+  ws,
+  initial,
+  onDone,
+}: {
+  ws: string;
+  initial: { id: string | null; stage: InternStage; title: string; scenario: string; instructions: string };
+  onDone: () => void;
+}) {
+  const [stage, setStage] = useState<InternStage>(initial.stage);
+  const [title, setTitle] = useState(initial.title);
+  const [scenario, setScenario] = useState(initial.scenario);
+  const [instructions, setInstructions] = useState(initial.instructions);
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <form
+      className="flex flex-col gap-2.5 rounded-xl border border-primary/40 bg-primary/[0.04] p-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!title.trim() || !scenario.trim() || busy) return;
+        setBusy(true);
+        try {
+          await saveInternTemplate(ws, { id: initial.id, stage, title, scenario, instructions });
+          toast.success(initial.id ? "Задание сохранено" : `Задание добавлено в «${stageLabel(stage)}»`);
+          onDone();
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : "Не удалось сохранить");
+          setBusy(false);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onDone();
+      }}
+    >
+      <Input
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        placeholder="Название, например «Задание 1 — Наша история (2:30)»"
+        maxLength={200}
+        className="min-h-11 sm:min-h-9"
+        aria-label="Название задания"
+      />
+      <StagePicker value={stage} onChange={setStage} suggested={null} tasks={[]} />
+      <Textarea
+        value={scenario}
+        onChange={(e) => setScenario(e.target.value)}
+        placeholder="Сценарий (ссылки можно вставлять; строка с «## » — заголовок)"
+        rows={10}
+        maxLength={100000}
+        aria-label="Сценарий"
+      />
+      <Textarea
+        value={instructions}
+        onChange={(e) => setInstructions(e.target.value)}
+        placeholder="Инструкция к этому заданию (необязательно)"
+        rows={3}
+        maxLength={50000}
+        aria-label="Инструкция к заданию"
+      />
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" className="min-h-11 sm:min-h-9" disabled={!title.trim() || !scenario.trim() || busy}>
+          Сохранить
+        </Button>
+        <Button type="button" variant="ghost" className="min-h-11 sm:min-h-9" onClick={onDone}>
+          Отмена
+        </Button>
+      </div>
+    </form>
   );
 }

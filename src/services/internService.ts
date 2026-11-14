@@ -66,12 +66,27 @@ export interface Intern {
   tasks: InternTask[];
 }
 
+/** Инструкция этапа (памятка, промпты) — по ключу этапа. */
+export type InternStageNotes = Record<InternStage, string>;
+
+/** Готовое задание из библиотеки ответственного. */
+export interface InternTemplate {
+  id: string;
+  stage: InternStage;
+  title: string;
+  scenario: string;
+  instructions: string;
+  updatedAt: number;
+}
+
 export interface InternStaffData {
   isOwner: boolean;
   isMentor: boolean;
   mentorUid: string | null;
   general: string;
   generalUpdatedAt: number | null;
+  stageNotes: InternStageNotes;
+  templates: InternTemplate[];
   interns: Intern[];
 }
 
@@ -155,6 +170,24 @@ export function parseIntern(v: unknown): Intern | null {
   };
 }
 
+export function parseStageNotes(v: unknown): InternStageNotes {
+  const o = asObject(v);
+  return { base: str(o.base), premium: str(o.premium), ultima: str(o.ultima), econom: str(o.econom) };
+}
+
+export function parseTemplate(v: unknown): InternTemplate | null {
+  const o = asObject(v);
+  if (typeof o.id !== "string" || !STAGE_KEYS.has(str(o.stage))) return null;
+  return {
+    id: o.id,
+    stage: o.stage as InternStage,
+    title: str(o.title),
+    scenario: str(o.scenario),
+    instructions: str(o.instructions),
+    updatedAt: numOrNull(o.updatedAt) ?? 0,
+  };
+}
+
 export function parseStaffData(data: unknown): InternStaffData {
   const o = asObject(data);
   return {
@@ -163,6 +196,8 @@ export function parseStaffData(data: unknown): InternStaffData {
     mentorUid: strOrNull(o.mentorUid),
     general: str(o.general),
     generalUpdatedAt: numOrNull(o.generalUpdatedAt),
+    stageNotes: parseStageNotes(o.stageNotes),
+    templates: (Array.isArray(o.templates) ? o.templates : []).map(parseTemplate).filter((t): t is InternTemplate => Boolean(t)),
     interns: (Array.isArray(o.interns) ? o.interns : []).map(parseIntern).filter((i): i is Intern => Boolean(i)),
   };
 }
@@ -286,6 +321,9 @@ export function internErrorText(error: { code?: string; message?: string }, fall
   if (msg.includes("mentor not a member")) return "Ответственным можно назначить только участника компании.";
   if (msg.includes("name required")) return "Впишите имя.";
   if (msg.includes("scenario required")) return "Впишите сценарий.";
+  if (msg.includes("title required")) return "Впишите название.";
+  if (msg.includes("too many templates")) return "В библиотеке уже 300 заданий — удалите ненужные.";
+  if (msg.includes("bad stage")) return "Неизвестный этап.";
   if (msg.includes("note required")) return "Напишите, что исправить.";
   if (msg.includes("too long")) return "Слишком длинный текст.";
   if (msg.includes("too many interns")) return "Слишком много стажёров — уберите ушедших в архив.";
@@ -450,6 +488,41 @@ export async function manageIntern(ws: string, id: string, action: InternManageA
     "Не удалось изменить стажёра",
     () => null
   );
+  afterStaffWrite(ws);
+}
+
+export async function saveInternStageNote(ws: string, stage: InternStage, text: string) {
+  await rpc("intern_set_stage_note", { p_workspace: ws, p_stage: stage, p_text: text }, "Не удалось сохранить инструкцию этапа", () => null);
+  afterStaffWrite(ws);
+}
+
+export interface InternTemplateDraft {
+  id: string | null;
+  stage: InternStage;
+  title: string;
+  scenario: string;
+  instructions: string;
+}
+
+export async function saveInternTemplate(ws: string, draft: InternTemplateDraft) {
+  await rpc(
+    "intern_template_save",
+    {
+      p_workspace: ws,
+      p_id: draft.id,
+      p_stage: draft.stage,
+      p_title: draft.title,
+      p_scenario: draft.scenario,
+      p_instructions: draft.instructions,
+    },
+    "Не удалось сохранить задание",
+    () => null
+  );
+  afterStaffWrite(ws);
+}
+
+export async function deleteInternTemplate(ws: string, id: string) {
+  await rpc("intern_template_delete", { p_workspace: ws, p_id: id }, "Не удалось удалить задание", () => null);
   afterStaffWrite(ws);
 }
 
@@ -639,6 +712,7 @@ export interface InternSeat {
   joinedAt: number | null;
   general: string;
   generalUpdatedAt: number | null;
+  stageNotes: InternStageNotes;
   tasks: InternTask[];
 }
 
@@ -657,6 +731,7 @@ export function parseInternMe(data: unknown): InternSeat[] {
       joinedAt: numOrNull(s.joinedAt),
       general: str(s.general),
       generalUpdatedAt: numOrNull(s.generalUpdatedAt),
+      stageNotes: parseStageNotes(s.stageNotes),
       tasks: parseTasks(s.tasks),
     });
   }

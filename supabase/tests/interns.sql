@@ -254,6 +254,47 @@ select tst.expect('история заданий сохранилась',
 select tst.expect('неизвестное действие — отказ', tst.try('IO', format($q$select intern_manage('WIN', %L, 'drop')$q$, tst.intern('Анна'))), 'error');
 
 -- ---------------------------------------------------------------------
+-- Инструкции этапов и библиотека заданий.
+-- ---------------------------------------------------------------------
+select tst.expect('технарь не пишет инструкцию этапа', tst.try('ITL', $q$select intern_set_stage_note('WIN', 'base', 'x')$q$), 'error');
+select tst.expect('неизвестный этап инструкции — отказ', tst.try('IO', $q$select intern_set_stage_note('WIN', 'vip', 'x')$q$), 'error');
+select tst.run('IO', $q$select intern_set_stage_note('WIN', 'base', 'Памятка базы')$q$);
+select tst.run('IO', $q$select intern_set_stage_note('WIN', 'premium', 'Промпт премки')$q$);
+select tst.expect('вторая инструкция не стирает первую',
+  tst.val('IO', $q$select (intern_staff_state('WIN')->'stageNotes'->>'base') || '|' || (intern_staff_state('WIN')->'stageNotes'->>'premium')$q$), 'Памятка базы|Промпт премки');
+select tst.expect('стажёр видит инструкции этапов',
+  tst.val('IX1', $q$select intern_me()->'interns'->0->'stageNotes'->>'base'$q$), 'Памятка базы');
+select tst.expect('общие инструкции не тронуты',
+  tst.val('IX1', $q$select left(intern_me()->'interns'->0->>'general', 10)$q$), 'Приходить ');
+
+select tst.expect('технарь не пишет шаблон', tst.try('ITL', $q$select intern_template_save('WIN', null, 'base', 'Т', 'С', '')$q$), 'error');
+select tst.expect('стажёр не пишет шаблон', tst.try('IX1', $q$select intern_template_save('WIN', null, 'base', 'Т', 'С', '')$q$), 'error');
+select tst.expect('шаблон без названия — отказ', tst.try('IO', $q$select intern_template_save('WIN', null, 'base', ' ', 'С', '')$q$), 'error');
+select tst.expect('шаблон без сценария — отказ', tst.try('IO', $q$select intern_template_save('WIN', null, 'base', 'Т', ' ', '')$q$), 'error');
+select tst.run('IO', $q$select intern_template_save('WIN', null, 'base', 'Задание 1', 'Сценарий один', 'Инструкция один')$q$);
+select tst.run('IO', format($q$select intern_template_save('WIN', null, 'premium', 'Премка 1', %L, '')$q$, repeat('длинный сценарий ', 2500)));
+select tst.expect('длинный сценарий (40 тыс.) принят',
+  tst.val('IO', $q$select count(*)::text from jsonb_array_elements(intern_staff_state('WIN')->'templates') t where t->>'title' = 'Премка 1'$q$), '1');
+select tst.run('IO', format($q$select intern_template_save('WIN', %L, 'econom', 'Задание 1 (эконом)', 'Сценарий один', '')$q$, (select id from public.intern_templates where title = 'Задание 1')));
+select tst.expect('правка шаблона: этап и название',
+  (select stage || ':' || title from public.intern_templates where workspace_id = 'WIN' and title like 'Задание 1%'), 'econom:Задание 1 (эконом)');
+select tst.expect('стажёр шаблонов не видит',
+  tst.val('IX1', $q$select (intern_me()->'interns'->0) ? 'templates'$q$), 'false');
+select tst.expect('чужой шаблон по id не правится',
+  tst.try('IO2', format($q$select intern_template_save('WIN', %L, 'base', 'x', 'y', '')$q$, (select id from public.intern_templates where title like 'Задание 1%'))), 'error');
+select tst.run('IO', format($q$select intern_template_delete('WIN', %L)$q$, (select id from public.intern_templates where title like 'Задание 1%')));
+select tst.expect('удалённый шаблон пропал из списка',
+  tst.val('IO', $q$select jsonb_array_length(intern_staff_state('WIN')->'templates')::text$q$), '1');
+select tst.expect('удалить ещё раз — отказ',
+  tst.try('IO', format($q$select intern_template_delete('WIN', %L)$q$, (select id from public.intern_templates where title like 'Задание 1%'))), 'error');
+select tst.expect('таблица шаблонов напрямую — отказ', tst.try('IO', $q$select * from public.intern_templates$q$, true), 'error');
+select tst.run('IO', format($q$select intern_cancel('WIN', %L)$q$, tst.open_task('Анна')));
+select tst.expect('задание с длинным сценарием (48 тыс.) выдаётся',
+  tst.val('IO', format($q$select intern_give('WIN', %L, 'premium', %L, '')->>'status'$q$, tst.intern('Анна'), repeat('сцена ', 8000))), 'active');
+select tst.expect('сценарий больше 100 тыс. — отказ',
+  tst.try('IO', format($q$select intern_template_save('WIN', null, 'base', 'Огромный', %L, '')$q$, repeat('x', 100001))), 'error');
+
+-- ---------------------------------------------------------------------
 -- Подбор кода, приостановленная компания, повторный накат.
 -- ---------------------------------------------------------------------
 do $$ begin for i in 1..20 loop perform tst.val('IX9', $q$select intern_join('AAAAAAAA')$q$); end loop; end $$;

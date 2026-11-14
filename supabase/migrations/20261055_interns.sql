@@ -34,9 +34,29 @@ create table if not exists public.intern_config (
   mentor_uid text,
   general text not null default '',
   general_updated_at timestamptz,
+  -- Инструкция этапа: { base, premium, ultima, econom } — стажёр видит её
+  -- вместе с заданием этого этапа (памятка, промпты).
+  stage_notes jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now(),
   updated_by text
 );
+
+-- Библиотека заданий ответственного: готовые сценарии по этапам. При выдаче
+-- текст КОПИРУЕТСЯ в задание — правка шаблона выданное не меняет.
+create table if not exists public.intern_templates (
+  workspace_id text not null references public.rows_workspaces (workspace_id) on delete cascade,
+  id text not null,
+  stage text not null check (stage in ('base', 'premium', 'ultima', 'econom')),
+  title text not null,
+  scenario text not null default '',
+  instructions text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  updated_by text,
+  deleted boolean not null default false,
+  primary key (workspace_id, id)
+);
+create index if not exists intern_templates_by_stage on public.intern_templates (workspace_id, stage) where not deleted;
 
 create table if not exists public.interns (
   workspace_id text not null references public.rows_workspaces (workspace_id) on delete cascade,
@@ -98,6 +118,8 @@ alter table public.intern_config enable row level security;
 alter table public.interns enable row level security;
 alter table public.intern_tasks enable row level security;
 alter table public.intern_join_fails enable row level security;
+alter table public.intern_templates enable row level security;
+revoke all on public.intern_templates from public, anon, authenticated;
 -- Ни одной политики: всё отдают и пишут функции ниже.
 revoke all on public.intern_config from public, anon, authenticated;
 revoke all on public.interns from public, anon, authenticated;
@@ -345,6 +367,14 @@ begin
     'mentorUid', c.mentor_uid,
     'general', coalesce(c.general, ''),
     'generalUpdatedAt', public.intern_ms(c.general_updated_at),
+    'stageNotes', coalesce(c.stage_notes, '{}'::jsonb),
+    'templates', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', t.id, 'stage', t.stage, 'title', t.title, 'scenario', t.scenario,
+        'instructions', t.instructions, 'updatedAt', public.intern_ms(t.updated_at)
+      ) order by t.created_at, t.id)
+      from public.intern_templates t where t.workspace_id = p_workspace and not t.deleted
+    ), '[]'::jsonb),
     'interns', coalesce((
       select jsonb_agg(public.intern_json(i) order by i.created_at, i.id)
       from public.interns i where i.workspace_id = p_workspace
@@ -535,7 +565,8 @@ begin
   if v_scenario = '' then
     raise exception 'interns: scenario required' using errcode = '22023';
   end if;
-  if length(v_scenario) > 20000 or length(v_instructions) > 20000 then
+  -- Сценарий бывает длинным (премиальный — до 40 тыс. знаков).
+  if length(v_scenario) > 100000 or length(v_instructions) > 50000 then
     raise exception 'interns: too long' using errcode = '22023';
   end if;
   select * into i from public.interns x where x.workspace_id = p_workspace and x.id = p_intern for update;
@@ -671,6 +702,122 @@ $$;
 revoke all on function public.intern_cancel(text, text) from public, anon, authenticated;
 grant execute on function public.intern_cancel(text, text) to anon, authenticated;
 
+-- ---------------------------------------------------------------------
+-- Инструкция этапа (памятка, промпты) — видят стажёры на заданиях этапа.
+-- ---------------------------------------------------------------------
+create or replace function public.intern_set_stage_note(p_workspace text, p_stage text, p_text text) returns jsonb
+language plpgsql volatile security definer
+set search_path = public, pg_temp
+as $$
+declare
+  me text := public.rows_uid();
+  v_text text := coalesce(p_text, '');
+  v_notes jsonb;
+begin
+  if not public.intern_is_staff(p_workspace) then
+    raise exception 'interns: not staff' using errcode = '42501';
+  end if;
+  if not public.intern_tenant_active(p_workspace) then
+    raise exception 'interns: suspended' using errcode = '42501';
+  end if;
+  if p_stage is null or p_stage not in ('base', 'premium', 'ultima', 'econom') then
+    raise exception 'interns: bad stage' using errcode = '22023';
+  end if;
+  if length(v_text) > 100000 then
+    raise exception 'interns: too long' using errcode = '22023';
+  end if;
+  insert into public.intern_config as c (workspace_id, stage_notes, updated_at, updated_by)
+  values (p_workspace, jsonb_build_object(p_stage, v_text), now(), me)
+  on conflict (workspace_id) do update
+    set stage_notes = coalesce(c.stage_notes, '{}'::jsonb) || jsonb_build_object(p_stage, v_text),
+        updated_at = now(), updated_by = me
+  returning c.stage_notes into v_notes;
+  return v_notes;
+end;
+$$;
+revoke all on function public.intern_set_stage_note(text, text, text) from public, anon, authenticated;
+grant execute on function public.intern_set_stage_note(text, text, text) to anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- Библиотека заданий: сохранить (p_id = null — новое) и удалить (мягко).
+-- ---------------------------------------------------------------------
+create or replace function public.intern_template_save(
+  p_workspace text, p_id text, p_stage text, p_title text, p_scenario text, p_instructions text
+) returns jsonb
+language plpgsql volatile security definer
+set search_path = public, pg_temp
+as $$
+declare
+  me text := public.rows_uid();
+  v_title text := trim(coalesce(p_title, ''));
+  v_scenario text := trim(coalesce(p_scenario, ''));
+  v_instructions text := trim(coalesce(p_instructions, ''));
+  t public.intern_templates;
+begin
+  if not public.intern_is_staff(p_workspace) then
+    raise exception 'interns: not staff' using errcode = '42501';
+  end if;
+  if not public.intern_tenant_active(p_workspace) then
+    raise exception 'interns: suspended' using errcode = '42501';
+  end if;
+  if p_stage is null or p_stage not in ('base', 'premium', 'ultima', 'econom') then
+    raise exception 'interns: bad stage' using errcode = '22023';
+  end if;
+  if v_title = '' then
+    raise exception 'interns: title required' using errcode = '22023';
+  end if;
+  if v_scenario = '' then
+    raise exception 'interns: scenario required' using errcode = '22023';
+  end if;
+  if length(v_title) > 200 or length(v_scenario) > 100000 or length(v_instructions) > 50000 then
+    raise exception 'interns: too long' using errcode = '22023';
+  end if;
+  if p_id is null or p_id = '' then
+    if (select count(*) from public.intern_templates x where x.workspace_id = p_workspace and not x.deleted) >= 300 then
+      raise exception 'interns: too many templates' using errcode = '22023';
+    end if;
+    insert into public.intern_templates (workspace_id, id, stage, title, scenario, instructions, updated_by)
+    values (p_workspace, public.intern_new_id(), p_stage, v_title, v_scenario, v_instructions, me)
+    returning * into t;
+  else
+    update public.intern_templates set
+      stage = p_stage, title = v_title, scenario = v_scenario, instructions = v_instructions,
+      updated_at = now(), updated_by = me
+    where workspace_id = p_workspace and id = p_id and not deleted
+    returning * into t;
+    if not found then
+      raise exception 'interns: template not found' using errcode = 'P0002';
+    end if;
+  end if;
+  return jsonb_build_object('id', t.id, 'stage', t.stage, 'title', t.title, 'scenario', t.scenario,
+    'instructions', t.instructions, 'updatedAt', public.intern_ms(t.updated_at));
+end;
+$$;
+revoke all on function public.intern_template_save(text, text, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.intern_template_save(text, text, text, text, text, text) to anon, authenticated;
+
+create or replace function public.intern_template_delete(p_workspace text, p_id text) returns jsonb
+language plpgsql volatile security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if not public.intern_is_staff(p_workspace) then
+    raise exception 'interns: not staff' using errcode = '42501';
+  end if;
+  if not public.intern_tenant_active(p_workspace) then
+    raise exception 'interns: suspended' using errcode = '42501';
+  end if;
+  update public.intern_templates set deleted = true, scenario = '', instructions = '', updated_at = now(), updated_by = public.rows_uid()
+  where workspace_id = p_workspace and id = p_id and not deleted;
+  if not found then
+    raise exception 'interns: template not found' using errcode = 'P0002';
+  end if;
+  return jsonb_build_object('id', p_id);
+end;
+$$;
+revoke all on function public.intern_template_delete(text, text) from public, anon, authenticated;
+grant execute on function public.intern_template_delete(text, text) to anon, authenticated;
+
 -- =====================================================================
 -- Сторона стажёра.
 -- =====================================================================
@@ -762,6 +909,7 @@ begin
         'joinedAt', public.intern_ms(i.joined_at),
         'general', coalesce(c.general, ''),
         'generalUpdatedAt', public.intern_ms(c.general_updated_at),
+        'stageNotes', coalesce(c.stage_notes, '{}'::jsonb),
         'tasks', (
           select coalesce(jsonb_agg(public.intern_task_json(t) - array['issuedBy', 'gradedBy'] order by t.issued_at, t.id), '[]'::jsonb)
           from public.intern_tasks t
