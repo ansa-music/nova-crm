@@ -30,6 +30,7 @@ import {
   loadAbsPage,
   loadWeeklyRatingPage,
   loadPromptsPage,
+  loadInternsPage,
   loadLeadBoardPage,
   loadBigOrdersPage,
   loadReportsPage,
@@ -79,6 +80,9 @@ const OsSheetPage = lazy(loadOsSheetPage);
 const AbsPage = lazy(loadAbsPage);
 const WeeklyRatingPage = lazy(loadWeeklyRatingPage);
 const PromptsPage = lazy(loadPromptsPage);
+const InternsPage = lazy(loadInternsPage);
+// Кабинет стажёра — вне каркаса приложения: стажёр не участник компании.
+const InternPortalPage = lazy(() => import("@/pages/InternPortalPage"));
 const LeadBoardPage = lazy(loadLeadBoardPage);
 const BigOrdersPage = lazy(loadBigOrdersPage);
 const ReportsPage = lazy(loadReportsPage);
@@ -280,6 +284,8 @@ function AppShell() {
               </RequireAuth>
             }
           />
+          {/* Кабинет стажёра: свой вход и своя страница, без AppLayout (раздел «Стажёры»). */}
+          <Route path="/intern" element={<InternPortalPage />} />
           <Route path="/welcome" element={<LandingPage />} />
           <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/terms" element={<TermsPage />} />
@@ -325,6 +331,7 @@ function AppShell() {
             <Route path="announcements" element={<ModuleGate module="announcements"><AnnouncementsPage /></ModuleGate>} />
             <Route path="grok-limit" element={<ModuleGate module="grok"><GrokLimitPage /></ModuleGate>} />
             <Route path="prompts" element={<ModuleGate module="prompts"><PromptsPage /></ModuleGate>} />
+            <Route path="interns" element={<StudioGate><ModuleGate module="interns"><InternsPage /></ModuleGate></StudioGate>} />
             <Route path="leads" element={<StudioGate><ModuleGate module="orders"><LeadBoardPage /></ModuleGate></StudioGate>} />
             <Route path="big-orders" element={<StudioGate><ModuleGate module="orders"><BigOrdersPage /></ModuleGate></StudioGate>} />
             <Route path="grok-limit/apps" element={<Navigate to="/grok-limit?s=higgsfield" replace />} />

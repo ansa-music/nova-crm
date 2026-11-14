@@ -88,6 +88,7 @@ export type ModuleKey =
   | "technicians"
   | "grok"
   | "prompts"
+  | "interns"
   | "telegram"
   | "schedule"
   | "chat"
@@ -122,6 +123,9 @@ export const MODULES: ModuleMeta[] = [
   { key: "technicians", title: "Загрузка исполнителей", hint: "Кто свободен, кто занят", navKeys: ["technicians"], paths: ["technicians"] },
   { key: "grok", title: "Аккаунты сервисов (Грок)", hint: "Лимиты и пароли общих аккаунтов", navKeys: ["grok"], paths: ["grok-limit"] },
   { key: "prompts", title: "Промты", hint: "Личные и общие промты, копирование в один клик", navKeys: ["prompts"], paths: ["prompts"] },
+  // Кабинет стажёров `/intern` модулем не закрывается: он вне каркаса, а
+  // стажёр без заданий и так ничего не видит.
+  { key: "interns", title: "Стажёры", hint: "Отдел стажёров: задания по очереди, проверка, оценка 1–10", navKeys: ["interns"], paths: ["interns"] },
   { key: "telegram", title: "Telegram", hint: "Рабочий Telegram прямо в CRM", navKeys: ["telegram"], paths: ["telegram"] },
   { key: "schedule", title: "График смен", hint: "Выходные и смены сотрудников", navKeys: ["schedule"], paths: ["schedule"] },
   { key: "chat", title: "Чат", hint: "Общий чат и личные сообщения", navKeys: ["chat", "messages"], paths: ["chat", "messages"] },

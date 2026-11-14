@@ -163,6 +163,13 @@ export default function JoinWorkspacePage() {
             У меня код приглашения
           </Link>
         </p>
+        {/* Стажёр не участник компании — его кабинет отдельно (раздел «Стажёры»). */}
+        <p className="-mt-2 text-[12px] text-muted-foreground">
+          Вы стажёр?{" "}
+          <Link to="/intern" className="text-primary underline-offset-2 hover:underline">
+            Кабинет стажёра
+          </Link>
+        </p>
         <JoinAccountBar email={profile?.email} onBack={goBack} />
       </div>
     </div>

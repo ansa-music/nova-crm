@@ -69,12 +69,16 @@ import { SkinPromoBanner } from "@/components/layout/SkinPromoBanner";
 import { MiniGameHost } from "@/components/common/MiniGameHost";
 import { isWorkspaceAdmin } from "@/utils/adminAccess";
 import { companyStartPath, FALLBACK_JOIN_WORKSPACE_ID, getJoinIntent } from "@/utils/joinIntent";
+import { isInternDevice } from "@/utils/internDevice";
 
 
 function NoWorkspaceJoinRedirect() {
   // Пришёл по ссылке регистрации компании — туда, а не заявкой в чужую.
   const company = companyStartPath();
   if (company) return <Navigate to={company} replace />;
+  // На этом устройстве входил стажёр (не участник компании) — в его кабинет,
+  // а не заявкой в компанию.
+  if (isInternDevice()) return <Navigate to="/intern" replace />;
   const id = getJoinIntent() || FALLBACK_JOIN_WORKSPACE_ID;
   return <Navigate to={`/join/${id}`} replace />;
 }

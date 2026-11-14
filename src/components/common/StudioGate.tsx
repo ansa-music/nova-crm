@@ -28,6 +28,7 @@ export const STUDIO_BLOCKED_PATHS: readonly string[] = [
   "/weekly-rating",
   "/technicians",
   "/reports",
+  "/interns",
 ];
 
 /** Адрес (с `?`/`#` или без) ведёт в раздел, которого у студии нет. */

@@ -33,7 +33,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { Building2 as PlatformIcon, Crown, FileChartColumn, FileSpreadsheet, Sheet as LeadBoardIcon, Smartphone, Sparkles } from "lucide-react";
+import { Building2 as PlatformIcon, Crown, FileChartColumn, FileSpreadsheet, GraduationCap, Sheet as LeadBoardIcon, Smartphone, Sparkles } from "lucide-react";
 import { useInstallMode } from "@/utils/pwa";
 import { startInstall } from "@/components/common/InstallApp";
 import { DESKS_ITEM_KEY, DESK_SHORTCUTS_LIMIT, EXTRA_ROUTE_META, MORE_ITEM_KEY, MORE_SECTION_KEY, pathMatches, pathOnly, type NavChild, type NavItem, type NavSection, type PageMeta } from "@/config/nav";
@@ -67,6 +67,7 @@ import { useTgTechAccess } from "@/services/telegram/tgServer";
 import { subscribeTgInbox, tgInboxPulse, tgUnreadTotal } from "@/services/telegram/tgInboxPulse";
 import { useWeeklyRating, weeklyLeftToRate } from "@/services/weeklyRatingService";
 import { canManageBigQueue, shortMoney, useBigOrderQueue } from "@/services/bigOrderQueueService";
+import { useInternNav } from "@/services/internService";
 
 /** Пути разделов страницы «Ещё» — на них в меню горит сам пункт «Ещё». */
 const MORE_PAGE_PATHS = [
@@ -201,6 +202,8 @@ export interface NavSignals {
   weeklyToRate: number;
   /** Я веду очередь «Заказов от 300к+» (ответственный или Owner); порог — для подписи. */
   bigQueue: { manager: boolean; threshold: number; paused: boolean } | null;
+  /** «Стажёры»: я веду отдел (ответственный или Owner) и сколько работ ждут проверки. */
+  interns: { isMentor: boolean; hasMentor: boolean; waiting: number } | null;
 }
 
 const NO_SIGNALS: NavSignals = {
@@ -217,6 +220,7 @@ const NO_SIGNALS: NavSignals = {
   telegramUnread: 0,
   weeklyToRate: 0,
   bigQueue: null,
+  interns: null,
 };
 
 function deskChild(page: WorkspacePage): NavChild {
@@ -356,6 +360,20 @@ function buildDefaultSections(inp: NavInputs, g: NavGates, sig: NavSignals, desk
   // «Грок лимит» — частая функция (просьба Nurba 25.09.2026: «сделать чуть
   // главнее и удобнее»): в главной секции, жирным, с «доступно N из M».
   const grokHint = sig.grokPool ? `${sig.grokPool.available} из ${sig.grokPool.total}` : undefined;
+  // «Стажёры» (14.11.2026): у ответственного — в главной секции со счётчиком
+  // «на проверке» (это его работа); у Owner — в «Остальном» («Ещё»), счётчик
+  // только пока ответственного нет (тогда уведомления идут Owner). Остальным
+  // пункта нет. Пункт один — в одной из двух секций.
+  const internsSig = sig.interns;
+  const internsMine = Boolean(internsSig?.isMentor);
+  const internsItem: NavItem = {
+    key: "interns",
+    to: "/interns",
+    label: "Стажёры",
+    icon: GraduationCap,
+    show: Boolean(internsSig) && (internsMine || (inp.permissions.isResolved && inp.permissions.actsAsOwner)),
+    badge: internsSig && (internsMine || !internsSig.hasMentor) ? internsSig.waiting : 0,
+  };
   // Просьба Nurba 25.09.2026: «в левой части слишком много кнопок — оставить
   // только нужные: заказ, ABS, стол, Грок лимит, остальное скрыть или в
   // отдельное меню». Главная секция — ровно они, всё прочее — под одной
@@ -435,6 +453,7 @@ function buildDefaultSections(inp: NavInputs, g: NavGates, sig: NavSignals, desk
         { key: "grok", to: "/grok-limit", label: term("grok", "one", site), icon: KeyRound, show: g.showGrokNav, hint: grokHint, emphasis: true },
         // «Промты» (27.09.2026): личные и общие, копирование в один клик.
         { key: "prompts", to: "/prompts", label: term("prompts", "one", site), icon: Sparkles, show: inp.permissions.isResolved },
+        ...(internsMine ? [internsItem] : []),
         // Чат — ОДИН пункт (просьба Nurba 25.09.2026: «чат в быстром доступе,
         // одна страница, внутри переключиться на общий и личный»): горит и на
         // «/chat», и на «/messages», бейдж — сумма. Ведёт туда, где ждут:
@@ -470,11 +489,13 @@ function buildDefaultSections(inp: NavInputs, g: NavGates, sig: NavSignals, desk
           to: "/more",
           label: "Ещё",
           icon: LayoutList,
-          badge: g.showOsDispatchNav ? sig.osDispatchUnseen : 0,
+          badge: (g.showOsDispatchNav ? sig.osDispatchUnseen : 0) + (!internsMine && internsItem.show ? internsItem.badge ?? 0 : 0),
           // «Ещё» горит и на своих разделах: человек пришёл туда через неё.
           activeOn: (pathname) =>
             pathname === "/more" ||
-            MORE_PAGE_PATHS.some((to) => pathMatches(pathname, to)),
+            MORE_PAGE_PATHS.some((to) => pathMatches(pathname, to)) ||
+            // «Стажёры» у Owner живут в «Ещё», у ответственного — свой пункт.
+            (!internsMine && pathMatches(pathname, "/interns")),
         },
       ],
     },
@@ -499,6 +520,7 @@ function buildDefaultSections(inp: NavInputs, g: NavGates, sig: NavSignals, desk
         { key: "desk-editing", to: "/desk-editing", label: `Правка ${term("desk", "many", site).toLowerCase()}`, icon: PenLine, show: g.showDeskEditingNav },
         { key: "platform", to: "/platform", label: "Платформа", icon: PlatformIcon, show: g.showPlatformNav },
         { key: "people", to: "/people", label: term("people", "one", site), icon: UsersRound },
+        ...(!internsMine ? [internsItem] : []),
         { key: "team", to: "/team", label: term("team", "one", site), icon: Contact, show: g.showUsersNav },
         { key: "users", to: "/users", label: "Пользователи", icon: Users, show: g.showUsersNav && !g.isTeamlead },
         // «Сообщения» в меню нет — это вкладка «Личные» того же «Чата». Пункт
@@ -730,13 +752,25 @@ export function NavModelProvider({ children }: { children: ReactNode }) {
     [bigSnap.status, bigManager, bigThreshold, bigPaused, permissions.isResolved, permissions.actsAsOwner]
   );
 
+  // «Стажёры»: один крошечный запрос на вкладку (посторонним — «нет»); у
+  // ответственного и Owner счётчик «на проверке» перечитывается сам.
+  const internSnap = useInternNav(activeWorkspaceId, permissions.isResolved && isModuleEnabled(site, "interns"));
+  const internCan = internSnap.data?.canManage === true;
+  const internMentor = internSnap.data?.isMentor === true;
+  const internHasMentor = internSnap.data?.hasMentor === true;
+  const internWaiting = internSnap.data?.waiting ?? 0;
+  const interns = useMemo(
+    () => (internCan ? { isMentor: internMentor, hasMentor: internHasMentor, waiting: internWaiting } : null),
+    [internCan, internMentor, internHasMentor, internWaiting]
+  );
+
   const inputs = useMemo<NavInputs>(
     () => ({ uid, members, allPages, pages, permissions, myDesk, recentIds, pinnedIds, platformAdmin, site }),
     [uid, members, allPages, pages, permissions, myDesk, recentIds, pinnedIds, platformAdmin, site]
   );
   const signals = useMemo<NavSignals>(
-    () => ({ privateUnreadTotal, workspaceChatUnread, osDispatchUnseen, osRequestsPending, ordersAlert, openOrdersCount, deskAlerts, grokPool, telegramGranted, telegramTech, telegramUnread, weeklyToRate, bigQueue }),
-    [privateUnreadTotal, workspaceChatUnread, osDispatchUnseen, osRequestsPending, ordersAlert, openOrdersCount, deskAlerts, grokPool, telegramGranted, telegramTech, telegramUnread, weeklyToRate, bigQueue]
+    () => ({ privateUnreadTotal, workspaceChatUnread, osDispatchUnseen, osRequestsPending, ordersAlert, openOrdersCount, deskAlerts, grokPool, telegramGranted, telegramTech, telegramUnread, weeklyToRate, bigQueue, interns }),
+    [privateUnreadTotal, workspaceChatUnread, osDispatchUnseen, osRequestsPending, ordersAlert, openOrdersCount, deskAlerts, grokPool, telegramGranted, telegramTech, telegramUnread, weeklyToRate, bigQueue, interns]
   );
   const pageMeta = useMemo(() => buildPageMeta(inputs), [inputs]);
   const model = useMemo(() => buildNavModel(inputs, signals, pageMeta), [inputs, signals, pageMeta]);

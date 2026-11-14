@@ -63,7 +63,22 @@ function readFormValue(form: HTMLFormElement | undefined, name: string, fallback
   return typeof raw === "string" && raw.length > 0 ? raw : fallback;
 }
 
-export function LoginForm() {
+/** Свои заголовки формы — кабинет стажёра (`/intern`) входит той же формой. */
+export interface LoginFormCopy {
+  login: string;
+  loginHint: string;
+  signup: string;
+  signupHint: string;
+}
+
+const DEFAULT_COPY: LoginFormCopy = {
+  login: "Вход в архив",
+  loginHint: "Вернитесь к столу — клиенты, сделки и команда в одном архиве",
+  signup: "Создать аккаунт",
+  signupHint: "Начните управлять командой и клиентами за пару минут",
+};
+
+export function LoginForm({ copy = DEFAULT_COPY }: { copy?: LoginFormCopy } = {}) {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(() => wasGoogleRedirectPending());
@@ -190,12 +205,10 @@ export function LoginForm() {
   return (
     <div className="nova-fade-in w-full">
       <h1 className="display text-[1.85rem] leading-[1.2] sm:text-[2rem]">
-        {mode === "login" ? "Вход в архив" : "Создать аккаунт"}
+        {mode === "login" ? copy.login : copy.signup}
       </h1>
       <p className="mt-3 text-[15px] leading-6 text-muted-foreground">
-        {mode === "login"
-          ? "Вернитесь к столу — клиенты, сделки и команда в одном архиве"
-          : "Начните управлять командой и клиентами за пару минут"}
+        {mode === "login" ? copy.loginHint : copy.signupHint}
       </p>
 
       {!isFirebaseConfigured && (

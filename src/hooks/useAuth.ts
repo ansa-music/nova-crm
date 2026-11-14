@@ -167,7 +167,9 @@ export function useAuthBootstrap() {
       // Firestore в памяти и кэши на модулях принадлежат прошлому. Первый
       // вход (было «никого») страницу не трогает.
       if (authCallbackSettled && typeof lastAppliedUid === "string" && lastAppliedUid !== uid) {
-        window.location.replace("/");
+        // Кабинет стажёра (не участник компании) — обратно в кабинет, а не на лендинг.
+        // Ровно «/intern»: страница ответственного «/interns» — обычная, ей на «/».
+        window.location.replace(/^\/intern\/?$/.test(window.location.pathname) ? "/intern" : "/");
         return;
       }
       const isSameUser = lastAppliedUid === uid && authCallbackSettled;

@@ -1,0 +1,152 @@
+import { Fragment } from "react";
+import { Check } from "lucide-react";
+import { INTERN_STAGES, openTaskOf, stageScore, type InternStage, type InternTask } from "@/services/internService";
+import { cn } from "@/utils/cn";
+
+/**
+ * Общие куски «Стажёров» — страницы ответственного и кабинета стажёра.
+ */
+
+const URL_RE = /(https?:\/\/[^\s<>"']+)/g;
+
+/** Текст как написан (переносы строк), ссылки — кликабельны. */
+export function InternText({ text, className }: { text: string; className?: string }) {
+  const parts = text.split(URL_RE);
+  return (
+    <div className={cn("whitespace-pre-wrap break-words text-sm leading-6", className)}>
+      {parts.map((part, i) =>
+        i % 2 === 1 ? (
+          <a key={i} href={part} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+            {part}
+          </a>
+        ) : (
+          <Fragment key={i}>{part}</Fragment>
+        )
+      )}
+    </div>
+  );
+}
+
+/** Тон оценки: 1–4 красный, 5–7 янтарь, 8–10 зелёный. */
+export function scoreTone(score: number): string {
+  if (score >= 8) return "border-success/40 bg-success/[0.12] text-success";
+  if (score >= 5) return "border-warning/40 bg-warning/[0.12] text-warning";
+  return "border-destructive/40 bg-destructive/[0.12] text-destructive";
+}
+
+export function ScoreChip({ score, className }: { score: number; className?: string }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex h-6 min-w-6 items-center justify-center rounded-md border px-1.5 font-mono text-[12px] font-semibold tabular-nums",
+        scoreTone(score),
+        className
+      )}
+    >
+      {score}
+    </span>
+  );
+}
+
+/**
+ * Четыре этапа по очереди: пройденный — с оценкой, текущий (открытое задание)
+ * — подсвечен, остальные — пустые.
+ */
+export function StageTrack({ tasks, size = "md" }: { tasks: readonly InternTask[]; size?: "sm" | "md" }) {
+  const open = openTaskOf(tasks);
+  return (
+    <ol className={cn("grid grid-cols-4 gap-1", size === "md" ? "text-[12px]" : "text-[11px]")} aria-label="Этапы стажировки">
+      {INTERN_STAGES.map((s) => {
+        const score = stageScore(tasks, s.key);
+        const current = open?.stage === s.key;
+        return (
+          <li
+            key={s.key}
+            className={cn(
+              "flex min-w-0 items-center justify-between gap-1 rounded-md border px-1.5",
+              size === "md" ? "h-8" : "h-7",
+              current
+                ? "border-primary/50 bg-primary/[0.10] text-primary"
+                : score !== null
+                  ? "border-border bg-muted/40 text-foreground"
+                  : "border-dashed border-border text-muted-foreground"
+            )}
+            aria-current={current ? "step" : undefined}
+          >
+            <span className="truncate font-medium">{s.label}</span>
+            {score !== null ? (
+              <span className={cn("shrink-0 rounded px-1 font-mono font-semibold tabular-nums", scoreTone(score))}>{score}</span>
+            ) : current ? (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** Выбор этапа — четыре кнопки, следующий по очереди отмечен. */
+export function StagePicker({
+  value,
+  onChange,
+  suggested,
+  tasks,
+}: {
+  value: InternStage;
+  onChange: (stage: InternStage) => void;
+  suggested: InternStage | null;
+  tasks: readonly InternTask[];
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="radiogroup" aria-label="Этап">
+      {INTERN_STAGES.map((s) => {
+        const on = value === s.key;
+        const done = stageScore(tasks, s.key) !== null;
+        return (
+          <button
+            key={s.key}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(s.key)}
+            className={cn(
+              "flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-2 text-sm font-medium transition-colors sm:min-h-10",
+              on ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-accent"
+            )}
+          >
+            {done ? <Check className="h-3.5 w-3.5" aria-hidden /> : null}
+            {s.label}
+            {suggested === s.key && !on ? <span className="text-[10px] font-normal text-muted-foreground">след.</span> : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Оценка 1–10 одной кнопкой. */
+export function ScorePicker({ value, onChange }: { value: number | null; onChange: (score: number) => void }) {
+  return (
+    <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10" role="radiogroup" aria-label="Оценка от 1 до 10">
+      {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => {
+        const on = value === n;
+        return (
+          <button
+            key={n}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(n)}
+            className={cn(
+              "flex min-h-11 items-center justify-center rounded-lg border font-mono text-base font-semibold tabular-nums transition-colors sm:min-h-10",
+              on ? cn(scoreTone(n), "ring-2 ring-current") : "border-border hover:bg-accent"
+            )}
+          >
+            {n}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

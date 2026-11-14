@@ -203,6 +203,7 @@ export const STUDIO_SITE: SiteConfig = {
     chat: false,
     announcements: false,
     prompts: false,
+    interns: false,
     people: false,
   },
   deskTemplate: { columns: STUDIO_DESK_COLUMNS },
