@@ -201,6 +201,7 @@ export default function InternsPage() {
       {header}
 
       <MentorBar data={data} mentor={mentor} meUid={profile?.uid ?? ""} onPick={() => setMentorPicker(true)} />
+      <MentorGuide startOpen={data.interns.length === 0} />
 
       <div className="flex flex-wrap gap-1.5" role="tablist">
         <button type="button" role="tab" aria-selected={tab === "list"} className={pageChipClass(tab === "list")} onClick={() => setTab("list")}>
@@ -300,6 +301,68 @@ function Shell({ children }: { children: React.ReactNode }) {
 // ---------------------------------------------------------------------
 // Ответственный.
 // ---------------------------------------------------------------------
+
+const GUIDE_SEEN_KEY = "nova:interns-guide-seen";
+
+/** «Как это работает» для ответственного: путь стажёра в 6 шагов. */
+function MentorGuide({ startOpen }: { startOpen: boolean }) {
+  const [open, setOpen] = useState(() => {
+    try {
+      return startOpen || window.localStorage.getItem(GUIDE_SEEN_KEY) !== "1";
+    } catch {
+      return startOpen;
+    }
+  });
+  const toggle = () => {
+    setOpen((v) => {
+      if (v) {
+        try {
+          window.localStorage.setItem(GUIDE_SEEN_KEY, "1");
+        } catch {
+          /* не страшно */
+        }
+      }
+      return !v;
+    });
+  };
+  const steps: Array<{ title: string; text: string }> = [
+    { title: "«+ Стажёр»", text: "Впишите имя — появится карточка с кодом приглашения." },
+    { title: "Отправьте приглашение", text: "«Скопировать приглашение» → в Telegram или WhatsApp. Стажёр откроет ссылку и войдёт." },
+    { title: "Подтвердите и дайте ник", text: "Придёт уведомление. В карточке — «Подтвердить и дать ник». Без этого задания не выдаются." },
+    { title: "Выдайте задание", text: "«Выдать задание»: этап уже выбран по очереди, сценарий — одной кнопкой из библиотеки." },
+    { title: "Проверьте", text: "Стажёр жмёт «Я закончил» → уведомление → «Проверить»: оценка 1–10 или «На доработку»." },
+    { title: "Возьмите в команду", text: "Все этапы пройдены и всё хорошо — «Взять в команду»: роль «Технарь», заказы, свой стол." },
+  ];
+  return (
+    <section className="rounded-xl border border-primary/25 bg-gradient-to-br from-primary/[0.07] to-card">
+      <button type="button" className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left" onClick={toggle} aria-expanded={open}>
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+          <GraduationCap className="h-4 w-4" aria-hidden />
+        </span>
+        <span className="flex-1 text-sm font-semibold">Как это работает — 6 шагов</span>
+        <span className="flex items-center gap-1 text-[12px] font-medium text-primary">
+          {open ? "Скрыть" : "Открыть"}
+          <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} aria-hidden />
+        </span>
+      </button>
+      {open ? (
+        <ol className="grid gap-1.5 border-t border-primary/15 px-3 pb-3 pt-2.5 sm:grid-cols-2">
+          {steps.map((s, i) => (
+            <li key={s.title} className="flex gap-2.5 rounded-lg bg-background/60 p-2">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-[12px] font-semibold text-primary-foreground">
+                {i + 1}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[13px] font-semibold">{s.title}</span>
+                <span className="block text-[12px] leading-5 text-muted-foreground">{s.text}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </section>
+  );
+}
 
 function MentorBar({
   data,

@@ -1,11 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
-import { CheckCircle2, ChevronDown, Clock, GraduationCap, Loader2, LogOut, Send } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clapperboard,
+  Clock,
+  GraduationCap,
+  HelpCircle,
+  Link2,
+  Loader2,
+  LogOut,
+  PartyPopper,
+  Send,
+  Sparkles,
+  Star,
+  Undo2,
+  UserCheck,
+  X,
+} from "lucide-react";
 import { AppBootScreen } from "@/components/common/AppBootScreen";
 import { AppDialogHost } from "@/components/common/AppDialogHost";
 import { LoginForm } from "@/components/auth/LoginForm";
-import { InternText, ScoreChip, StageTrack } from "@/components/interns/InternParts";
+import { InternText, JourneyMap, ScoreChip, countSections } from "@/components/interns/InternParts";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +33,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { signOutUser, wasGoogleRedirectPending } from "@/firebase/auth";
 import { AuthLayout } from "@/layouts/AuthLayout";
 import {
+  INTERN_STAGES,
   averageScore,
   fetchInternMe,
   joinIntern,
@@ -25,13 +45,13 @@ import {
   type InternSeat,
   type InternTask,
 } from "@/services/internService";
+import { addOwnWorkspaceId } from "@/services/authService";
 import { useAuthStore } from "@/store/authStore";
 import { useBootstrapStore } from "@/store/bootstrapStore";
 import { confirmDialog } from "@/utils/appDialog";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo } from "@/utils/date";
 import { clearInternDevice, markInternDevice } from "@/utils/internDevice";
-import { addOwnWorkspaceId } from "@/services/authService";
 
 /**
  * Кабинет стажёра — `/intern` (14.11.2026, раздел «Стажёры»).
@@ -41,18 +61,20 @@ import { addOwnWorkspaceId } from "@/services/authService";
  * каркаса приложения: ни меню, ни подписок Firestore, только функции
  * `intern_me / intern_join / intern_submit` в Supabase.
  *
- * Одна главная кнопка: «Я закончил — отправить на проверку». Новое задание и
- * оценка приходят сами (перечитка раз в 30 с на видимой вкладке и при возврате
- * на неё).
+ * Сделано «для чайника» (просьба: «стажёры обычно трудно понимают»): сверху
+ * крупно «Что делать сейчас», под ним путь этапов, задание — пять шагов с
+ * номерами и галочками (сценарий → промпты → ролик → ссылка → «Я закончил»),
+ * подсказка «Как это работает» при первом входе и по кнопке «?». Новое
+ * задание и оценка приходят сами (перечитка раз в 30 с на видимой вкладке).
  */
 
 const POLL_MS = 30_000;
 const CODE_KEY = "nova:intern-code";
-const GENERAL_OPEN_KEY = "nova:intern-general-open";
+const HELP_SEEN_KEY = "nova:intern-help-seen";
 
 const LOGIN_COPY = {
   login: "Кабинет стажёра",
-  loginHint: "Войдите своим аккаунтом — задания, сценарии, инструкции и оценки будут здесь.",
+  loginHint: "Здесь будут ваши задания, сценарии, промпты и оценки.",
   signup: "Аккаунт стажёра",
   signupHint: "Создайте аккаунт, чтобы открыть кабинет стажёра.",
 };
@@ -80,6 +102,22 @@ function storeCode(code: string | null) {
   }
 }
 
+function readFlag(key: string): boolean {
+  try {
+    return window.localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeFlag(key: string) {
+  try {
+    window.localStorage.setItem(key, "1");
+  } catch {
+    /* не страшно */
+  }
+}
+
 export default function InternPortalPage() {
   const authResolved = useBootstrapStore((s) => s.authResolved);
   const user = useAuthStore((s) => s.firebaseUser);
@@ -101,15 +139,24 @@ export default function InternPortalPage() {
     const code = urlCode || readStoredCode();
     return (
       <AuthLayout>
-        {code ? (
-          <div className="mb-6 rounded-md border border-primary/30 bg-primary/[0.06] px-3 py-2 text-sm">
-            Код приглашения <span className="font-mono font-semibold tracking-[0.15em]">{code}</span> подставится сам после входа.
-          </div>
-        ) : null}
+        <div className="mb-6 rounded-lg border border-border bg-muted/30 p-3">
+          <p className="mb-2 text-sm font-semibold">Как начать — 3 шага</p>
+          <ol className="flex flex-col gap-1.5 text-sm">
+            <MiniStep n={1}>Войдите через Google (или почту) — кнопка ниже.</MiniStep>
+            <MiniStep n={2}>
+              {code ? (
+                <>
+                  Код приглашения <span className="font-mono font-semibold tracking-[0.15em]">{code}</span> подставится сам.
+                </>
+              ) : (
+                "Введите код приглашения от ответственного."
+              )}
+            </MiniStep>
+            <MiniStep n={3}>Ответственный подтвердит вас — и появится первое задание.</MiniStep>
+          </ol>
+        </div>
         <LoginForm copy={LOGIN_COPY} />
-        <p className="mt-6 text-center text-[12px] text-muted-foreground">
-          Нет приглашения? Попросите ссылку у ответственного за стажёров.
-        </p>
+        <p className="mt-6 text-center text-[12px] text-muted-foreground">Нет приглашения? Попросите ссылку у ответственного за стажёров.</p>
       </AuthLayout>
     );
   }
@@ -131,10 +178,20 @@ export default function InternPortalPage() {
   );
 }
 
+function MiniStep({ n, children }: { n: number; children: ReactNode }) {
+  return (
+    <li className="flex gap-2">
+      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[11px] font-semibold text-primary">{n}</span>
+      <span className="min-w-0">{children}</span>
+    </li>
+  );
+}
+
 function SignedIn({ uid, email, pendingCode, clearCode }: { uid: string; email: string; pendingCode: string; clearCode: () => void }) {
   const [me, setMe] = useState<MeState>({ kind: "loading" });
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(() => !readFlag(HELP_SEEN_KEY));
   const triedCodeRef = useRef<string | null>(null);
   const knownTaskRef = useRef<string | null | undefined>(undefined);
 
@@ -224,23 +281,28 @@ function SignedIn({ uid, email, pendingCode, clearCode }: { uid: string; email: 
     document.title = openTask?.status === "active" ? `● ${stageLabel(openTask.stage)} — Кабинет стажёра` : "Кабинет стажёра";
   }, [openTask?.status, openTask?.stage]);
 
+  const closeHelp = () => {
+    writeFlag(HELP_SEEN_KEY);
+    setHelpOpen(false);
+  };
+
   return (
     <div className="min-h-[100dvh] bg-background">
       <AppDialogHost />
       <header className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur">
         <div className="mx-auto flex max-w-2xl items-center gap-2 px-4 py-2.5">
-          <GraduationCap className="h-5 w-5 shrink-0 text-primary" aria-hidden />
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+            <GraduationCap className="h-[18px] w-[18px]" aria-hidden />
+          </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">Кабинет стажёра{seat?.workspaceName ? ` · ${seat.workspaceName}` : ""}</p>
             <p className="truncate text-[11px] text-muted-foreground">{seat ? seat.nick || seat.name : email}</p>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void signOutUser()}
-            aria-label="Выйти"
-            className="text-muted-foreground"
-          >
+          <Button variant="ghost" size="sm" onClick={() => setHelpOpen((v) => !v)} aria-label="Как это работает" className="text-muted-foreground">
+            <HelpCircle className="h-4 w-4" />
+            <span className="hidden sm:inline">Как это работает</span>
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => void signOutUser()} aria-label="Выйти" className="text-muted-foreground">
             <LogOut className="h-4 w-4" />
             <span className="hidden sm:inline">Выйти</span>
           </Button>
@@ -248,11 +310,13 @@ function SignedIn({ uid, email, pendingCode, clearCode }: { uid: string; email: 
       </header>
 
       <main className="mx-auto flex max-w-2xl flex-col gap-3 px-4 py-4 pb-16">
+        {helpOpen && me.kind === "ok" && seats.length > 0 ? <HowItWorks onClose={closeHelp} /> : null}
+
         {me.kind === "loading" || joining ? (
           <>
-            <Skeleton className="h-8 rounded-lg" />
-            <Skeleton className="h-48 rounded-xl" />
+            <Skeleton className="h-24 rounded-xl" />
             <Skeleton className="h-16 rounded-xl" />
+            <Skeleton className="h-48 rounded-xl" />
           </>
         ) : me.kind === "missing" ? (
           <Alert tone="warning" title="Кабинет стажёров ещё не включён">
@@ -300,23 +364,7 @@ function SignedIn({ uid, email, pendingCode, clearCode }: { uid: string; email: 
                 ))}
               </div>
             ) : null}
-            {seat.approved ? (
-              <Cabinet seat={seat} onChanged={load} />
-            ) : (
-              <>
-                <section className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/[0.06] p-4">
-                  <Clock className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden />
-                  <div>
-                    <p className="font-semibold">Ждём подтверждения ответственного</p>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Ответственный проверит, что это вы, и даст вам ник. После этого здесь появится первое задание — страница обновится
-                      сама. Пока можно прочитать общие инструкции.
-                    </p>
-                  </div>
-                </section>
-                <GeneralBlock text={seat.general} updatedAt={seat.generalUpdatedAt} />
-              </>
-            )}
+            <Cabinet seat={seat} onChanged={load} />
           </>
         )}
       </main>
@@ -324,22 +372,533 @@ function SignedIn({ uid, email, pendingCode, clearCode }: { uid: string; email: 
   );
 }
 
+// ---------------------------------------------------------------------
+// «Как это работает» — при первом входе и по кнопке «?».
+// ---------------------------------------------------------------------
+
+function HowItWorks({ onClose }: { onClose: () => void }) {
+  const stages = INTERN_STAGES.map((s) => s.label).join(" → ");
+  const items: Array<{ icon: ReactNode; title: string; text: string }> = [
+    { icon: <UserCheck className="h-4 w-4" />, title: "Подтверждение", text: "Ответственный проверяет, что это вы, и даёт вам ник." },
+    { icon: <BookOpen className="h-4 w-4" />, title: "Задание", text: "Приходит сюда само: сценарий ролика и готовые промпты." },
+    { icon: <Clapperboard className="h-4 w-4" />, title: "Работа", text: "Делаете ролик по шагам, вставляете ссылку и жмёте «Я закончил»." },
+    { icon: <Star className="h-4 w-4" />, title: "Оценка", text: "Ответственный ставит от 1 до 10 или просит доработать." },
+  ];
+  return (
+    <section className="relative overflow-hidden rounded-xl border border-primary/30 bg-gradient-to-br from-primary/[0.10] via-card to-card p-4">
+      <button
+        type="button"
+        onClick={onClose}
+        className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+        aria-label="Закрыть"
+      >
+        <X className="h-4 w-4" />
+      </button>
+      <p className="pr-8 text-base font-semibold">Как это работает</p>
+      <p className="mt-0.5 text-[13px] text-muted-foreground">
+        Этапы идут по очереди: {stages}. Прошли все — вас берут в команду.
+      </p>
+      <ol className="mt-3 grid gap-2 sm:grid-cols-2">
+        {items.map((item, i) => (
+          <li key={item.title} className="flex gap-2.5 rounded-lg border border-border/70 bg-background/60 p-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">{item.icon}</span>
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">
+                {i + 1}. {item.title}
+              </span>
+              <span className="block text-[13px] leading-5 text-muted-foreground">{item.text}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+      <Button size="sm" className="mt-3 min-h-10" onClick={onClose}>
+        Понятно
+      </Button>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Кабинет.
+// ---------------------------------------------------------------------
+
+type Tone = "primary" | "warning" | "success" | "muted";
+
+const TONE_BOX: Record<Tone, string> = {
+  primary: "border-primary/40 bg-gradient-to-br from-primary/[0.12] to-card",
+  warning: "border-warning/50 bg-gradient-to-br from-warning/[0.12] to-card",
+  success: "border-success/40 bg-gradient-to-br from-success/[0.12] to-card",
+  muted: "border-border bg-card",
+};
+
+const TONE_ICON: Record<Tone, string> = {
+  primary: "bg-primary text-primary-foreground",
+  warning: "bg-warning text-white",
+  success: "bg-success text-white",
+  muted: "bg-muted text-muted-foreground",
+};
+
+/** Крупная карточка «Что делать сейчас» — одно предложение, без догадок. */
+function NowCard({ tone, icon, kicker, title, text, children }: { tone: Tone; icon: ReactNode; kicker: string; title: string; text?: ReactNode; children?: ReactNode }) {
+  return (
+    <section className={cn("rounded-2xl border p-4", TONE_BOX[tone])}>
+      <div className="flex items-start gap-3">
+        <span className={cn("flex h-11 w-11 shrink-0 items-center justify-center rounded-xl", TONE_ICON[tone])}>{icon}</span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{kicker}</p>
+          <h1 className="mt-0.5 text-lg font-semibold leading-snug">{title}</h1>
+          {text ? <div className="mt-1 text-sm leading-6 text-muted-foreground">{text}</div> : null}
+        </div>
+      </div>
+      {children ? <div className="mt-3">{children}</div> : null}
+    </section>
+  );
+}
+
+function Cabinet({ seat, onChanged }: { seat: InternSeat; onChanged: () => Promise<void> }) {
+  const open = openTaskOf(seat.tasks);
+  const graded = seat.tasks.filter((t) => t.status === "graded");
+  const lastGraded = graded[graded.length - 1] ?? null;
+  const avg = averageScore(seat.tasks);
+  const allDone = nextStage(seat.tasks) === null;
+  const stageIndex = open ? INTERN_STAGES.findIndex((s) => s.key === open.stage) + 1 : 0;
+
+  let now: ReactNode;
+  if (!seat.approved) {
+    now = (
+      <NowCard
+        tone="warning"
+        icon={<Clock className="h-5 w-5" />}
+        kicker="Сейчас"
+        title="Ждём, пока ответственный подтвердит вас"
+        text="Он проверит, что это вы, и даст вам ник. Потом здесь само появится первое задание — страницу обновлять не нужно."
+      >
+        <ol className="flex flex-col gap-1.5 text-sm">
+          <ProgressRow done label="Вы вошли по приглашению" />
+          <ProgressRow current label="Ответственный подтверждает и даёт ник" />
+          <ProgressRow label="Первое задание" />
+        </ol>
+      </NowCard>
+    );
+  } else if (open?.status === "active") {
+    now = open.returnNote ? (
+      <NowCard
+        tone="warning"
+        icon={<Undo2 className="h-5 w-5" />}
+        kicker={`Этап ${stageIndex} из ${INTERN_STAGES.length} · «${stageLabel(open.stage)}»`}
+        title="Нужно доработать задание"
+        text={
+          <>
+            <span className="font-medium text-foreground">Ответственный пишет:</span>
+            <InternText text={open.returnNote} className="mt-1 rounded-lg border border-warning/30 bg-background/60 px-3 py-2 text-foreground" />
+            <span className="mt-1 block">Исправьте и снова пройдите шаги 4–5 внизу.</span>
+          </>
+        }
+      />
+    ) : (
+      <NowCard
+        tone="primary"
+        icon={<Clapperboard className="h-5 w-5" />}
+        kicker={`Этап ${stageIndex} из ${INTERN_STAGES.length} · выдано ${timeAgo(open.issuedAt)}`}
+        title={`Ваше задание: «${stageLabel(open.stage)}»`}
+        text="Пройдите 5 шагов ниже по порядку. Последний шаг — кнопка «Я закончил»."
+      />
+    );
+  } else if (open?.status === "submitted") {
+    now = (
+      <NowCard
+        tone="success"
+        icon={<CheckCircle2 className="h-5 w-5" />}
+        kicker={`Отправлено ${open.submittedAt ? timeAgo(open.submittedAt) : ""}`}
+        title="Готово! Ждём оценку"
+        text="Ответственный получил уведомление и проверит работу. Оценка появится здесь сама."
+      />
+    );
+  } else if (allDone && lastGraded) {
+    now = (
+      <NowCard
+        tone="success"
+        icon={<PartyPopper className="h-5 w-5" />}
+        kicker="Все этапы пройдены"
+        title={avg !== null ? `Средний балл — ${avg}` : "Стажировка пройдена"}
+        text="Отличная работа! Ответственный решит, брать ли вас в команду. Если будет ещё задание — оно появится здесь."
+      />
+    );
+  } else if (lastGraded && lastGraded.score !== null) {
+    now = (
+      <NowCard
+        tone="success"
+        icon={<Star className="h-5 w-5" />}
+        kicker={`Оценка за «${stageLabel(lastGraded.stage)}»`}
+        title={`${lastGraded.score} из 10`}
+        text={
+          <>
+            {lastGraded.review ? <InternText text={lastGraded.review} className="mb-1 text-foreground" /> : null}
+            Ждите следующее задание — оно появится здесь само.
+          </>
+        }
+      />
+    );
+  } else {
+    now = (
+      <NowCard
+        tone="muted"
+        icon={<Clock className="h-5 w-5" />}
+        kicker="Сейчас"
+        title="Ждём первое задание"
+        text="Ответственный уже подтвердил вас. Задание появится здесь само. Пока откройте «Памятку» внизу и прочитайте её."
+      />
+    );
+  }
+
+  return (
+    <>
+      {now}
+      {seat.approved ? (
+        <section className="rounded-xl border border-border bg-card px-2 pb-1 pt-3">
+          <JourneyMap tasks={seat.tasks} />
+        </section>
+      ) : null}
+      {open?.status === "active" ? <TaskSteps seat={seat} task={open} onChanged={onChanged} /> : null}
+      {open?.status === "submitted" ? <SubmittedTask task={open} /> : null}
+      <GuideBlock text={seat.general} updatedAt={seat.generalUpdatedAt} defaultOpen={!seat.approved || !open} />
+      <HistoryBlock tasks={graded} />
+    </>
+  );
+}
+
+function ProgressRow({ label, done = false, current = false }: { label: string; done?: boolean; current?: boolean }) {
+  return (
+    <li className="flex items-center gap-2">
+      <span
+        className={cn(
+          "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border",
+          done ? "border-success bg-success text-white" : current ? "border-warning bg-warning/20" : "border-border"
+        )}
+      >
+        {done ? <Check className="h-3 w-3" aria-hidden /> : current ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-warning" /> : null}
+      </span>
+      <span className={cn(done ? "text-foreground" : current ? "font-medium text-foreground" : "text-muted-foreground")}>{label}</span>
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Задание — пять шагов.
+// ---------------------------------------------------------------------
+
+function seenKey(taskId: string, part: string) {
+  return `nova:intern-seen:${taskId}:${part}`;
+}
+
+/** Один шаг: номер (или галочка), заголовок, подсказка, раскрываемое тело. */
+function StepCard({
+  n,
+  icon,
+  title,
+  hint,
+  done,
+  open,
+  onToggle,
+  children,
+  highlight = false,
+}: {
+  n: number;
+  icon: ReactNode;
+  title: string;
+  hint?: string;
+  done: boolean;
+  open?: boolean;
+  onToggle?: () => void;
+  children?: ReactNode;
+  highlight?: boolean;
+}) {
+  const collapsible = Boolean(onToggle);
+  const head = (
+    <>
+      <span
+        className={cn(
+          "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 text-sm font-semibold",
+          done ? "border-success bg-success text-white" : highlight ? "border-primary bg-primary text-primary-foreground" : "border-primary/40 text-primary"
+        )}
+      >
+        {done ? <Check className="h-4 w-4" aria-hidden /> : n}
+      </span>
+      <span className="min-w-0 flex-1 text-left">
+        <span className="flex items-center gap-1.5 text-[15px] font-semibold">
+          <span className="text-muted-foreground">{icon}</span>
+          {title}
+        </span>
+        {hint ? <span className="mt-0.5 block text-[13px] leading-5 text-muted-foreground">{hint}</span> : null}
+      </span>
+      {collapsible ? (
+        <span className="flex shrink-0 items-center gap-1 text-[12px] font-medium text-primary">
+          {open ? "Скрыть" : "Открыть"}
+          <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} aria-hidden />
+        </span>
+      ) : null}
+    </>
+  );
+  return (
+    <li className={cn("rounded-xl border bg-card", highlight ? "border-primary/50" : "border-border")}>
+      {collapsible ? (
+        <button type="button" className="flex w-full items-start gap-3 p-3" onClick={onToggle} aria-expanded={open}>
+          {head}
+        </button>
+      ) : (
+        <div className="flex items-start gap-3 p-3">{head}</div>
+      )}
+      {children && (!collapsible || open) ? <div className="border-t border-border px-3 pb-3 pt-3">{children}</div> : null}
+    </li>
+  );
+}
+
+function TaskSteps({ seat, task, onChanged }: { seat: InternSeat; task: InternTask; onChanged: () => Promise<void> }) {
+  const [openStep, setOpenStep] = useState<number | null>(() => (readFlag(seenKey(task.id, "scenario")) ? null : 1));
+  const [seenScenario, setSeenScenario] = useState(() => readFlag(seenKey(task.id, "scenario")));
+  const [seenPrompts, setSeenPrompts] = useState(() => readFlag(seenKey(task.id, "prompts")));
+  const [link, setLink] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [linkHelp, setLinkHelp] = useState(false);
+  const trimmed = link.trim();
+  const linkOk = /^https?:\/\/\S+$/i.test(trimmed);
+  const linkBad = trimmed !== "" && !linkOk;
+  const stageNote = seat.stageNotes[task.stage]?.trim() ?? "";
+  const scenes = countSections(task.scenario);
+
+  function toggle(step: number) {
+    setOpenStep((cur) => (cur === step ? null : step));
+    if (step === 1 && !seenScenario) {
+      writeFlag(seenKey(task.id, "scenario"));
+      setSeenScenario(true);
+    }
+    if (step === 2 && !seenPrompts) {
+      writeFlag(seenKey(task.id, "prompts"));
+      setSeenPrompts(true);
+    }
+  }
+
+  async function submit() {
+    const ok = await confirmDialog({
+      title: "Отправить работу на проверку?",
+      description: `«${stageLabel(task.stage)}» уйдёт ответственному, ему придёт уведомление.${linkOk ? "" : " Ссылки на работу нет — ответственный не увидит ролик, лучше вставить её."} После отправки изменить нельзя.`,
+      confirmLabel: "Да, отправить",
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await submitInternTask(seat.workspaceId, task.id, link, note);
+      toast.success("Отправлено! Ждите оценку.");
+      await onChanged();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Не удалось отправить");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="px-1 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">Что сделать — по шагам</h2>
+      <ol className="flex flex-col gap-2">
+        <StepCard
+          n={1}
+          icon={<BookOpen className="h-4 w-4" />}
+          title="Прочитайте сценарий"
+          hint={scenes ? `${scenes} сцен — что показать в каждой. Читайте целиком.` : "Что должно быть в ролике. Читайте целиком."}
+          done={seenScenario}
+          open={openStep === 1}
+          onToggle={() => toggle(1)}
+          highlight={!seenScenario}
+        >
+          <InternText text={task.scenario} />
+          {task.instructions ? (
+            <div className="mt-3 rounded-lg border border-primary/30 bg-primary/[0.05] px-3 py-2">
+              <p className="mb-1 text-[12px] font-semibold uppercase tracking-wider text-primary">Инструкция к этому заданию</p>
+              <InternText text={task.instructions} />
+            </div>
+          ) : null}
+        </StepCard>
+
+        <StepCard
+          n={2}
+          icon={<Sparkles className="h-4 w-4" />}
+          title="Возьмите промпты"
+          hint={stageNote ? "Готовые промпты этапа: нажмите «Копировать» и вставьте в генератор." : "Для этого этапа промптов нет — спросите ответственного."}
+          done={seenPrompts}
+          open={openStep === 2}
+          onToggle={stageNote ? () => toggle(2) : undefined}
+          highlight={seenScenario && !seenPrompts}
+        >
+          {stageNote ? <InternText text={stageNote} /> : undefined}
+        </StepCard>
+
+        <StepCard
+          n={3}
+          icon={<Clapperboard className="h-4 w-4" />}
+          title="Сделайте ролик"
+          hint="Идите по сценарию сцена за сценой. Не знаете, как написать промпт кадра, — откройте «Памятку» внизу страницы."
+          done={linkOk}
+        />
+
+        <StepCard
+          n={4}
+          icon={<Link2 className="h-4 w-4" />}
+          title="Вставьте ссылку на готовый ролик"
+          hint="Ответственный откроет её, чтобы посмотреть работу."
+          done={linkOk}
+          highlight={seenScenario && seenPrompts && !linkOk}
+        >
+          <div className="flex flex-col gap-2">
+            <Input
+              value={link}
+              onChange={(e) => setLink(e.target.value)}
+              placeholder="https://drive.google.com/…"
+              inputMode="url"
+              maxLength={1000}
+              className="min-h-11"
+              aria-label="Ссылка на готовый ролик"
+            />
+            {linkBad ? <p className="text-[12px] text-destructive">Ссылка должна начинаться с https://</p> : null}
+            <button type="button" className="self-start text-[13px] font-medium text-primary hover:underline" onClick={() => setLinkHelp((v) => !v)}>
+              {linkHelp ? "Скрыть подсказку" : "Как получить ссылку?"}
+            </button>
+            {linkHelp ? (
+              <ol className="flex flex-col gap-1 rounded-lg bg-muted/40 p-3 text-[13px]">
+                <MiniStep n={1}>Загрузите ролик на Google Диск (drive.google.com → «Создать» → «Загрузить файлы»).</MiniStep>
+                <MiniStep n={2}>Нажмите на файл правой кнопкой → «Поделиться» (или «Открыть доступ»).</MiniStep>
+                <MiniStep n={3}>В «Общий доступ» выберите «Все, у кого есть ссылка».</MiniStep>
+                <MiniStep n={4}>Нажмите «Копировать ссылку» и вставьте её в поле выше.</MiniStep>
+              </ol>
+            ) : null}
+          </div>
+        </StepCard>
+
+        <StepCard
+          n={5}
+          icon={<Send className="h-4 w-4" />}
+          title="Нажмите «Я закончил»"
+          hint="Работа уйдёт на проверку, ответственному придёт уведомление."
+          done={false}
+          highlight={linkOk}
+        >
+          <div className="flex flex-col gap-2">
+            <Textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Комментарий ответственному (необязательно): что получилось, что было трудно"
+              rows={2}
+              maxLength={4000}
+              aria-label="Комментарий"
+            />
+            <Button size="lg" className="min-h-12 w-full text-base" disabled={busy || linkBad} onClick={() => void submit()}>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              Я закончил — отправить на проверку
+            </Button>
+          </div>
+        </StepCard>
+      </ol>
+    </section>
+  );
+}
+
+function SubmittedTask({ task }: { task: InternTask }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="rounded-xl border border-border bg-card">
+      <button type="button" className="flex w-full items-center gap-2 px-3 py-3 text-left" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        <BookOpen className="h-4 w-4 text-muted-foreground" aria-hidden />
+        <span className="flex-1 text-sm font-medium">Отправленное задание «{stageLabel(task.stage)}»</span>
+        <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
+      </button>
+      {open ? (
+        <div className="flex flex-col gap-2 border-t border-border px-3 py-3">
+          {task.submitLink ? (
+            <a href={task.submitLink} target="_blank" rel="noopener noreferrer" className="break-all text-sm text-primary underline underline-offset-2">
+              {task.submitLink}
+            </a>
+          ) : null}
+          <InternText text={task.scenario} />
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Памятка, оценки, вход по коду, «взяли в команду».
+// ---------------------------------------------------------------------
+
+function GuideBlock({ text, updatedAt, defaultOpen }: { text: string; updatedAt: number | null; defaultOpen: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
+  if (!text.trim()) return null;
+  return (
+    <section className="rounded-xl border border-border bg-card">
+      <button type="button" className="flex w-full items-center gap-3 px-3 py-3 text-left" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+          <BookOpen className="h-4 w-4" aria-hidden />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold">Памятка и правила</span>
+          <span className="block text-[13px] text-muted-foreground">
+            Как устроена стажировка и как писать промпты{updatedAt ? ` · обновлено ${formatDate(updatedAt, "d MMM")}` : ""}
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1 text-[12px] font-medium text-primary">
+          {open ? "Скрыть" : "Открыть"}
+          <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} aria-hidden />
+        </span>
+      </button>
+      {open ? (
+        <div className="border-t border-border px-3 py-3">
+          <InternText text={text} />
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function HistoryBlock({ tasks }: { tasks: InternTask[] }) {
+  if (!tasks.length) return null;
+  return (
+    <section className="flex flex-col gap-1.5">
+      <h2 className="px-1 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">Мои оценки</h2>
+      {[...tasks].reverse().map((t) => (
+        <div key={t.id} className="flex items-start gap-2.5 rounded-xl border border-border bg-card px-3 py-2.5">
+          {t.score !== null ? <ScoreChip score={t.score} className="h-8 min-w-8 text-sm" /> : null}
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium">
+              {stageLabel(t.stage)}
+              <span className="ml-2 text-[12px] font-normal text-muted-foreground">{t.gradedAt ? formatDate(t.gradedAt, "d MMM") : ""}</span>
+            </p>
+            {t.review ? <InternText text={t.review} className="text-[13px] text-muted-foreground" /> : null}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 /** Стажёра взяли в команду — один шаг до рабочего кабинета. */
 function PromotedBox({ uid, seat }: { uid: string; seat: InternSeat }) {
   const [busy, setBusy] = useState(false);
   return (
-    <div className="mx-auto mt-6 flex w-full max-w-sm flex-col gap-3 rounded-xl border border-success/40 bg-card p-5">
-      <CheckCircle2 className="h-8 w-8 text-success" aria-hidden />
-      <div>
-        <h1 className="text-lg font-semibold">Вас взяли в команду!</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Стажировка пройдена. Теперь вы «Технарь»{seat.nick ? ` с ником «${seat.nick}»` : ""}
+    <NowCard
+      tone="success"
+      icon={<PartyPopper className="h-5 w-5" />}
+      kicker="Стажировка пройдена"
+      title="Вас взяли в команду!"
+      text={
+        <>
+          Теперь вы «Технарь»{seat.nick ? ` с ником «${seat.nick}»` : ""}
           {seat.workspaceName ? ` в ${seat.workspaceName}` : ""}: вам открыты заказы. В рабочем кабинете нажмите «Новый стол» — это ваш
           рабочий стол.
-        </p>
-      </div>
+        </>
+      }
+    >
       <Button
-        className="min-h-11"
+        size="lg"
+        className="min-h-12 w-full"
         disabled={busy}
         onClick={async () => {
           setBusy(true);
@@ -356,7 +915,7 @@ function PromotedBox({ uid, seat }: { uid: string; seat: InternSeat }) {
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
         Открыть рабочий кабинет
       </Button>
-    </div>
+    </NowCard>
   );
 }
 
@@ -379,8 +938,10 @@ function JoinBox({
   const [code, setCode] = useState(initialCode);
   const clean = normalizeInternCode(code);
   return (
-    <div className="mx-auto mt-6 flex w-full max-w-sm flex-col gap-3 rounded-xl border border-border bg-card p-5">
-      <GraduationCap className="h-8 w-8 text-primary" aria-hidden />
+    <div className="mx-auto mt-4 flex w-full max-w-sm flex-col gap-3 rounded-2xl border border-border bg-card p-5">
+      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/15 text-primary">
+        <GraduationCap className="h-5 w-5" aria-hidden />
+      </span>
       {archivedName !== null ? (
         <Alert tone="info" title="Стажировка закрыта">
           Ответственный убрал вас из стажёров{archivedName ? ` (${archivedName})` : ""}. Если это ошибка — попросите новое приглашение.
@@ -405,264 +966,16 @@ function JoinBox({
           autoComplete="off"
           spellCheck={false}
           maxLength={20}
-          className="min-h-11 text-center font-mono text-lg tracking-[0.2em]"
+          className="min-h-12 text-center font-mono text-lg tracking-[0.2em]"
           aria-label="Код приглашения"
         />
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
-        <Button type="submit" className="min-h-11" disabled={clean.length !== 8 || busy}>
+        <Button type="submit" size="lg" className="min-h-12" disabled={clean.length !== 8 || busy}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           Войти в кабинет
         </Button>
       </form>
       <p className="text-[12px] text-muted-foreground">Вы вошли как {email || "без почты"}. Не тот аккаунт — нажмите «Выйти» вверху.</p>
     </div>
-  );
-}
-
-function Cabinet({ seat, onChanged }: { seat: InternSeat; onChanged: () => Promise<void> }) {
-  const open = openTaskOf(seat.tasks);
-  const graded = useMemo(() => seat.tasks.filter((t) => t.status === "graded"), [seat.tasks]);
-  const lastGraded = graded[graded.length - 1] ?? null;
-  const avg = averageScore(seat.tasks);
-  const allDone = nextStage(seat.tasks) === null;
-
-  return (
-    <>
-      <StageTrack tasks={seat.tasks} />
-
-      {open?.status === "active" ? (
-        <ActiveTask seat={seat} task={open} onChanged={onChanged} />
-      ) : open?.status === "submitted" ? (
-        <section className="flex flex-col gap-3 rounded-xl border border-success/40 bg-success/[0.06] p-4">
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" aria-hidden />
-            <div>
-              <p className="font-semibold">«{stageLabel(open.stage)}» отправлено на проверку</p>
-              <p className="mt-0.5 text-sm text-muted-foreground">
-                {open.submittedAt ? `${formatDate(open.submittedAt, "d MMM, HH:mm")}. ` : ""}Ответственный получил уведомление — оценка появится здесь.
-              </p>
-            </div>
-          </div>
-          <TaskBody task={open} collapsible />
-        </section>
-      ) : (
-        <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
-          {lastGraded && lastGraded.score !== null ? (
-            <div className="flex items-start gap-3">
-              <ScoreChip score={lastGraded.score} className="h-10 min-w-10 text-lg" />
-              <div className="min-w-0">
-                <p className="font-semibold">
-                  Оценка за «{stageLabel(lastGraded.stage)}»: {lastGraded.score} из 10
-                </p>
-                {lastGraded.review ? <InternText text={lastGraded.review} className="mt-1 text-muted-foreground" /> : null}
-              </div>
-            </div>
-          ) : null}
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Clock className="h-4 w-4 shrink-0" aria-hidden />
-            {allDone && lastGraded
-              ? `Все этапы пройдены${avg !== null ? `, средний балл ${avg}` : ""}. Если будет ещё задание — оно появится здесь.`
-              : lastGraded
-                ? "Ждите следующее задание — оно появится здесь само."
-                : "Ждите первое задание — оно появится здесь само. Пока прочитайте общие инструкции ниже."}
-          </div>
-        </section>
-      )}
-
-      <GeneralBlock text={seat.general} updatedAt={seat.generalUpdatedAt} />
-      <HistoryBlock tasks={graded} />
-    </>
-  );
-}
-
-function TaskBody({ task, collapsible = false }: { task: InternTask; collapsible?: boolean }) {
-  const [open, setOpen] = useState(!collapsible);
-  const body = (
-    <div className="flex flex-col gap-3">
-      <div>
-        <p className="mb-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Сценарий</p>
-        <InternText text={task.scenario} />
-      </div>
-      {task.instructions ? (
-        <div>
-          <p className="mb-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Инструкция</p>
-          <InternText text={task.instructions} />
-        </div>
-      ) : null}
-    </div>
-  );
-  if (!collapsible) return body;
-  return (
-    <div>
-      <button
-        type="button"
-        className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground hover:text-foreground"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-      >
-        <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} aria-hidden />
-        Задание
-      </button>
-      {open ? <div className="mt-2">{body}</div> : null}
-    </div>
-  );
-}
-
-function ActiveTask({ seat, task, onChanged }: { seat: InternSeat; task: InternTask; onChanged: () => Promise<void> }) {
-  const [link, setLink] = useState("");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const linkBad = link.trim() !== "" && !/^https?:\/\/\S+$/i.test(link.trim());
-
-  return (
-    <section className="flex flex-col gap-4 rounded-xl border border-primary/40 bg-card p-4">
-      <div>
-        <p className="eyebrow text-primary">Ваше задание</p>
-        <h1 className="mt-0.5 text-xl font-semibold">{stageLabel(task.stage)}</h1>
-        <p className="mt-0.5 text-[12px] text-muted-foreground">
-          Выдано {formatDate(task.issuedAt, "d MMM, HH:mm")} · {timeAgo(task.issuedAt)}
-        </p>
-      </div>
-
-      {task.returnNote ? (
-        <Alert tone="warning" title="Вернули на доработку">
-          <InternText text={task.returnNote} className="text-foreground" />
-        </Alert>
-      ) : null}
-
-      <TaskBody task={task} />
-
-      <StageNote stage={task.stage} text={seat.stageNotes[task.stage]} />
-
-      <div className="flex flex-col gap-2 border-t border-border pt-4">
-        <Input
-          value={link}
-          onChange={(e) => setLink(e.target.value)}
-          placeholder="Ссылка на работу — необязательно"
-          inputMode="url"
-          maxLength={1000}
-          className="min-h-11"
-          aria-label="Ссылка на готовую работу"
-        />
-        {linkBad ? <p className="text-[12px] text-destructive">Ссылка должна начинаться с https://</p> : null}
-        <Textarea
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="Комментарий ответственному — необязательно"
-          rows={2}
-          maxLength={4000}
-          aria-label="Комментарий"
-        />
-        <Button
-          size="lg"
-          className="min-h-12 w-full"
-          disabled={busy || linkBad}
-          onClick={async () => {
-            const ok = await confirmDialog({
-              title: "Отправить на проверку?",
-              description: `«${stageLabel(task.stage)}» уйдёт ответственному, ему придёт уведомление. После отправки изменить нельзя.`,
-              confirmLabel: "Да, я закончил",
-            });
-            if (!ok) return;
-            setBusy(true);
-            try {
-              await submitInternTask(seat.workspaceId, task.id, link, note);
-              toast.success("Отправлено! Ждите оценку.");
-              await onChanged();
-            } catch (e) {
-              toast.error(e instanceof Error ? e.message : "Не удалось отправить");
-              setBusy(false);
-            }
-          }}
-        >
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-          Я закончил — отправить на проверку
-        </Button>
-      </div>
-    </section>
-  );
-}
-
-/** Инструкция этапа (памятка, промпты) — под заданием, раскрывается по нажатию. */
-function StageNote({ stage, text }: { stage: InternTask["stage"]; text: string }) {
-  const [open, setOpen] = useState(false);
-  if (!text.trim()) return null;
-  return (
-    <div className="rounded-lg border border-border">
-      <button
-        type="button"
-        className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm font-medium"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-      >
-        <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
-        <span className="flex-1">Инструкция и промпты этапа «{stageLabel(stage)}»</span>
-      </button>
-      {open ? (
-        <div className="max-h-[70vh] overflow-y-auto border-t border-border px-3 py-3">
-          <InternText text={text} />
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function GeneralBlock({ text, updatedAt }: { text: string; updatedAt: number | null }) {
-  const [open, setOpen] = useState(() => {
-    try {
-      return window.localStorage.getItem(GENERAL_OPEN_KEY) !== "0";
-    } catch {
-      return true;
-    }
-  });
-  if (!text.trim()) return null;
-  return (
-    <section className="rounded-xl border border-border bg-card">
-      <button
-        type="button"
-        className="flex w-full items-center gap-2 px-4 py-3 text-left"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen((v) => {
-            try {
-              window.localStorage.setItem(GENERAL_OPEN_KEY, v ? "0" : "1");
-            } catch {
-              /* не страшно */
-            }
-            return !v;
-          });
-        }}
-      >
-        <span className="flex-1 font-medium">Общие инструкции</span>
-        {updatedAt ? <span className="text-[11px] text-muted-foreground">обновлено {formatDate(updatedAt, "d MMM")}</span> : null}
-        <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
-      </button>
-      {open ? (
-        <div className="border-t border-border px-4 py-3">
-          <InternText text={text} />
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
-function HistoryBlock({ tasks }: { tasks: InternTask[] }) {
-  if (!tasks.length) return null;
-  return (
-    <section className="flex flex-col gap-1.5">
-      <h2 className="px-1 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Мои оценки</h2>
-      {[...tasks].reverse().map((t) => (
-        <div key={t.id} className="flex items-start gap-2.5 rounded-lg border border-border px-3 py-2">
-          {t.score !== null ? <ScoreChip score={t.score} /> : null}
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium">
-              {stageLabel(t.stage)}
-              <span className="ml-2 text-[12px] font-normal text-muted-foreground">{t.gradedAt ? formatDate(t.gradedAt, "d MMM") : ""}</span>
-            </p>
-            {t.review ? <InternText text={t.review} className="text-[13px] text-muted-foreground" /> : null}
-          </div>
-        </div>
-      ))}
-    </section>
   );
 }

@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { toast } from "sonner";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Trophy } from "lucide-react";
 import { INTERN_STAGES, openTaskOf, stageScore, type InternStage, type InternTask } from "@/services/internService";
 import { cn } from "@/utils/cn";
 
@@ -101,29 +101,148 @@ function splitBlocks(text: string): TextBlock[] {
   return out;
 }
 
+/** «Визуал: …», «Озвучка: …», «Когда: …» — метка в начале строки. */
+const LABEL_RE = /^([A-Za-zА-ЯЁ][^:«»"\n]{0,32}):\s+(.*)$/;
+/** Таймкод сцены: «0:10–0:20», «00:00–00:10». */
+const TIME_RE = /\s*[·|(]?\s*(\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2})\s*\)?\s*/;
+
+/** Метка — короткая подпись («Текст (диктор)», «Кто в кадре»), а не начало фразы. */
+function isLabel(candidate: string): boolean {
+  const words = candidate.replace(/\([^)]*\)/g, " ").trim().split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= 3;
+}
+
+function Line({ text }: { text: string }) {
+  if (!text.trim()) return <p className="h-2" aria-hidden />;
+  const label = LABEL_RE.exec(text);
+  if (label && isLabel(label[1])) {
+    return (
+      <p>
+        <span className="font-semibold text-foreground/90">{label[1]}:</span> {linkify(label[2])}
+      </p>
+    );
+  }
+  return <p>{linkify(text)}</p>;
+}
+
+function SectionHeading({ text }: { text: string }) {
+  const time = TIME_RE.exec(text);
+  const title = time ? text.replace(TIME_RE, " ").replace(/\s+[—–-]\s*$/, "").trim() : text;
+  return (
+    <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="font-semibold text-foreground">{linkify(title)}</span>
+      {time ? (
+        <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-primary">{time[1].replace(/\s+/g, "")}</span>
+      ) : null}
+    </div>
+  );
+}
+
+type Section = { heading: string | null; blocks: TextBlock[] };
+
+function splitSections(blocks: TextBlock[]): Section[] {
+  const out: Section[] = [{ heading: null, blocks: [] }];
+  for (const block of blocks) {
+    const heading = block.kind === "line" ? /^#{1,3}\s+(.*)$/.exec(block.text) : null;
+    if (heading) out.push({ heading: heading[1], blocks: [] });
+    else out[out.length - 1].blocks.push(block);
+  }
+  return out;
+}
+
+function Blocks({ blocks }: { blocks: TextBlock[] }) {
+  // Пустые строки по краям секции не нужны — отступы даёт сама карточка.
+  let start = 0;
+  let end = blocks.length;
+  while (start < end && blocks[start].kind === "line" && !blocks[start].text.trim()) start++;
+  while (end > start && blocks[end - 1].kind === "line" && !blocks[end - 1].text.trim()) end--;
+  return (
+    <>
+      {blocks.slice(start, end).map((block, i) =>
+        block.kind === "prompt" ? (block.text ? <PromptBlock key={i} text={block.text} /> : null) : <Line key={i} text={block.text} />
+      )}
+    </>
+  );
+}
+
 /**
  * Текст как написан (переносы строк), ссылки — кликабельны. Строка с «## » —
- * заголовок раздела (длинные памятки и сценарии читаются по разделам), текст
- * между строками ``` — готовый промпт с кнопкой «Копировать».
+ * заголовок раздела: всё до следующего заголовка — одна карточка (сцена
+ * сценария, раздел памятки), таймкод сцены — бейджем. «Метка: текст» — метка
+ * жирным. Текст между строками ``` — готовый промпт с кнопкой «Копировать».
  */
 export function InternText({ text, className }: { text: string; className?: string }) {
-  const blocks = splitBlocks(text);
+  const sections = splitSections(splitBlocks(text));
   return (
     <div className={cn("whitespace-pre-wrap break-words text-sm leading-6", className)}>
-      {blocks.map((block, i) => {
-        if (block.kind === "prompt") return block.text ? <PromptBlock key={i} text={block.text} /> : null;
-        const line = block.text;
-        const heading = /^#{1,3}\s+(.*)$/.exec(line);
-        if (heading) {
-          return (
-            <p key={i} className={cn("font-semibold text-foreground", i > 0 && "mt-3")}>
-              {linkify(heading[1])}
-            </p>
-          );
-        }
-        return line.trim() ? <p key={i}>{linkify(line)}</p> : <p key={i} className="h-2" aria-hidden />;
-      })}
+      {sections.map((section, i) =>
+        section.heading === null ? (
+          <Blocks key={i} blocks={section.blocks} />
+        ) : (
+          <section key={i} className="mt-2 rounded-lg border border-border/70 bg-muted/25 px-3 py-2 first:mt-0">
+            <SectionHeading text={section.heading} />
+            <Blocks blocks={section.blocks} />
+          </section>
+        )
+      )}
     </div>
+  );
+}
+
+/** Сколько разделов («## ») в тексте — «24 сцены». */
+export function countSections(text: string): number {
+  return splitSections(splitBlocks(text)).filter((s) => s.heading !== null).length;
+}
+
+/**
+ * Путь стажировки для кабинета: четыре этапа кружками с линией между ними,
+ * пройденный — с оценкой, текущий — пульсирует, впереди — номер; в конце —
+ * «В команду».
+ */
+export function JourneyMap({ tasks }: { tasks: readonly InternTask[] }) {
+  const open = openTaskOf(tasks);
+  const steps = INTERN_STAGES.map((s, i) => {
+    const score = stageScore(tasks, s.key);
+    const current = open?.stage === s.key;
+    return { ...s, i, score, current, done: score !== null && !current };
+  });
+  return (
+    <ol className="relative grid grid-cols-5" aria-label="Путь стажировки">
+      <span className="pointer-events-none absolute left-[10%] right-[10%] top-[18px] h-0.5 bg-border" aria-hidden />
+      {steps.map((s) => (
+        <li key={s.key} className="relative flex flex-col items-center gap-1 text-center" aria-current={s.current ? "step" : undefined}>
+          <span
+            className={cn(
+              "relative z-[1] flex h-9 w-9 items-center justify-center rounded-full border-2 text-sm font-semibold",
+              s.current
+                ? "border-primary bg-primary text-primary-foreground shadow-[0_0_0_4px] shadow-primary/20"
+                : s.done
+                  ? "border-success bg-success text-white"
+                  : "border-border bg-background text-muted-foreground"
+            )}
+          >
+            {s.done ? <Check className="h-4 w-4" aria-hidden /> : s.i + 1}
+          </span>
+          <span className={cn("text-[12px] font-medium leading-tight", s.current ? "text-primary" : s.done ? "text-foreground" : "text-muted-foreground")}>
+            {s.label}
+          </span>
+          <span className="h-4 text-[11px] leading-4">
+            {s.current ? (
+              <span className="text-primary">сейчас</span>
+            ) : s.score !== null ? (
+              <span className={cn("rounded px-1 font-mono font-semibold", scoreTone(s.score))}>{s.score}/10</span>
+            ) : null}
+          </span>
+        </li>
+      ))}
+      <li className="relative flex flex-col items-center gap-1 text-center">
+        <span className="relative z-[1] flex h-9 w-9 items-center justify-center rounded-full border-2 border-dashed border-success/50 bg-background text-success">
+          <Trophy className="h-4 w-4" aria-hidden />
+        </span>
+        <span className="text-[12px] font-medium leading-tight text-muted-foreground">В команду</span>
+        <span className="h-4" />
+      </li>
+    </ol>
   );
 }
 
