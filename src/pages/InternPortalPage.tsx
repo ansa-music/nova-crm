@@ -24,7 +24,7 @@ import {
 import { AppBootScreen } from "@/components/common/AppBootScreen";
 import { AppDialogHost } from "@/components/common/AppDialogHost";
 import { LoginForm } from "@/components/auth/LoginForm";
-import { InternText, JourneyMap, ScoreChip, countSections } from "@/components/interns/InternParts";
+import { InternText, JourneyMap, ScoreChip, TextWindow, countSections } from "@/components/interns/InternParts";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -51,6 +51,7 @@ import { useBootstrapStore } from "@/store/bootstrapStore";
 import { confirmDialog } from "@/utils/appDialog";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo } from "@/utils/date";
+import { pluralRu } from "@/utils/format";
 import { clearInternDevice, markInternDevice } from "@/utils/internDevice";
 
 /**
@@ -309,7 +310,7 @@ function SignedIn({ uid, email, pendingCode, clearCode }: { uid: string; email: 
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-2xl flex-col gap-3 px-4 py-4 pb-16">
+      <main className="mx-auto flex max-w-2xl flex-col gap-3 px-4 py-4 pb-28">
         {helpOpen && me.kind === "ok" && seats.length > 0 ? <HowItWorks onClose={closeHelp} /> : null}
 
         {me.kind === "loading" || joining ? (
@@ -490,8 +491,8 @@ function Cabinet({ seat, onChanged }: { seat: InternSeat; onChanged: () => Promi
         text={
           <>
             <span className="font-medium text-foreground">Ответственный пишет:</span>
-            <InternText text={open.returnNote} className="mt-1 rounded-lg border border-warning/30 bg-background/60 px-3 py-2 text-foreground" />
-            <span className="mt-1 block">Исправьте и снова пройдите шаги 4–5 внизу.</span>
+            <InternText text={open.returnNote} className="mt-1 max-h-[30dvh] overflow-y-auto rounded-lg border border-warning/30 bg-background/60 px-3 py-2 text-foreground" />
+            <span className="mt-1 block">Исправьте ролик, вставьте новую ссылку (шаг 4) и нажмите «Я закончил» внизу экрана.</span>
           </>
         }
       />
@@ -501,7 +502,7 @@ function Cabinet({ seat, onChanged }: { seat: InternSeat; onChanged: () => Promi
         icon={<Clapperboard className="h-5 w-5" />}
         kicker={`Этап ${stageIndex} из ${INTERN_STAGES.length} · выдано ${timeAgo(open.issuedAt)}`}
         title={`Ваше задание: «${stageLabel(open.stage)}»`}
-        text="Пройдите 5 шагов ниже по порядку. Последний шаг — кнопка «Я закончил»."
+        text="Откройте шаги ниже по порядку. Кнопка «Я закончил» — всегда внизу экрана."
       />
     );
   } else if (open?.status === "submitted") {
@@ -591,6 +592,10 @@ function seenKey(taskId: string, part: string) {
   return `nova:intern-seen:${taskId}:${part}`;
 }
 
+function stepAnchor(n: number) {
+  return `intern-step-${n}`;
+}
+
 /** Один шаг: номер (или галочка), заголовок, подсказка, раскрываемое тело. */
 function StepCard({
   n,
@@ -613,6 +618,7 @@ function StepCard({
   children?: ReactNode;
   highlight?: boolean;
 }) {
+  const anchorId = stepAnchor(n);
   const collapsible = Boolean(onToggle);
   const head = (
     <>
@@ -640,7 +646,7 @@ function StepCard({
     </>
   );
   return (
-    <li className={cn("rounded-xl border bg-card", highlight ? "border-primary/50" : "border-border")}>
+    <li id={anchorId} className={cn("scroll-mt-16 rounded-xl border bg-card", highlight ? "border-primary/50" : "border-border")}>
       {collapsible ? (
         <button type="button" className="flex w-full items-start gap-3 p-3" onClick={onToggle} aria-expanded={open}>
           {head}
@@ -654,21 +660,32 @@ function StepCard({
 }
 
 function TaskSteps({ seat, task, onChanged }: { seat: InternSeat; task: InternTask; onChanged: () => Promise<void> }) {
-  const [openStep, setOpenStep] = useState<number | null>(() => (readFlag(seenKey(task.id, "scenario")) ? null : 1));
+  // Ни один шаг не раскрыт сам: раскрытый сценарий на 24 сцены закрывал весь
+  // экран, и стажёр не находил остальные шаги и кнопку.
+  const [openStep, setOpenStep] = useState<number | null>(null);
   const [seenScenario, setSeenScenario] = useState(() => readFlag(seenKey(task.id, "scenario")));
   const [seenPrompts, setSeenPrompts] = useState(() => readFlag(seenKey(task.id, "prompts")));
   const [link, setLink] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [linkHelp, setLinkHelp] = useState(false);
+  const [nudged, setNudged] = useState(false);
+  const linkRef = useRef<HTMLInputElement>(null);
   const trimmed = link.trim();
   const linkOk = /^https?:\/\/\S+$/i.test(trimmed);
   const linkBad = trimmed !== "" && !linkOk;
   const stageNote = seat.stageNotes[task.stage]?.trim() ?? "";
   const scenes = countSections(task.scenario);
+  const doneSteps = [seenScenario, seenPrompts || !stageNote, linkOk, linkOk, false];
+  const currentStep = doneSteps.findIndex((d) => !d) + 1;
 
   function toggle(step: number) {
-    setOpenStep((cur) => (cur === step ? null : step));
+    const opening = openStep !== step;
+    setOpenStep(opening ? step : null);
+    // Раскрыли — шапку шага наверх, чтобы окошко с текстом было целиком на экране.
+    if (opening) {
+      window.requestAnimationFrame(() => document.getElementById(stepAnchor(step))?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    }
     if (step === 1 && !seenScenario) {
       writeFlag(seenKey(task.id, "scenario"));
       setSeenScenario(true);
@@ -697,6 +714,18 @@ function TaskSteps({ seat, task, onChanged }: { seat: InternSeat; task: InternTa
     }
   }
 
+  /** Кнопка внизу: нет ссылки — сначала показать поле ссылки (второе нажатие отправит и без неё). */
+  function finish() {
+    if (linkBad || (!linkOk && !nudged)) {
+      setNudged(true);
+      const input = linkRef.current;
+      input?.scrollIntoView({ behavior: "smooth", block: "center" });
+      window.setTimeout(() => input?.focus({ preventScroll: true }), 400);
+      return;
+    }
+    void submit();
+  }
+
   return (
     <section className="flex flex-col gap-2">
       <h2 className="px-1 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">Что сделать — по шагам</h2>
@@ -705,19 +734,26 @@ function TaskSteps({ seat, task, onChanged }: { seat: InternSeat; task: InternTa
           n={1}
           icon={<BookOpen className="h-4 w-4" />}
           title="Прочитайте сценарий"
-          hint={scenes ? `${scenes} сцен — что показать в каждой. Читайте целиком.` : "Что должно быть в ролике. Читайте целиком."}
+          hint={
+            scenes
+              ? `${scenes} ${pluralRu(scenes, ["сцена", "сцены", "сцен"])} — что показать в каждой. Текст листается в окошке.`
+              : "Что должно быть в ролике. Текст листается в окошке."
+          }
           done={seenScenario}
           open={openStep === 1}
           onToggle={() => toggle(1)}
           highlight={!seenScenario}
         >
-          <InternText text={task.scenario} />
-          {task.instructions ? (
-            <div className="mt-3 rounded-lg border border-primary/30 bg-primary/[0.05] px-3 py-2">
-              <p className="mb-1 text-[12px] font-semibold uppercase tracking-wider text-primary">Инструкция к этому заданию</p>
-              <InternText text={task.instructions} />
-            </div>
-          ) : null}
+          <TextWindow>
+            <InternText text={task.scenario} />
+            {task.instructions ? (
+              <div className="mt-3 rounded-lg border border-primary/30 bg-primary/[0.05] px-3 py-2">
+                <p className="mb-1 text-[12px] font-semibold uppercase tracking-wider text-primary">Инструкция к этому заданию</p>
+                <InternText text={task.instructions} />
+              </div>
+            ) : null}
+          </TextWindow>
+          <CollapseLink onClick={() => toggle(1)} />
         </StepCard>
 
         <StepCard
@@ -725,12 +761,19 @@ function TaskSteps({ seat, task, onChanged }: { seat: InternSeat; task: InternTa
           icon={<Sparkles className="h-4 w-4" />}
           title="Возьмите промпты"
           hint={stageNote ? "Готовые промпты этапа: нажмите «Копировать» и вставьте в генератор." : "Для этого этапа промптов нет — спросите ответственного."}
-          done={seenPrompts}
+          done={doneSteps[1]}
           open={openStep === 2}
           onToggle={stageNote ? () => toggle(2) : undefined}
           highlight={seenScenario && !seenPrompts}
         >
-          {stageNote ? <InternText text={stageNote} /> : undefined}
+          {stageNote ? (
+            <>
+              <TextWindow>
+                <InternText text={stageNote} />
+              </TextWindow>
+              <CollapseLink onClick={() => toggle(2)} />
+            </>
+          ) : undefined}
         </StepCard>
 
         <StepCard
@@ -747,10 +790,11 @@ function TaskSteps({ seat, task, onChanged }: { seat: InternSeat; task: InternTa
           title="Вставьте ссылку на готовый ролик"
           hint="Ответственный откроет её, чтобы посмотреть работу."
           done={linkOk}
-          highlight={seenScenario && seenPrompts && !linkOk}
+          highlight={(seenScenario && doneSteps[1] && !linkOk) || (nudged && !linkOk)}
         >
           <div className="flex flex-col gap-2">
             <Input
+              ref={linkRef}
               value={link}
               onChange={(e) => setLink(e.target.value)}
               placeholder="https://drive.google.com/…"
@@ -760,6 +804,11 @@ function TaskSteps({ seat, task, onChanged }: { seat: InternSeat; task: InternTa
               aria-label="Ссылка на готовый ролик"
             />
             {linkBad ? <p className="text-[12px] text-destructive">Ссылка должна начинаться с https://</p> : null}
+            {nudged && !linkOk && !linkBad ? (
+              <p className="rounded-md bg-warning/15 px-2.5 py-1.5 text-[13px] font-medium">
+                Вставьте сюда ссылку на ролик и снова нажмите «Я закончил» внизу. Ссылки нет — просто нажмите ещё раз.
+              </p>
+            ) : null}
             <button type="button" className="self-start text-[13px] font-medium text-primary hover:underline" onClick={() => setLinkHelp((v) => !v)}>
               {linkHelp ? "Скрыть подсказку" : "Как получить ссылку?"}
             </button>
@@ -777,28 +826,54 @@ function TaskSteps({ seat, task, onChanged }: { seat: InternSeat; task: InternTa
         <StepCard
           n={5}
           icon={<Send className="h-4 w-4" />}
-          title="Нажмите «Я закончил»"
-          hint="Работа уйдёт на проверку, ответственному придёт уведомление."
+          title="Нажмите «Я закончил» внизу экрана"
+          hint="Кнопка всегда видна внизу. Работа уйдёт на проверку, ответственному придёт уведомление."
           done={false}
           highlight={linkOk}
         >
-          <div className="flex flex-col gap-2">
-            <Textarea
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Комментарий ответственному (необязательно): что получилось, что было трудно"
-              rows={2}
-              maxLength={4000}
-              aria-label="Комментарий"
-            />
-            <Button size="lg" className="min-h-12 w-full text-base" disabled={busy || linkBad} onClick={() => void submit()}>
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              Я закончил — отправить на проверку
-            </Button>
-          </div>
+          <Textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Комментарий ответственному (необязательно): что получилось, что было трудно"
+            rows={2}
+            maxLength={4000}
+            aria-label="Комментарий"
+          />
         </StepCard>
       </ol>
+
+      {/* Главная кнопка — всегда на экране, сколько бы текста ни было выше. */}
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+        <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-2.5">
+          <div className="flex shrink-0 flex-col items-start gap-1" aria-label={`Шаг ${currentStep} из 5`}>
+            <span className="flex gap-1" aria-hidden>
+              {doneSteps.map((done, i) => (
+                <span
+                  key={i}
+                  className={cn("h-2 w-2 rounded-full", done ? "bg-success" : i + 1 === currentStep ? "bg-primary" : "bg-muted-foreground/30")}
+                />
+              ))}
+            </span>
+            <span className="text-[11px] font-medium text-muted-foreground">шаг {currentStep} из 5</span>
+          </div>
+          <Button size="lg" className="min-h-12 flex-1 text-base" disabled={busy} onClick={finish}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+            <span className="sm:hidden">Я закончил — отправить</span>
+            <span className="hidden sm:inline">Я закончил — отправить на проверку</span>
+          </Button>
+        </div>
+      </div>
     </section>
+  );
+}
+
+/** «Свернуть» под окошком текста — закрыть шаг, не возвращаясь к его шапке. */
+function CollapseLink({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" className="mt-2 flex min-h-9 items-center gap-1 text-[13px] font-medium text-primary hover:underline" onClick={onClick}>
+      <ChevronDown className="h-4 w-4 rotate-180" aria-hidden />
+      Свернуть
+    </button>
   );
 }
 
@@ -818,7 +893,9 @@ function SubmittedTask({ task }: { task: InternTask }) {
               {task.submitLink}
             </a>
           ) : null}
-          <InternText text={task.scenario} />
+          <TextWindow>
+            <InternText text={task.scenario} />
+          </TextWindow>
         </div>
       ) : null}
     </section>
@@ -851,7 +928,10 @@ function GuideBlock({ text, updatedAt, defaultOpen }: { text: string; updatedAt:
       </button>
       {open ? (
         <div className="border-t border-border px-3 py-3">
-          <InternText text={text} />
+          <TextWindow tall>
+            <InternText text={text} />
+          </TextWindow>
+          <CollapseLink onClick={() => setOpen(false)} />
         </div>
       ) : null}
     </section>

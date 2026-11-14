@@ -82,7 +82,8 @@ select tst.expect('ответственный видит страницу', tst.
 select tst.expect('ответственный: isMentor', tst.val('IM', $q$select intern_staff_state('WIN')->>'isMentor'$q$), 'true');
 select tst.expect('меню: ответственный ведёт отдел', tst.val('IM', $q$select intern_nav('WIN')->>'isMentor'$q$), 'true');
 select tst.expect('другой технарь по-прежнему — отказ', tst.try('IT', $q$select intern_staff_state('WIN')$q$), 'error');
-select tst.expect('ответственный не назначает себе замену', tst.try('IM', $q$select intern_set_mentor('WIN', 'IT')$q$), 'error');
+select tst.expect('ответственный может передать роль (20261057)', tst.try('IM', $q$select intern_set_mentor('WIN', 'IT')$q$), 'ok');
+select tst.expect('посторонний участник роль не передаёт', tst.try('IS', $q$select intern_set_mentor('WIN', 'IS')$q$), 'error');
 
 -- Прямой доступ к таблицам закрыт всем.
 select tst.expect('таблица стажёров напрямую — отказ', tst.try('IM', $q$select * from public.interns$q$, true), 'error');
@@ -365,6 +366,55 @@ select tst.expect('сценарий больше 100 тыс. — отказ',
   tst.try('IO', format($q$select intern_template_save('WIN', null, 'base', 'Огромный', %L, '')$q$, repeat('x', 100001))), 'error');
 
 -- ---------------------------------------------------------------------
+-- Полный контроль ответственного (20261057).
+-- ---------------------------------------------------------------------
+select tst.expect('посторонний не правит задание',
+  tst.try('IS', format($q$select intern_task_edit('WIN', %L, 'ultima', 'x', '')$q$, tst.open_task('Анна'))), 'error');
+select tst.expect('стажёр не правит своё задание',
+  tst.try('IX1', format($q$select intern_task_edit('WIN', %L, 'ultima', 'x', '')$q$, tst.open_task('Анна'))), 'error');
+select tst.expect('правка без сценария — отказ',
+  tst.try('IT', format($q$select intern_task_edit('WIN', %L, 'ultima', ' ', '')$q$, tst.open_task('Анна'))), 'error');
+select tst.run('IT', format($q$select intern_task_edit('WIN', %L, 'ultima', 'Новый сценарий', 'Новая инструкция')$q$, tst.open_task('Анна')));
+select tst.expect('стажёр видит исправленное задание',
+  tst.val('IX1', $q$select (select (t->>'stage') || ':' || (t->>'scenario') || ':' || (t->>'instructions') from jsonb_array_elements(intern_me()->'interns'->0->'tasks') t where t->>'status' = 'active')$q$),
+  'ultima:Новый сценарий:Новая инструкция');
+select tst.expect('изменить оценку открытого задания — отказ',
+  tst.try('IT', format($q$select intern_regrade('WIN', %L, 5, '')$q$, tst.open_task('Анна'))), 'error');
+select tst.expect('посторонний не меняет оценку',
+  tst.try('IS', format($q$select intern_regrade('WIN', %L, 5, '')$q$, (select id from public.intern_tasks where intern_id = tst.intern('Анна') and stage = 'base' and status = 'graded'))), 'error');
+select tst.expect('оценка 0 при пересмотре — отказ',
+  tst.try('IT', format($q$select intern_regrade('WIN', %L, 0, '')$q$, (select id from public.intern_tasks where intern_id = tst.intern('Анна') and stage = 'base' and status = 'graded'))), 'error');
+select tst.run('IT', format($q$select intern_regrade('WIN', %L, 6, 'Пересмотрел')$q$, (select id from public.intern_tasks where intern_id = tst.intern('Анна') and stage = 'base' and status = 'graded')));
+select tst.expect('оценка изменена',
+  (select score || ':' || review from public.intern_tasks where intern_id = tst.intern('Анна') and stage = 'base' and status = 'graded'), '6:Пересмотрел');
+select tst.expect('вернуть в работу при открытом задании — отказ',
+  tst.try('IT', format($q$select intern_reopen('WIN', %L, 'ещё раз')$q$, (select id from public.intern_tasks where intern_id = tst.intern('Анна') and stage = 'base' and status = 'graded'))), 'error');
+select tst.run('IT', format($q$select intern_cancel('WIN', %L)$q$, tst.open_task('Анна')));
+select tst.expect('вернуть в работу без комментария — отказ',
+  tst.try('IT', format($q$select intern_reopen('WIN', %L, ' ')$q$, (select id from public.intern_tasks where intern_id = tst.intern('Анна') and stage = 'base' and status = 'graded'))), 'error');
+select tst.run('IT', format($q$select intern_reopen('WIN', %L, 'Переделай финал заново')$q$, (select id from public.intern_tasks where intern_id = tst.intern('Анна') and stage = 'base' and status = 'graded')));
+select tst.expect('задание снова в работе, оценка снята',
+  (select status || ':' || coalesce(score::text, '-') || ':' || return_note from public.intern_tasks where intern_id = tst.intern('Анна') and stage = 'base' and status = 'active'), 'active:-:Переделай финал заново');
+select tst.expect('посторонний не удаляет из истории',
+  tst.try('IS', format($q$select intern_task_delete('WIN', %L)$q$, (select id from public.intern_tasks where intern_id = tst.intern('Анна') and status = 'cancelled' limit 1))), 'error');
+select tst.run('IT', format($q$select intern_task_delete('WIN', %L)$q$, (select id from public.intern_tasks where intern_id = tst.intern('Анна') and status = 'cancelled' and stage = 'ultima')));
+select tst.expect('запись удалена из истории',
+  (select count(*)::text from public.intern_tasks where intern_id = tst.intern('Анна') and stage = 'ultima'), '0');
+select tst.expect('удалить ещё раз — отказ',
+  tst.try('IT', $q$select intern_task_delete('WIN', 'нет-такого')$q$), 'error');
+select tst.expect('посторонний не удаляет стажёра', tst.try('IS', format($q$select intern_delete('WIN', %L)$q$, tst.intern('Гена-стажёр'))), 'error');
+select tst.expect('стажёр не удаляет себя', tst.try('IX5', format($q$select intern_delete('WIN', %L)$q$, tst.intern('Гена-стажёр'))), 'error');
+select tst.run('IT', format($q$select intern_delete('WIN', %L)$q$, tst.intern('Гена-стажёр')));
+select tst.expect('стажёр удалён совсем', (select count(*)::text from public.interns where workspace_id = 'WIN' and name = 'Гена-стажёр'), '0');
+select tst.expect('кабинет удалённого пуст', tst.val('IX5', $q$select jsonb_array_length(intern_me()->'interns')::text$q$), '0');
+-- Ответственный передаёт роль.
+select tst.run('IT', $q$select intern_set_mentor('WIN', 'IM')$q$);
+select tst.expect('новый ответственный ведёт отдел', tst.val('IM', $q$select intern_nav('WIN')->>'isMentor'$q$), 'true');
+select tst.expect('передавший потерял доступ', tst.try('IT', $q$select intern_staff_state('WIN')$q$), 'error');
+select tst.expect('создателю уведомление о смене', tst.notes('IO', 'Ответственный за стажёров сменился%'), '1');
+select tst.expect('передать не участнику — отказ', tst.try('IM', $q$select intern_set_mentor('WIN', 'IX1')$q$), 'error');
+
+-- ---------------------------------------------------------------------
 -- Подбор кода, приостановленная компания, повторный накат.
 -- ---------------------------------------------------------------------
 do $$ begin for i in 1..20 loop perform tst.val('IX9', $q$select intern_join('AAAAAAAA')$q$); end loop; end $$;
@@ -382,8 +432,9 @@ update public.rows_workspaces set status = 'active' where workspace_id = 'WIN';
 
 \ir ../migrations/20261055_interns.sql
 \ir ../migrations/20261056_interns_nick_promote.sql
+\ir ../migrations/20261057_interns_full_control.sql
 select tst.expect('после повторного наката данные на месте',
-  tst.val('IO', $q$select jsonb_array_length(intern_staff_state('WIN')->'interns')::text$q$), '4');
+  tst.val('IO', $q$select jsonb_array_length(intern_staff_state('WIN')->'interns')::text$q$), '3');
 select tst.expect('после повторного наката ник и подтверждение на месте',
   (select nick || ':' || (approved_at is not null)::text from public.interns where workspace_id = 'WIN' and name = 'Анна'), 'Анна-стажёр:true');
 

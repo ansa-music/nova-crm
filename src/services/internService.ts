@@ -366,6 +366,7 @@ export function internErrorText(error: { code?: string; message?: string }, fall
   if (msg.includes("task already open")) return "У стажёра уже есть открытое задание — сначала проверьте его.";
   if (msg.includes("intern archived")) return "Стажёр в архиве.";
   if (msg.includes("task not submitted")) return "Задание ещё не сдано или уже проверено.";
+  if (msg.includes("task not graded")) return "Задание ещё не оценено.";
   if (msg.includes("task not active")) return "Задание уже отправлено на проверку.";
   if (msg.includes("task closed")) return "Задание уже закрыто.";
   if (msg.includes("bad score")) return "Оценка — от 1 до 10.";
@@ -558,6 +559,43 @@ export async function saveInternTemplate(ws: string, draft: InternTemplateDraft)
 
 export async function deleteInternTemplate(ws: string, id: string) {
   await rpc("intern_template_delete", { p_workspace: ws, p_id: id }, "Не удалось удалить задание", () => null);
+  afterStaffWrite(ws);
+}
+
+// --- Полный контроль ответственного (SQL 20261057) ---------------------
+
+/** Правка выданного задания: этап, сценарий, инструкция. */
+export async function editInternTask(ws: string, taskId: string, stage: InternStage, scenario: string, instructions: string) {
+  await rpc(
+    "intern_task_edit",
+    { p_workspace: ws, p_task: taskId, p_stage: stage, p_scenario: scenario, p_instructions: instructions },
+    "Не удалось изменить задание",
+    () => null
+  );
+  afterStaffWrite(ws);
+}
+
+/** Изменить поставленную оценку и комментарий. */
+export async function regradeInternTask(ws: string, taskId: string, score: number, review: string) {
+  await rpc("intern_regrade", { p_workspace: ws, p_task: taskId, p_score: score, p_review: review }, "Не удалось изменить оценку", () => null);
+  afterStaffWrite(ws);
+}
+
+/** Вернуть оценённое задание в работу (оценка снимается). */
+export async function reopenInternTask(ws: string, taskId: string, note: string) {
+  await rpc("intern_reopen", { p_workspace: ws, p_task: taskId, p_note: note }, "Не удалось вернуть в работу", () => null);
+  afterStaffWrite(ws);
+}
+
+/** Удалить запись из истории. */
+export async function deleteInternTask(ws: string, taskId: string) {
+  await rpc("intern_task_delete", { p_workspace: ws, p_task: taskId }, "Не удалось удалить запись", () => null);
+  afterStaffWrite(ws);
+}
+
+/** Удалить стажёра совсем — вместе с заданиями. */
+export async function deleteIntern(ws: string, id: string) {
+  await rpc("intern_delete", { p_workspace: ws, p_id: id }, "Не удалось удалить стажёра", () => null);
   afterStaffWrite(ws);
 }
 

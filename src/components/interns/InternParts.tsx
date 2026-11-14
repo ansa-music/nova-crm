@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Check, Copy, Trophy } from "lucide-react";
 import { INTERN_STAGES, openTaskOf, stageScore, type InternStage, type InternTask } from "@/services/internService";
@@ -185,6 +185,48 @@ export function InternText({ text, className }: { text: string; className?: stri
           </section>
         )
       )}
+    </div>
+  );
+}
+
+/**
+ * Окошко для длинного текста (сценарий, промпты, памятка): высота ограничена,
+ * прокрутка — внутри. Жалоба: «текст на весь экран, нельзя найти нужную
+ * кнопку» — раскрытый сценарий на 24 сцены уводил шаги и кнопки за десять
+ * экранов вниз. Затухание снизу — только когда текст правда не влез.
+ */
+export function TextWindow({ children, tall = false, className }: { children: ReactNode; tall?: boolean; className?: string }) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  // «Ниже есть ещё текст»: не влез и долистали не до конца.
+  const [more, setMore] = useState(false);
+  const check = () => {
+    const box = boxRef.current;
+    if (box) setMore(box.scrollTop + box.clientHeight < box.scrollHeight - 4);
+  };
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(box);
+    if (box.firstElementChild) ro.observe(box.firstElementChild);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <div className={cn("relative", className)}>
+      <div
+        ref={boxRef}
+        onScroll={check}
+        className={cn("overflow-y-auto rounded-lg border border-border/70 bg-card px-3 py-2", tall ? "max-h-[60dvh]" : "max-h-[45dvh]")}
+      >
+        <div>{children}</div>
+      </div>
+      {more ? (
+        <div aria-hidden className="pointer-events-none absolute inset-x-px bottom-px flex h-9 items-end justify-center rounded-b-lg bg-gradient-to-t from-card via-card/80 to-transparent pb-0.5">
+          <span className="text-[11px] font-medium text-muted-foreground">прокрутите ↓</span>
+        </div>
+      ) : null}
     </div>
   );
 }

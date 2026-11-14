@@ -14,6 +14,7 @@ import {
   Plus,
   RotateCcw,
   Send,
+  Trash2,
   Undo2,
   UserCog,
   X,
@@ -36,8 +37,13 @@ import {
   INTERN_STATE_LABEL,
   addIntern,
   approveIntern,
+  deleteIntern,
+  deleteInternTask,
+  editInternTask,
   internLabel,
   promoteIntern,
+  regradeInternTask,
+  reopenInternTask,
   deleteInternTemplate,
   saveInternStageNote,
   saveInternTemplate,
@@ -284,6 +290,7 @@ export default function InternsPage() {
         <MentorPicker
           members={members}
           initial={data.mentorUid}
+          transferring={!data.isOwner}
           onClose={() => setMentorPicker(false)}
           onSave={async (uid) => {
             await setInternMentor(ws, uid);
@@ -400,9 +407,9 @@ function MentorBar({
         <span className="font-medium">{data.mentorUid === meUid ? `${name} (вы)` : name}</span>
         {!mentor ? <span className="ml-1 text-warning">— уже не в компании, назначьте другого</span> : null}
       </div>
-      {data.isOwner ? (
+      {data.isOwner || data.isMentor ? (
         <Button variant="ghost" size="sm" onClick={onPick}>
-          Сменить
+          {data.isOwner ? "Сменить" : "Передать"}
         </Button>
       ) : null}
     </div>
@@ -412,11 +419,14 @@ function MentorBar({
 function MentorPicker({
   members,
   initial,
+  transferring = false,
   onClose,
   onSave,
 }: {
   members: WorkspaceMember[];
   initial: string | null;
+  /** Роль передаёт сам ответственный (не Owner) — после этого раздел для него закроется. */
+  transferring?: boolean;
   onClose: () => void;
   onSave: (uid: string | null) => Promise<void>;
 }) {
@@ -438,7 +448,11 @@ function MentorPicker({
     <GrokPickerShell
       icon={<UserCog className="h-4 w-4 text-primary" />}
       title="Ответственный за стажёров"
-      description="Один человек: выдаёт задания, проверяет и ставит оценки. Ему приходят уведомления «стажёр закончил». Роль у него не меняется."
+      description={
+        transferring
+          ? "Передайте стажёров другому участнику. После этого раздел «Стажёры» для вас закроется, а Owner получит уведомление."
+          : "Один человек: выдаёт задания, проверяет и ставит оценки. Ему приходят уведомления «стажёр закончил». Роль у него не меняется."
+      }
       onClose={onClose}
       footer={
         <>
@@ -737,7 +751,7 @@ function InternCard({
         <div className="flex flex-col gap-3 border-t border-border p-3">
           {state === "invited" ? <InviteBox intern={intern} /> : null}
           {state === "confirm" ? <ApproveForm ws={ws} intern={intern} /> : null}
-          {task ? <TaskView task={task} /> : null}
+          {task ? <TaskView ws={ws} task={task} tasks={intern.tasks} /> : null}
           {state === "review" && task ? <ReviewForm ws={ws} intern={intern} task={task} /> : null}
           {(state === "working" || state === "returned") && task ? (
             <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
@@ -767,7 +781,7 @@ function InternCard({
             </div>
           ) : null}
           {(state === "waiting" || state === "done") ? <GiveForm ws={ws} intern={intern} lastByStage={lastByStage} templates={templates} /> : null}
-          <History intern={intern} byUid={byUid} />
+          <History ws={ws} intern={intern} byUid={byUid} />
           {intern.approvedAt && state !== "confirm" ? <PromoteBox ws={ws} intern={intern} /> : null}
           <ManageRow ws={ws} intern={intern} />
         </div>
@@ -885,22 +899,30 @@ function InviteBox({ intern }: { intern: Intern }) {
   );
 }
 
-function TaskView({ task }: { task: InternTask }) {
+function TaskView({ ws, task, tasks }: { ws: string; task: InternTask; tasks: InternTask[] }) {
   const [showTask, setShowTask] = useState(task.status !== "submitted");
+  const [editing, setEditing] = useState(false);
+  if (editing) return <TaskEditForm ws={ws} task={task} tasks={tasks} onDone={() => setEditing(false)} />;
   return (
     <div className="flex flex-col gap-2">
-      <button
-        type="button"
-        className="flex items-center gap-1.5 self-start text-[12px] font-medium text-muted-foreground hover:text-foreground"
-        onClick={() => setShowTask((v) => !v)}
-        aria-expanded={showTask}
-      >
-        <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", showTask && "rotate-180")} aria-hidden />
-        Задание «{stageLabel(task.stage)}» · выдано {formatDate(task.issuedAt, "d MMM, HH:mm")}
-        {task.returns ? ` · доработок: ${task.returns}` : ""}
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground hover:text-foreground"
+          onClick={() => setShowTask((v) => !v)}
+          aria-expanded={showTask}
+        >
+          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", showTask && "rotate-180")} aria-hidden />
+          Задание «{stageLabel(task.stage)}» · выдано {formatDate(task.issuedAt, "d MMM, HH:mm")}
+          {task.returns ? ` · доработок: ${task.returns}` : ""}
+        </button>
+        <button type="button" className="ml-auto inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline" onClick={() => setEditing(true)}>
+          <Pencil className="h-3 w-3" aria-hidden />
+          Изменить задание
+        </button>
+      </div>
       {showTask ? (
-        <div className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3">
+        <div className="flex max-h-[50dvh] flex-col gap-2 overflow-y-auto rounded-lg bg-muted/40 p-3">
           <Labeled label="Сценарий">
             <InternText text={task.scenario} />
           </Labeled>
@@ -917,6 +939,55 @@ function TaskView({ task }: { task: InternTask }) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** Правка выданного задания: этап, сценарий, инструкция — стажёр сразу видит новое. */
+function TaskEditForm({ ws, task, tasks, onDone }: { ws: string; task: InternTask; tasks: InternTask[]; onDone: () => void }) {
+  const [stage, setStage] = useState<InternStage>(task.stage);
+  const [scenario, setScenario] = useState(task.scenario);
+  const [instructions, setInstructions] = useState(task.instructions);
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="flex flex-col gap-2.5 rounded-lg border border-primary/40 bg-primary/[0.04] p-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!scenario.trim() || busy) return;
+        setBusy(true);
+        try {
+          await editInternTask(ws, task.id, stage, scenario, instructions);
+          toast.success("Задание изменено — стажёр уже видит новый текст");
+          onDone();
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : "Не удалось изменить");
+          setBusy(false);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onDone();
+      }}
+    >
+      <p className="text-sm font-medium">Изменить задание</p>
+      <StagePicker value={stage} onChange={setStage} suggested={null} tasks={tasks} />
+      <Textarea value={scenario} onChange={(e) => setScenario(e.target.value)} rows={8} maxLength={100000} aria-label="Сценарий" placeholder="Сценарий" />
+      <Textarea
+        value={instructions}
+        onChange={(e) => setInstructions(e.target.value)}
+        rows={3}
+        maxLength={50000}
+        aria-label="Инструкция к заданию"
+        placeholder="Инструкция к заданию (необязательно)"
+      />
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" className="min-h-11 sm:min-h-9" disabled={!scenario.trim() || busy}>
+          Сохранить
+        </Button>
+        <Button type="button" variant="ghost" className="min-h-11 sm:min-h-9" onClick={onDone}>
+          Отмена
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -1144,9 +1215,12 @@ function GiveForm({
   );
 }
 
-function History({ intern, byUid }: { intern: Intern; byUid: Map<string, WorkspaceMember> }) {
+function History({ ws, intern, byUid }: { ws: string; intern: Intern; byUid: Map<string, WorkspaceMember> }) {
   const [open, setOpen] = useState(false);
+  const [regrading, setRegrading] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const closed = intern.tasks.filter((t) => t.status === "graded" || t.status === "cancelled").reverse();
+  const hasOpen = Boolean(openTaskOf(intern.tasks));
   if (!closed.length) return null;
   return (
     <div>
@@ -1161,9 +1235,21 @@ function History({ intern, byUid }: { intern: Intern; byUid: Map<string, Workspa
       </button>
       {open ? (
         <ul className="mt-1.5 flex flex-col gap-1.5">
-          {closed.map((t) => (
+          {closed.map((t) =>
+            editing === t.id ? (
+              <li key={t.id}>
+                <TaskEditForm ws={ws} task={t} tasks={intern.tasks} onDone={() => setEditing(null)} />
+              </li>
+            ) : (
             <li key={t.id} className="rounded-lg border border-border p-2.5 text-sm">
               <div className="flex flex-wrap items-center gap-2">
+                <HistoryActions
+                  ws={ws}
+                  task={t}
+                  hasOpen={hasOpen}
+                  onRegrade={() => setRegrading(t.id)}
+                  onEdit={() => setEditing(t.id)}
+                />
                 {t.status === "graded" && t.score !== null ? <ScoreChip score={t.score} /> : null}
                 <span className={cn("font-medium", t.status === "cancelled" && "text-muted-foreground line-through")}>{stageLabel(t.stage)}</span>
                 <span className="text-[12px] text-muted-foreground">
@@ -1185,10 +1271,139 @@ function History({ intern, byUid }: { intern: Intern; byUid: Map<string, Workspa
                   {t.submitLink}
                 </a>
               ) : null}
+              {regrading === t.id ? <RegradeForm ws={ws} task={t} onDone={() => setRegrading(null)} /> : null}
             </li>
-          ))}
+            )
+          )}
         </ul>
       ) : null}
+    </div>
+  );
+}
+
+/** ⋯ у записи истории: изменить оценку, вернуть в работу, изменить текст, удалить. */
+function HistoryActions({
+  ws,
+  task,
+  hasOpen,
+  onRegrade,
+  onEdit,
+}: {
+  ws: string;
+  task: InternTask;
+  hasOpen: boolean;
+  onRegrade: () => void;
+  onEdit: () => void;
+}) {
+  const graded = task.status === "graded";
+  return (
+    <span className="order-last ml-auto">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="sm" className="h-7 px-2" aria-label="Действия с записью">
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {graded ? (
+            <DropdownMenuItem onSelect={onRegrade}>
+              <Pencil className="h-4 w-4" />
+              Изменить оценку
+            </DropdownMenuItem>
+          ) : null}
+          {graded ? (
+            <DropdownMenuItem
+              disabled={hasOpen}
+              onSelect={async () => {
+                const note = await promptDialog({
+                  title: "Вернуть задание в работу",
+                  description: "Оценка снимется, задание снова станет активным. Стажёр увидит ваш комментарий над заданием.",
+                  label: "Что переделать",
+                  multiline: true,
+                  maxLength: 4000,
+                  confirmLabel: "Вернуть в работу",
+                  validate: (v) => (v.trim() ? null : "Напишите, что переделать"),
+                });
+                if (note === null) return;
+                try {
+                  await reopenInternTask(ws, task.id, note);
+                  toast.success("Задание снова в работе");
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : "Не удалось вернуть");
+                }
+              }}
+            >
+              <Undo2 className="h-4 w-4" />
+              {hasOpen ? "Вернуть в работу (сначала закройте открытое)" : "Вернуть в работу"}
+            </DropdownMenuItem>
+          ) : null}
+          {graded ? (
+            <DropdownMenuItem onSelect={onEdit}>
+              <Pencil className="h-4 w-4" />
+              Изменить текст задания
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            className="text-destructive focus:text-destructive"
+            onSelect={async () => {
+              const ok = await confirmDialog({
+                title: "Удалить запись из истории?",
+                description: `«${stageLabel(task.stage)}»${task.score !== null ? `, оценка ${task.score}` : ""} пропадёт насовсем — и у вас, и у стажёра. Отменить нельзя.`,
+                confirmLabel: "Удалить",
+                destructive: true,
+              });
+              if (!ok) return;
+              try {
+                await deleteInternTask(ws, task.id);
+                toast.success("Запись удалена");
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : "Не удалось удалить");
+              }
+            }}
+          >
+            <Trash2 className="h-4 w-4" />
+            Удалить из истории
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
+  );
+}
+
+/** Изменить поставленную оценку и комментарий. */
+function RegradeForm({ ws, task, onDone }: { ws: string; task: InternTask; onDone: () => void }) {
+  const [score, setScore] = useState<number | null>(task.score);
+  const [review, setReview] = useState(task.review ?? "");
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="mt-2 flex flex-col gap-2 rounded-lg border border-primary/30 bg-primary/[0.04] p-2.5">
+      <p className="text-[12px] font-medium">Новая оценка</p>
+      <ScorePicker value={score} onChange={setScore} />
+      <Textarea value={review} onChange={(e) => setReview(e.target.value)} rows={2} maxLength={4000} placeholder="Комментарий стажёру (необязательно)" />
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          disabled={score === null || busy}
+          onClick={async () => {
+            if (score === null) return;
+            setBusy(true);
+            try {
+              await regradeInternTask(ws, task.id, score, review);
+              toast.success(`Оценка изменена: ${score} из 10`);
+              onDone();
+            } catch (e) {
+              toast.error(e instanceof Error ? e.message : "Не удалось изменить оценку");
+              setBusy(false);
+            }
+          }}
+        >
+          Сохранить
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onDone}>
+          Отмена
+        </Button>
+      </div>
     </div>
   );
 }
@@ -1280,10 +1495,36 @@ function ManageRow({ ws, intern }: { ws: string; intern: Intern }) {
             <Archive className="h-4 w-4" />
             В архив
           </DropdownMenuItem>
+          <DropdownMenuItem
+            className="text-destructive focus:text-destructive"
+            onSelect={() => void confirmDeleteIntern(ws, intern)}
+          >
+            <Trash2 className="h-4 w-4" />
+            Удалить совсем
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
   );
+}
+
+/** Удалить стажёра навсегда — с подтверждением. */
+async function confirmDeleteIntern(ws: string, intern: Intern) {
+  const ok = await confirmDialog({
+    title: `Удалить ${internLabel(intern)} совсем?`,
+    description:
+      "Стажёр, его задания и оценки пропадут навсегда, кабинет закроется. Отменить нельзя." +
+      (intern.promotedAt ? " Участником компании он останется — это удаляет только запись стажировки." : " Если нужно просто убрать из списка — выберите «В архив»."),
+    confirmLabel: "Удалить навсегда",
+    destructive: true,
+  });
+  if (!ok) return;
+  try {
+    await deleteIntern(ws, intern.id);
+    toast.success("Стажёр удалён");
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : "Не удалось удалить");
+  }
 }
 
 function ArchivedRow({ ws, intern }: { ws: string; intern: Intern }) {
@@ -1318,6 +1559,9 @@ function ArchivedRow({ ws, intern }: { ws: string; intern: Intern }) {
         <RotateCcw className="h-4 w-4" />
         Вернуть
       </Button>}
+      <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label="Удалить совсем" onClick={() => void confirmDeleteIntern(ws, intern)}>
+        <Trash2 className="h-4 w-4" />
+      </Button>
     </div>
   );
 }
