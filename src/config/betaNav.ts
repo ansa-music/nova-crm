@@ -157,6 +157,8 @@ export function buildBetaNav(
     .filter((s) => s.items.length > 0)
     .map((s, idx) => ({ ...s, title: s.title ?? (idx === 0 ? "Частое" : undefined), collapsible: false }));
   const restItems = rest.flatMap((s) => s.items);
+  // Снимок ДО «Ещё»: иначе «Ещё».activeOn спрашивал бы сам себя — бесконечная рекурсия.
+  const otherMain = main.slice();
 
   main.push({
     key: BETA_KEYS.more,
@@ -166,7 +168,7 @@ export function buildBetaNav(
     badge: sumBadges(restItems),
     activeOn: (pathname) =>
       pathname === "/more" ||
-      (restItems.some((i) => isNavItemActive(i, pathname)) && !main.some((m) => m.activeOn?.(pathname))),
+      (restItems.some((i) => isNavItemActive(i, pathname)) && !otherMain.some((m) => m.activeOn?.(pathname))),
   });
 
   return { main, rest };
