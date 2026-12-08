@@ -1879,38 +1879,40 @@ html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) {
 
 /* ---- «Живая»: тёплая светлая, розовый акцент, мягкие тени и градиенты ---- */
 html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) {
-  --background: 33 58% 96%;
+  --background: 33 58% 96% !important;
   --foreground: 18 14% 15%;
-  --card: 0 0% 100%;
+  --card: 0 0% 100% !important;
   --card-foreground: 18 14% 15%;
-  --popover: 0 0% 100%;
+  --popover: 0 0% 100% !important;
   --popover-foreground: 18 14% 15%;
-  --primary: 339 68% 54%;
-  --primary-foreground: 0 0% 100%;
+  --primary: 339 68% 54% !important;
+  --primary-foreground: 0 0% 100% !important;
   --secondary: 258 80% 61%;
   --secondary-foreground: 0 0% 100%;
-  --muted: 32 44% 92%;
+  --muted: 32 44% 92% !important;
   --muted-foreground: 24 9% 44%;
-  --accent: 32 44% 92%;
-  --accent-foreground: 337 69% 42%;
+  --accent: 32 44% 92% !important;
+  --accent-foreground: 337 69% 42% !important;
   --destructive: 0 69% 51%;
   --destructive-foreground: 0 0% 100%;
   --success: 147 70% 34%;
   --success-foreground: 0 0% 100%;
   --warning: 42 100% 35%;
   --warning-foreground: 0 0% 100%;
-  --border: 31 35% 87%;
-  --input: 31 35% 87%;
-  --ring: 339 68% 54%;
-  --sidebar: 0 0% 100%;
+  --border: 31 35% 87% !important;
+  --input: 31 35% 87% !important;
+  --ring: 339 68% 54% !important;
+  --sidebar: 0 0% 100% !important;
   --sidebar-foreground: 24 9% 44%;
-  --sidebar-border: 31 35% 87%;
-  --sidebar-accent: 32 44% 92%;
+  --sidebar-border: 31 35% 87% !important;
+  --sidebar-accent: 32 44% 92% !important;
+  /* !important: цвета «Конструктора» пишутся инлайном на <html> и иначе
+     перебивали светлую «Живую» (жалоба Nurba 08.12.2026). */
   /* Прототип: карточки 18px, кнопки 13px, пункты меню 12px — шкала
      lg 12 / xl 16 / 2xl 20 ложится на них без правки разметки. */
   --radius: 0.75rem;
   --os-radius: 14px;
-  --desk-accent: 339 68% 54%;
+  --desk-accent: 339 68% 54% !important;
 
   --beta-accent-soft: hsl(340 75% 94%);
   --beta-accent-ink: hsl(337 69% 42%);
@@ -1927,8 +1929,9 @@ html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) {
   color-scheme: light !important;
 }
 
-/* «Живая» в тёмной системе — тёплая тёмная, как в прототипе. */
-@media (prefers-color-scheme: dark) {
+/* «Живая» ВСЕГДА светлая, как в прототипе (просьба Nurba 08.12.2026) — тёплая
+   тёмная по системной теме отключена, блок оставлен на случай возврата. */
+@media not all {
   html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) {
     --background: 20 17% 7%;
     --foreground: 26 39% 93%;
