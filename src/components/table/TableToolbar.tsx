@@ -53,6 +53,7 @@ import type { SortState } from "@/types/table";
 import { DEFAULT_ROW_ORDER_MODE, ROW_ORDER_MODE_LABELS, type RowOrderMode } from "@/utils/rowEntryOrder";
 import type { SavedTableView } from "@/utils/savedTableViews";
 import { DATE_PRESET_LABELS, DATE_PRESET_ORDER, type DatePreset } from "@/utils/dateRanges";
+import { useUiBeta } from "@/config/uiBeta";
 
 interface TableToolbarProps {
   columns: PageColumn[];
@@ -205,6 +206,7 @@ export function TableToolbar({
   mineOnly,
   onMineOnlyChange,
 }: TableToolbarProps) {
+  const uiBeta = useUiBeta();
   const allStatusOptions = statusOptions ?? [];
   const [searchOpen, setSearchOpen] = useState(Boolean(searchQuery));
   const searchRef = useRef<HTMLInputElement>(null);
@@ -525,7 +527,7 @@ export function TableToolbar({
           сегмент видов нужен под пальцем (кнопки 40×36, были 34×28), на десктопе
           он в «⋯». Активный вид — акцентной подложкой, а не variant="secondary":
           тот теперь bg-muted и на чёрном почти не отличим от ghost. */}
-      <div className="table-view-seg flex shrink-0 items-center gap-0.5 rounded-md border border-border p-0.5 sm:hidden">
+      <div className={cn("table-view-seg flex shrink-0 items-center gap-0.5 rounded-md border border-border p-0.5", !uiBeta && "sm:hidden")}>
         <Button
           variant="ghost"
           size="sm"
@@ -535,6 +537,7 @@ export function TableToolbar({
           title="Таблица"
         >
           <Table2 className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Таблица</span>
         </Button>
         <Button
           variant="ghost"
@@ -545,6 +548,7 @@ export function TableToolbar({
           title="Карточки"
         >
           <LayoutList className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Карточки</span>
         </Button>
         {hasStatusColumn && (
           <Button
@@ -556,6 +560,7 @@ export function TableToolbar({
             title="Канбан"
           >
             <Kanban className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Канбан</span>
           </Button>
         )}
       </div>
