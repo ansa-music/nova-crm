@@ -1,5 +1,7 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/utils/cn";
+import { usePeopleVersion } from "@/hooks/usePeople";
+import { avatarLabelFor } from "@/utils/peopleCache";
 
 // Cool navy/cyan/teal hues so avatars sit in the neon chrome without purple or walnut.
 const AVATAR_HUES = [199, 189, 217, 164, 222, 175, 205, 152];
@@ -29,7 +31,10 @@ interface MemberAvatarProps {
 export function MemberAvatar({ id, name, photoURL, className }: MemberAvatarProps) {
   // Только инициалы на кружке (подписи тут нет): берём имя аккаунта, иначе у
   // всех без фото стояло бы одно и то же «БН» от «Без ника».
-  const label = name?.trim() || "?";
+  // Этап E: в новой системе — по нику человека (`people`), настоящее имя не-Owner
+  // не видит ни в инициалах, ни в `alt`. Без `people` — как раньше.
+  usePeopleVersion();
+  const label = avatarLabelFor(id, name);
   const hue = hueFromId(id || "unknown");
   return (
     <Avatar className={cn("h-8 w-8", className)}>

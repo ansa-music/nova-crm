@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Archive, ArchiveRestore, Check, ChevronDown, Eye, Headset, Loader2, Lock, Pencil, Send, Wrench, X } from "lucide-react";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
@@ -12,6 +12,7 @@ import { useIsMobile } from "@/hooks/useMediaQuery";
 import { refreshWorkspaceMembers } from "@/hooks/useWorkspace";
 import {
   archivePerson,
+  fetchInviteLink,
   INTERN_ONLY_HINT,
   invitePerson,
   isInternOnly,
@@ -123,6 +124,18 @@ export function PersonPanel({
     });
 
   const internOnly = isInternOnly(person.roles);
+
+  // Действующая ссылка «ждёт входа» — показываем сразу, без выдачи новой.
+  useEffect(() => {
+    if (!canManage || person.uid || person.archived || isInternOnly(person.roles)) return;
+    let alive = true;
+    fetchInviteLink(workspaceId, person.id)
+      .then((link) => alive && link && setInvite((prev) => prev ?? link))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [canManage, workspaceId, person.id, person.uid, person.archived, person.roles]);
   const workRoles = person.roles.filter((r) => r === "os" || r === "tech");
 
   const body = (

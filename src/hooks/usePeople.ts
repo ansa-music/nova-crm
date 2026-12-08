@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { peopleSnapshot, refreshPeople, retainPeople, subscribePeople, type PeopleState } from "@/services/peopleService";
 import { useWorkspaceStore } from "@/store/workspaceStore";
-import { peopleCacheVersion, subscribePeopleCache, type Person } from "@/utils/peopleCache";
+import { usePermissions } from "@/hooks/usePermissions";
+import { hidesPrivateData, peopleCacheVersion, setPeopleViewerIsOwner, subscribePeopleCache, type Person } from "@/utils/peopleCache";
 
 /**
  * Держит живой список людей активного workspace — ОДИН раз на приложение
@@ -10,7 +11,16 @@ import { peopleCacheVersion, subscribePeopleCache, type Person } from "@/utils/p
  */
 export function usePeopleSync(): void {
   const ws = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const { actsAsOwner } = usePermissions();
   useEffect(() => retainPeople(ws ?? null), [ws]);
+  // Кто смотрит — для скрытия имён и почты (`hidesPrivateData`).
+  useEffect(() => setPeopleViewerIsOwner(actsAsOwner), [actsAsOwner]);
+}
+
+/** Прятать настоящее имя и почту (новая система и смотрит не Owner). */
+export function useHidesPrivate(): boolean {
+  usePeopleVersion();
+  return hidesPrivateData();
 }
 
 export interface UsePeople {

@@ -91,7 +91,9 @@ export function ApprovePersonJoinDialog({
       void refreshWorkspaceMembers(workspaceId).catch(() => undefined);
       await Promise.resolve(onApproved()).catch(() => undefined);
     } catch (e) {
-      setError(peopleErrorText(e, "Не получилось впустить"));
+      const text = peopleErrorText(e, "Не получилось впустить");
+      setError(text);
+      toast.error("Заявка не одобрена", { description: text });
     } finally {
       setSaving(false);
     }

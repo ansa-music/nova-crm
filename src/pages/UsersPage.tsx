@@ -116,13 +116,14 @@ export default function UsersPage() {
       if (roleChip === "invited" && member.status !== "invited") return false;
       if (roleChip && roleChip !== "invited" && !memberHasRole(member, roleChip)) return false;
       if (!q) return true;
-      const hay = [member.name, member.nickname, member.email, displayNameOf(member)]
+      // Этап E: не-Owner в новой системе ищет только по нику — имя и почта ему не видны.
+      const hay = (showPrivate ? [member.name, member.nickname, member.email, displayNameOf(member)] : [displayNameOf(member)])
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [roster, query, roleChip]);
+  }, [roster, query, roleChip, showPrivate]);
   // «В сети» и «давно не заходили» — max(Firestore, Supabase): пульс живёт в
   // Supabase, а lastActiveAt в member-документах больше не освежается.
   // Смёрженные копии — только для показа, в Firestore они не пишутся.

@@ -75,11 +75,11 @@ create table if not exists public.people_invites (
 create index if not exists people_invites_by_person on public.people_invites (workspace_id, person_id);
 
 alter table public.people_invites enable row level security;
+-- Токен — пропуск в команду: читать таблицу не может никто, даже
+-- руководство. Ссылку отдают только функции (person_invite /
+-- person_invite_link) и только тому, кто вправе вести этого человека.
 revoke all on public.people_invites from public, anon, authenticated;
-grant select on public.people_invites to anon, authenticated;
 drop policy if exists people_invites_read on public.people_invites;
-create policy people_invites_read on public.people_invites for select to anon, authenticated
-  using (workspace_id in (select public.rows_lead_workspaces()));
 
 -- ---------------------------------------------------------------------
 -- 2. Помощники (наружу закрыты).
@@ -233,6 +233,31 @@ end;
 $$;
 revoke all on function public.people_assert_target(text, text) from public, anon, authenticated;
 
+-- Человека меняет тот, кто вправе вести И его аккаунт, И каждого участника,
+-- который держит его id или псевдоним как ник (osNickValue / techNickValue /
+-- otherNickValue): иначе через «человека без аккаунта» Тимлид переименовал
+-- бы или убрал в архив ник Owner.
+create or replace function public.people_assert_person(p_ws text, p_id text, p_uid text, p_aliases text[]) returns void
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_keys text[] := array[p_id] || coalesce(p_aliases, '{}'::text[]);
+  h record;
+begin
+  perform public.people_assert_target(p_ws, p_uid);
+  for h in
+    select c.id from public.core_docs c
+    where c.workspace_id = p_ws and c.kind = 'member' and c.parent_id = '' and not c.deleted
+      and ((c.data ->> 'osNickValue') = any (v_keys) or (c.data ->> 'techNickValue') = any (v_keys)
+           or (c.data ->> 'otherNickValue') = any (v_keys))
+  loop
+    perform public.people_assert_target(p_ws, h.id);
+  end loop;
+end;
+$$;
+revoke all on function public.people_assert_person(text, text, text, text[]) from public, anon, authenticated;
+
 -- Роли человека → роль и вторая роль участника («Вторая роль»: в extraRoles
 -- только manager / os). Роль руководства (owner, teamlead, leadplus, admin)
 -- не трогается — меняется только набор рабочих ролей. null — рабочей роли
@@ -365,8 +390,12 @@ begin
         raise exception 'Ник «%» уже закреплён за другим участником', per.nick using errcode = '22023';
       end if;
     end if;
-    if v_val is not null then
+    if v_val is not null and (v_kind = any (v_need) or v_kind = any (per.roles)) then
       d := d || jsonb_build_object(meta.label_key, per.nick, meta.value_key, v_val);
+    elsif not (v_kind = any (v_need) or v_kind = any (per.roles)) then
+      -- Роль этого вида снята — ник вида уходит с участника (ключ ОС-заказов
+      -- в rows_members тоже). В списке вариант остаётся: на нём старые данные.
+      d := d - meta.label_key - meta.value_key;
     end if;
   end loop;
 
@@ -569,7 +598,7 @@ begin
   if not found then
     raise exception 'Человек не найден' using errcode = 'P0002';
   end if;
-  perform public.people_assert_target(p_workspace, per.uid);
+  perform public.people_assert_person(p_workspace, per.id, per.uid, per.aliases);
   if v_problem is not null then
     raise exception '%', public.people_nick_error(v_problem) using errcode = '22023';
   end if;
@@ -641,7 +670,7 @@ begin
     raise exception 'Человек не найден' using errcode = 'P0002';
   end if;
   -- Тимлид себе роли не меняет; Owner — только Owner (core_can_manage_member).
-  perform public.people_assert_target(p_workspace, per.uid);
+  perform public.people_assert_person(p_workspace, per.id, per.uid, per.aliases);
   update public.people p set roles = v_roles, updated_at = public.people_ms()
   where p.workspace_id = p_workspace and p.id = per.id
   returning * into per;
@@ -676,7 +705,7 @@ begin
   if not found then
     raise exception 'Человек не найден' using errcode = 'P0002';
   end if;
-  perform public.people_assert_target(p_workspace, per.uid);
+  perform public.people_assert_person(p_workspace, per.id, per.uid, per.aliases);
   v_keys := array[per.id] || per.aliases;
   select * into ws from public.core_docs c
   where c.workspace_id = p_workspace and c.kind = 'workspace' and c.parent_id = '' and c.id = p_workspace for update;
@@ -729,6 +758,7 @@ begin
   if not found then
     raise exception 'Человек не найден' using errcode = 'P0002';
   end if;
+  perform public.people_assert_person(p_workspace, per.id, per.uid, per.aliases);
   if per.uid is not null then
     raise exception 'Этот человек уже вошёл своим аккаунтом' using errcode = '22023';
   end if;
@@ -744,6 +774,32 @@ begin
   insert into public.people_invites (workspace_id, token, person_id, expires_at, created_by, created_at, used_at)
   values (p_workspace, v_token, per.id, v_exp, public.rows_uid(), now_ms, null);
   return jsonb_build_object('token', v_token, 'expiresAt', v_exp);
+end;
+$$;
+
+-- Действующая ссылка человека (последний неиспользованный и не истёкший
+-- токен) — тому, кто вправе вести этого человека. Нет — null.
+create or replace function public.person_invite_link(p_workspace text, p_id text) returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+declare
+  per public.people%rowtype;
+  inv public.people_invites%rowtype;
+begin
+  perform public.people_assert_lead(p_workspace);
+  select * into per from public.people p where p.workspace_id = p_workspace and p.id = p_id;
+  if not found then
+    raise exception 'Человек не найден' using errcode = 'P0002';
+  end if;
+  perform public.people_assert_person(p_workspace, per.id, per.uid, per.aliases);
+  select * into inv from public.people_invites i
+  where i.workspace_id = p_workspace and i.person_id = per.id and i.used_at is null and i.expires_at >= public.people_ms()
+  order by i.created_at desc limit 1;
+  if not found or per.uid is not null or per.archived then
+    return null;
+  end if;
+  return jsonb_build_object('token', inv.token, 'expiresAt', inv.expires_at);
 end;
 $$;
 
@@ -801,6 +857,15 @@ begin
   if inv.workspace_id not in (select public.rows_writable_workspaces()) then
     raise exception 'Workspace сейчас закрыт для записи' using errcode = '42501';
   end if;
+  if inv.created_by = me then
+    raise exception 'Своё приглашение принять нельзя' using errcode = '22023';
+  end if;
+  -- Участник по ссылке не «превращается» в человека: так Тимлид выдал бы
+  -- себе роль Технаря. Привязку участника делает Owner.
+  if exists (select 1 from public.core_docs c
+             where c.workspace_id = inv.workspace_id and c.kind = 'member' and c.parent_id = '' and c.id = me and not c.deleted) then
+    raise exception 'Вы уже в команде — привязку делает Owner' using errcode = '22023';
+  end if;
   if inv.used_at is not null then
     raise exception 'Приглашение уже использовано' using errcode = '22023';
   end if;
@@ -842,6 +907,9 @@ begin
   end if;
   if coalesce(p_mode, '') not in ('new', 'existing') then
     raise exception 'Режим одобрения — new или existing' using errcode = '22023';
+  end if;
+  if p_join_uid = me then
+    raise exception 'Свою заявку одобрить нельзя' using errcode = '22023';
   end if;
   select * into req from public.core_docs c
   where c.workspace_id = p_workspace and c.kind = 'join' and c.parent_id = '' and c.id = p_join_uid for update;
@@ -1102,16 +1170,17 @@ begin
       'uid', null, 'archived', coalesce((e ->> 'inactive')::boolean, false), 'aliases', '[]'::jsonb, 'source', 'orphan'));
   end loop;
 
-  -- Участники без ника: ник из nickname или имени, id = 'p_' || uid.
+  -- Участники без ника: ник по роли (Owner, Тимлид, Технарь…), id = 'p_' || uid.
   for e in select x from jsonb_array_elements(v_nonick) x loop
     if v_known ? ('p_' || (e ->> 'uid')) then
       continue;
     end if;
-    v_label := coalesce(nullif(public.people_norm(e -> 'data' ->> 'nickname'), ''), nullif(public.people_norm(e -> 'data' ->> 'name'), ''),
-                        nullif(split_part(coalesce(e -> 'data' ->> 'email', ''), '@', 1), ''), 'Участник');
-    v_conf := v_conf || jsonb_build_array(jsonb_build_object('kind', 'nick_from_profile', 'uid', e ->> 'uid', 'personId', 'p_' || (e ->> 'uid'),
-      'note', case when nullif(public.people_norm(e -> 'data' ->> 'nickname'), '') is not null then 'ник взят из профиля (nickname)'
-                   else 'у участника не было ника — взято имя или почта: проверьте, не видно ли настоящее имя' end));
+    -- Ник по роли, не имя и не почта: таблицу people читают все участники.
+    v_label := case e -> 'data' ->> 'role'
+      when 'owner' then 'Owner' when 'teamlead' then 'Тимлид' when 'leadplus' then 'Тимлид+'
+      when 'admin' then 'Admin' when 'manager' then 'Технарь' when 'os' then 'ОС' else 'Участник' end;
+    v_conf := v_conf || jsonb_build_array(jsonb_build_object('kind', 'needs_rename', 'uid', e ->> 'uid', 'personId', 'p_' || (e ->> 'uid'),
+      'note', 'у участника не было ника — дан ник по роли, переименуйте'));
     v_plan := v_plan || jsonb_build_array(jsonb_build_object(
       'id', 'p_' || (e ->> 'uid'), 'label', v_label, 'roles', to_jsonb(public.people_roles_of_member(e -> 'data')),
       'uid', e ->> 'uid', 'archived', false, 'aliases', '[]'::jsonb, 'source', 'member_no_nick'));
@@ -1213,6 +1282,7 @@ revoke all on function public.person_set_roles(text, text, text[]) from public;
 revoke all on function public.person_archive(text, text, boolean) from public;
 revoke all on function public.person_invite(text, text) from public;
 revoke all on function public.person_invite_peek(text) from public;
+revoke all on function public.person_invite_link(text, text) from public;
 revoke all on function public.person_bind(text) from public;
 revoke all on function public.person_approve_join(text, text, text, text, text, text[]) from public;
 revoke all on function public.person_suggest_for_join(text, text) from public;
@@ -1225,6 +1295,7 @@ grant execute on function public.person_set_roles(text, text, text[]) to anon, a
 grant execute on function public.person_archive(text, text, boolean) to anon, authenticated;
 grant execute on function public.person_invite(text, text) to anon, authenticated;
 grant execute on function public.person_invite_peek(text) to anon, authenticated;
+grant execute on function public.person_invite_link(text, text) to anon, authenticated;
 grant execute on function public.person_bind(text) to anon, authenticated;
 grant execute on function public.person_approve_join(text, text, text, text, text, text[]) to anon, authenticated;
 grant execute on function public.person_suggest_for_join(text, text) to anon, authenticated;

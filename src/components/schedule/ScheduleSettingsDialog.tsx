@@ -15,6 +15,7 @@ import { cn } from "@/utils/cn";
 import { matchesPersonQuery } from "@/utils/weekTemplate";
 import { personLabel } from "@/utils/peopleDesks";
 import { roleLabel, SCHEDULE_EDITORS_LIMIT, SCHEDULE_PRESETS_LIMIT, scheduleSettingsOf, type ScheduleHours, type ScheduleSettings, type ScheduleShiftPreset, type WorkspaceMember } from "@/types";
+import { hidesPrivateData } from "@/utils/peopleCache";
 
 type PresetDraft = { key: string; name: string; hours: ScheduleHours | null };
 
@@ -63,7 +64,7 @@ export function ScheduleSettingsDialog({
     () =>
       members
         .filter((m) => m.role !== "owner" && !isLeadRole(m.role))
-        .filter((m) => matchesPersonQuery(query, [personLabel(m), m.name, m.nickname, m.email]))
+        .filter((m) => matchesPersonQuery(query, hidesPrivateData() ? [personLabel(m)] : [personLabel(m), m.name, m.nickname, m.email]))
         .sort((a, b) => personLabel(a).localeCompare(personLabel(b), "ru")),
     [members, query]
   );

@@ -16,6 +16,7 @@ import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "@/components/ui/sonner";
 import { displayNameOf } from "@/utils/displayName";
+import { hidesPrivateData } from "@/utils/peopleCache";
 import { timeAgo } from "@/utils/date";
 import { isDeskBlockedFor } from "@/utils/permissions";
 import { setPageResponsible, updatePageAccess } from "@/services/pageService";
@@ -84,8 +85,8 @@ export function DeskAccessDialog({
     return otherMembers.filter(
       (m) =>
         displayNameOf(m).toLowerCase().includes(q) ||
-        m.name.toLowerCase().includes(q) ||
-        m.email.toLowerCase().includes(q)
+        // Этап E: имя и почту в поиске учитываем, только если их видно.
+        (!hidesPrivateData() && (m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q)))
     );
   }, [otherMembers, search]);
 

@@ -189,7 +189,7 @@ export function WaitingForYou() {
                     className="h-8 w-8"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{member.email}</p>
+                    <p className="truncate text-sm font-medium">{showPrivate ? member.email : "Приглашение по почте"}</p>
                     <p className="truncate text-xs text-muted-foreground">
                       {roleLabel(member.role) ?? member.role} · {timeAgo(member.invitedAt)}
                     </p>

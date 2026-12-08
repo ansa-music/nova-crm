@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { addOwnWorkspaceId } from "@/services/authService";
-import { bindInvite, isPeopleMissing, peekInvite, peopleErrorText, type InvitePeek } from "@/services/peopleService";
+import { bindInvite, isPeopleMissing, PeopleError, peekInvite, peopleErrorText, type InvitePeek } from "@/services/peopleService";
+import { toast } from "@/components/ui/sonner";
 import { clearPersonInvite, rememberPersonInvite } from "@/utils/joinIntent";
 import { rolesText } from "@/utils/peopleCache";
 
@@ -16,7 +17,8 @@ type View =
   | { kind: "loading" }
   | { kind: "error"; message: string }
   | { kind: "ready"; peek: InvitePeek }
-  | { kind: "declined" };
+  | { kind: "declined" }
+  | { kind: "member"; workspaceId: string };
 
 /**
  * Приглашение конкретного человека (этап E, `/join/p/:token`). Вход через
@@ -77,8 +79,24 @@ export default function PersonInvitePage() {
       // Дать списку workspace подхватить новый id, как после одобрения заявки.
       setTimeout(() => openWorkspace(ws), 400);
     } catch (e) {
-      setBindError(peopleErrorText(e, "Не получилось войти"));
       setBinding(false);
+      // 22023 без hint — вы уже участник (или ссылку выдали вы сами); с hint —
+      // этот аккаунт уже числится за другим человеком.
+      if (e instanceof PeopleError && e.code === "22023") {
+        if (e.hint) {
+          const text = "Этот аккаунт Google уже привязан к другому человеку в команде. Войдите другим аккаунтом или напишите руководителю.";
+          toast.error(text);
+          setBindError(text);
+          return;
+        }
+        toast.error(e.message || "Вы уже в команде — привязку делает Owner");
+        clearPersonInvite();
+        setView({ kind: "member", workspaceId: peek.workspaceId });
+        return;
+      }
+      const text = peopleErrorText(e, "Не получилось войти");
+      toast.error(text);
+      setBindError(text);
     }
   }
 
@@ -102,6 +120,19 @@ export default function PersonInvitePage() {
             <p className="text-sm text-muted-foreground">
               Попросите руководителя прислать вашу ссылку. Если вы вошли не тем аккаунтом Google — выйдите и войдите нужным.
             </p>
+          </>
+        )}
+
+        {view.kind === "member" && (
+          <>
+            <UserCheck className="h-8 w-8 text-success" />
+            <p className="text-lg font-semibold">Вы уже в команде</p>
+            <p className="text-sm text-muted-foreground">
+              Этот аккаунт уже участник. Связать его с ником может только Owner — напишите ему.
+            </p>
+            <Button className="min-h-11 w-full" onClick={() => openWorkspace(view.workspaceId)}>
+              Открыть
+            </Button>
           </>
         )}
 

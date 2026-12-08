@@ -126,6 +126,38 @@ function samePerson(a: Person, b: Person | undefined): boolean {
   );
 }
 
+/**
+ * Кто смотрит: Owner видит настоящие имена и почту, остальные — только ник.
+ * Ставит `usePeopleSync` по `usePermissions().actsAsOwner`.
+ */
+let viewerIsOwner = false;
+
+export function setPeopleViewerIsOwner(next: boolean) {
+  if (viewerIsOwner === next) return;
+  viewerIsOwner = next;
+  version += 1;
+  for (const fn of [...listeners]) fn();
+}
+
+/**
+ * Прятать ли настоящее имя и почту: новая система включена (люди есть) и
+ * смотрит не Owner. Без `people` — как раньше (ничего не прячем).
+ */
+export function hidesPrivateData(): boolean {
+  return state.people.length > 0 && !viewerIsOwner;
+}
+
+/**
+ * Подпись для аватарки (инициалы и `alt`): человек из `people` по uid или id —
+ * его ник; не нашли, а имена прятать надо — «?»; иначе переданное имя.
+ */
+export function avatarLabelFor(id: string | null | undefined, name: string | null | undefined): string {
+  const person = personByUid(id) ?? personByValue(id);
+  if (person) return person.nick;
+  if (hidesPrivateData()) return "?";
+  return name?.trim() || "?";
+}
+
 export function subscribePeopleCache(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

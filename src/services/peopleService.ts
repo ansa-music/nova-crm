@@ -40,6 +40,7 @@ export const PEOPLE_RPC = {
   setRoles: "person_set_roles",
   archive: "person_archive",
   invite: "person_invite",
+  inviteLink: "person_invite_link",
   invitePeek: "person_invite_peek",
   bind: "person_bind",
   approveJoin: "person_approve_join",
@@ -138,11 +139,13 @@ function errorCode(error: unknown): string {
   return error && typeof error === "object" ? String((error as { code?: unknown }).code ?? "") : "";
 }
 
-/** Функции/таблицы нет: PGRST202/205, 42P01, 42883 и «404» от PostgREST. */
+/**
+ * Функции/таблицы нет: PGRST202/205, 42P01, 42883 (`isSbMissingError`). Своего
+ * «404» у ошибки PostgREST в supabase-js нет — отсутствие функции приходит
+ * кодом PGRST202, его и ловим.
+ */
 export function isPeopleMissing(error: unknown): boolean {
-  if (isSbMissingError(error)) return true;
-  const o = error && typeof error === "object" ? (error as { status?: unknown; code?: unknown }) : null;
-  return Boolean(o && (o.status === 404 || o.code === "404"));
+  return isSbMissingError(error);
 }
 
 export function peopleErrorText(error: unknown, fallback = "Не получилось"): string {
@@ -215,8 +218,8 @@ let readers = 0;
 let activeWs: string | null = null;
 let stopRing: (() => void) | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
-let inflight: Promise<void> | null = null;
-let again = false;
+/** Чтение в полёте — СВОЁ у каждого workspace: промис A не отдаётся B. */
+const inflight = new Map<string, { promise: Promise<void>; again: boolean }>();
 let checkedAt = 0;
 let functionsChecked = false;
 const listeners = new Set<() => void>();
@@ -224,6 +227,7 @@ const listeners = new Set<() => void>();
 function emit(next: PeopleState) {
   current = next;
   setPeopleCache(next.workspaceId, next.status === "on" ? next.people : null);
+  syncRing();
   for (const fn of [...listeners]) fn();
 }
 
@@ -248,11 +252,14 @@ async function probeFunctions(ws: string): Promise<boolean> {
 }
 
 async function load(ws: string): Promise<void> {
-  if (inflight) {
-    again = true;
-    return inflight;
+  const running = inflight.get(ws);
+  if (running) {
+    running.again = true;
+    return running.promise;
   }
-  inflight = (async () => {
+  const entry = { promise: Promise.resolve(), again: false };
+  inflight.set(ws, entry);
+  entry.promise = (async () => {
     try {
       const { data, error } = await supabaseRows.from(PEOPLE_TABLE).select(PEOPLE_COLUMNS).eq("workspace_id", ws);
       if (activeWs !== ws) return;
@@ -283,14 +290,11 @@ async function load(ws: string): Promise<void> {
       console.warn("[people] read failed", error);
       if (activeWs === ws && current.status !== "on") emit({ ...current, workspaceId: ws, status: "off", error: peopleErrorText(error) });
     } finally {
-      inflight = null;
-      if (again && activeWs === ws) {
-        again = false;
-        void load(ws);
-      }
+      inflight.delete(ws);
+      if (entry.again && activeWs === ws) void load(ws);
     }
   })();
-  return inflight;
+  return entry.promise;
 }
 
 const visible = () => typeof document === "undefined" || document.visibilityState === "visible";
@@ -307,18 +311,36 @@ function bindVisibility() {
   window.addEventListener("focus", onBack);
 }
 
+let ringWs: string | null = null;
+
+/**
+ * Канал звонка держим, только пока система ВКЛЮЧЕНА: пока `people` нет
+ * (SQL не накатан), realtime-канал не открываем — хватает редкой перепроверки.
+ */
+function syncRing() {
+  const want = readers > 0 && activeWs && current.workspaceId === activeWs && current.status === "on" ? activeWs : null;
+  if (want === ringWs) return;
+  stopRing?.();
+  stopRing = null;
+  ringWs = want;
+  if (want) {
+    stopRing = listenTopic(PEOPLE_TOPIC(want), () => {
+      if (activeWs === want && current.status === "on") void load(want);
+    });
+  }
+}
+
 function stopLive() {
   stopRing?.();
   stopRing = null;
+  ringWs = null;
   if (timer) clearInterval(timer);
   timer = null;
 }
 
 function startLive(ws: string) {
   stopLive();
-  stopRing = listenTopic(PEOPLE_TOPIC(ws), () => {
-    if (activeWs === ws && current.status === "on") void load(ws);
-  });
+  syncRing();
   timer = setInterval(() => {
     if (activeWs !== ws || !visible()) return;
     if (current.status === "on") void load(ws);
@@ -443,6 +465,21 @@ export async function invitePerson(ws: string, id: string): Promise<PersonInvite
   return { token, expiresAt: millis(data.expiresAt) };
 }
 
+/**
+ * Действующая ссылка человека (без выдачи новой): `person_invite_link`.
+ * null — ссылки нет (или функции ещё нет в базе).
+ */
+export async function fetchInviteLink(ws: string, id: string): Promise<PersonInvite | null> {
+  const { data, error } = await supabaseRows.rpc(PEOPLE_RPC.inviteLink, { [PEOPLE_ARG.workspace]: ws, [PEOPLE_ARG.id]: id });
+  if (error) {
+    if (isPeopleMissing(error)) return null;
+    throw new PeopleError(peopleErrorText(error), String((error as { code?: string }).code ?? ""), null, error);
+  }
+  const o = asObject(data);
+  const token = str(o.token);
+  return token ? { token, expiresAt: millis(o.expiresAt) } : null;
+}
+
 /** Адрес приглашения для человека. */
 export function personInviteUrl(token: string): string {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -522,7 +559,7 @@ export interface MigrationReport {
   orphans: string[];
   /** Уже перенесено раньше. */
   existing: number;
-  /** Ник взят из настоящего имени или почты — проверить и переименовать. */
+  /** Нику дана временная подпись («Технарь 3») — переименовать в карточке. */
   fromProfile: string[];
   /** Сухой прогон (отчёт) или настоящий перенос; сколько записано. */
   dryRun: boolean;
@@ -555,7 +592,8 @@ export function parseMigrationReport(raw: unknown): MigrationReport {
   const nickOfPerson = (id: unknown) => str(people.find((p) => p.id === id)?.nick);
   const conflicts = Array.isArray(o.conflicts) ? o.conflicts.map(asObject) : [];
   const fromProfile = conflicts
-    .filter((c) => c.kind === "nick_from_profile")
+    // needs_rename (раньше nick_from_profile): нику дана подпись по роли или из профиля — переименовать.
+    .filter((c) => c.kind === "needs_rename" || c.kind === "nick_from_profile")
     .map((c) => str(c.nick) ?? nickOfPerson(c.personId) ?? str(c.personId))
     .filter((x): x is string => Boolean(x));
   return {

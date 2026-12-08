@@ -89,7 +89,7 @@ export function PeopleMigrationCard({ workspaceId, peopleCount }: { workspaceId:
           <Alert tone="success" title="Готово">
             Людей: {done.people}
             {done.inserted != null ? `, записано новых: ${done.inserted}` : ""}.
-            {done.fromProfile.length > 0 ? ` Проверьте и переименуйте: ${done.fromProfile.map((n) => `«${n}»`).join(", ")}.` : ""}
+            {done.fromProfile.length > 0 ? ` Переименуйте (временные ники): ${done.fromProfile.map((n) => `«${n}»`).join(", ")}.` : ""}
           </Alert>
         )}
         {error && <Alert tone="error">{error}</Alert>}
@@ -122,7 +122,7 @@ function ReportView({ report }: { report: MigrationReport }) {
       )}
       {report.fromProfile.length > 0 && (
         <div>
-          <p className="text-[13px] text-warning">Ник взят из имени или почты — проверьте и переименуйте:</p>
+          <p className="text-[13px] text-warning">У этих людей не было ника — дан временный по роли. Переименуйте их на «Команде»:</p>
           <p className="mt-1 break-words text-[12px] text-muted-foreground">{report.fromProfile.map((n) => `«${n}»`).join(", ")}</p>
         </div>
       )}

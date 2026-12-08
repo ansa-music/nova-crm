@@ -128,8 +128,10 @@ select tst.expect('отчёт: псевдоним opt_os1t у opt_os1',
 select tst.expect('отчёт: два ника без держателя',
   (select string_agg((r ->> 'id') || ':' || (r ->> 'archived'), ',' order by r ->> 'id') from jsonb_array_elements(current_setting('tst.rep')::jsonb -> 'orphans') r),
   'opt_free:false,opt_old:true');
-select tst.expect('отчёт: участник без ника, ник из имени — помечен', (select count(*)::text from jsonb_array_elements(current_setting('tst.rep')::jsonb -> 'conflicts') r
-  where r ->> 'kind' = 'nick_from_profile'), '6');
+select tst.expect('отчёт: участники без ника помечены needs_rename', (select count(*)::text from jsonb_array_elements(current_setting('tst.rep')::jsonb -> 'conflicts') r
+  where r ->> 'kind' = 'needs_rename'), '6');
+select tst.expect('отчёт: в плане нет настоящих имён и почт',
+  (select count(*)::text from jsonb_array_elements(current_setting('tst.rep')::jsonb -> 'people') r where r ->> 'nick' like 'Имя %' or r ->> 'nick' like '%@%' or r ->> 'nick' = 'Вова'), '0');
 select tst.expect('отчёт из SQL Editor (без токена) — можно',
   (jsonb_array_length(public.people_migration_report('W') -> 'people'))::text, '12');
 
@@ -147,8 +149,11 @@ select tst.expect('одинаковые подписи у разных люде�
 select tst.expect('…первому подпись прежняя', (select nick from tst.per('opt_os2')), 'Айдана');
 select tst.expect('ник без держателя → человек без аккаунта', (select coalesce(uid, '-') || '|' || archived::text || '|' || array_to_string(roles, ',') from tst.per('opt_free')), '-|false|os');
 select tst.expect('неактуальный ник → человек в архиве', (select coalesce(uid, '-') || '|' || archived::text from tst.per('opt_old')), '-|true');
-select tst.expect('участник без ника → p_uid, ник из имени', (select nick || '|' || array_to_string(roles, ',') from tst.per('p_T2')), 'Имя T2|tech');
-select tst.expect('участник без ника → ник из nickname', (select nick || '|' || array_to_string(roles, ',') from tst.per('p_V')), 'Вова|other');
+select tst.expect('участник без ника → p_uid, ник по роли', (select nick || '|' || array_to_string(roles, ',') from tst.per('p_T2')), 'Технарь|tech');
+select tst.expect('участник без ника → не nickname и не имя, а «Участник»', (select nick || '|' || array_to_string(roles, ',') from tst.per('p_V')), 'Участник|other');
+select tst.expect('два Тимлида без ника → «Тимлид» и «Тимлид 2»',
+  (select string_agg(nick, ',' order by nick) from public.people where workspace_id = 'W' and id in ('p_TL', 'p_TLT')), 'Тимлид,Тимлид 2');
+select tst.expect('Owner без ника → «Owner»', (select nick from tst.per('p_O')), 'Owner');
 select tst.expect('Тимлид + Технарь → роли tech и other', (select array_to_string(roles, ',') from tst.per('p_TLT')), 'tech,other');
 
 -- =====================================================================
@@ -241,9 +246,14 @@ select tst.expect('…копия прав: роль, вторая роль, ни
   (select role || '|' || array_to_string(extra_roles, ',') || '|' || coalesce(os_nick_value, '-') from public.rows_members where workspace_id = 'W' and uid = 'T1'), 'manager|os|opt_t1');
 select tst.expect('только ОС → роль os, без второй',
   tst.val('TL', $q$select (r ->> 'memberRole') || '|' || (r ->> 'memberExtraRoles') from person_set_roles('W', 'opt_t1', array['os']) r$q$), 'os|[]');
+select tst.expect('…ник технаря снят с участника вместе с ролью',
+  (select coalesce(d ->> 'techNick', '-') || '|' || coalesce(d ->> 'techNickValue', '-') || '|' || (d ->> 'osNickValue') from tst.mem('T1') d), '-|-|opt_t1');
+select tst.expect('…вариант технаря в списке остался', (select o ->> 'label' from tst.opt('techNickOptions', 'opt_t1') o), 'Тимур');
 select tst.expect('только «Другое» → viewer',
   tst.val('TL', $q$select r ->> 'memberRole' from person_set_roles('W', 'opt_t1', array['other']) r$q$), 'viewer');
 select tst.expect('…ник «Другие» совместимости дописан', (select concat_ws('|', d ->> 'otherNickValue', d ->> 'otherNick') from tst.mem('T1') d), 'opt_t1|Тимур');
+select tst.expect('…ник ОС снят, копия прав без ника ОС',
+  coalesce((select d ->> 'osNickValue' from tst.mem('T1') d), '-') || '|' || coalesce((select os_nick_value from public.rows_members where workspace_id = 'W' and uid = 'T1'), '-'), '-|-');
 select tst.expect('только «Стажёр» у участника — 22023', tst.val('TL', $q$select person_set_roles('W', 'opt_t1', array['intern'])::text$q$), 'error:22023');
 select tst.expect('…и роли человека не сменились', (select array_to_string(roles, ',') from tst.per('opt_t1')), 'other');
 select tst.expect('обратно Технарь → manager',
@@ -254,6 +264,7 @@ select tst.expect('…копия прав Тимлида: teamlead + os',
   (select role || '|' || array_to_string(extra_roles, ',') from public.rows_members where workspace_id = 'W' and uid = 'TLT'), 'teamlead|os');
 select tst.expect('Тимлид себе роли не меняет', tst.val('TL', $q$select person_set_roles('W', 'p_TL', array['tech', 'other'])::text$q$), 'error:42501');
 select tst.expect('Тимлид не меняет роли Owner', tst.val('TL', $q$select person_set_roles('W', 'p_O', array['tech'])::text$q$), 'error:42501');
+select tst.expect('…у Owner без роли ОС ник ОС не появился', coalesce((select d ->> 'osNickValue' from tst.mem('O') d), '-'), '-');
 select tst.expect('Owner себе: Owner + Технарь',
   tst.val('O', $q$select (r ->> 'memberRole') || '|' || (r ->> 'memberExtraRoles') from person_set_roles('W', 'p_O', array['tech', 'other']) r$q$), 'owner|["manager"]');
 select tst.expect('человек без аккаунта: роли без участника', tst.val('TL', $q$select (r ->> 'roles') || '|' || coalesce(r ->> 'memberRole', '-') from person_set_roles('W', 'opt_free', array['os']) r$q$), '["os"]|-');
@@ -271,6 +282,17 @@ select tst.expect('…в архиве не пригласить', tst.val('TL', 
 select tst.expect('Вернуть из архива', tst.val('TL', $q$select person_archive('W', 'opt_free', false) ->> 'archived'$q$), 'false');
 select tst.expect('…флага inactive в списке нет', coalesce((select o ->> 'inactive' from tst.opt('responsibleOptions', 'opt_free') o), '-'), '-');
 select tst.expect('Тимлид не отправляет в архив Owner', tst.val('TL', $q$select person_archive('W', 'p_O', true)::text$q$), 'error:42501');
+-- Человек без аккаунта, чей ник держит Owner (ревью eed0d6a).
+insert into public.people (workspace_id, id, nick, nick_lower, roles) values ('W', 'opt_boss', 'Босс', 'босс', array['os']);
+update public.core_docs set data = data || '{"osNick":"Босс","osNickValue":"opt_boss"}' where workspace_id = 'W' and kind = 'member' and id = 'O';
+select tst.expect('Тимлид не переименовывает ник, который держит Owner', tst.val('TL', $q$select person_rename('W', 'opt_boss', 'Шут')::text$q$), 'error:42501');
+select tst.expect('…подпись на Owner прежняя', (select d ->> 'osNick' from tst.mem('O') d), 'Босс');
+select tst.expect('Тимлид не архивирует ник, который держит Owner', tst.val('TL', $q$select person_archive('W', 'opt_boss', true)::text$q$), 'error:42501');
+select tst.expect('Тимлид не меняет ему роли', tst.val('TL', $q$select person_set_roles('W', 'opt_boss', array['tech'])::text$q$), 'error:42501');
+select tst.expect('Тимлид не приглашает его', tst.val('TL', $q$select person_invite('W', 'opt_boss')::text$q$), 'error:42501');
+select tst.expect('Owner переименовывает такой ник', tst.val('O', $q$select person_rename('W', 'opt_boss', 'Шеф') ->> 'nick'$q$), 'Шеф');
+update public.core_docs set data = data - 'osNick' - 'osNickValue' where workspace_id = 'W' and kind = 'member' and id = 'O';
+delete from public.people where workspace_id = 'W' and id = 'opt_boss';
 
 -- =====================================================================
 -- Ж. Приглашение.
@@ -281,8 +303,13 @@ select set_config('tst.tok1', tst.val('TL', format($q$select person_invite('W', 
 select tst.expect('токен длиной 64', length(current_setting('tst.tok1'))::text, '64');
 select tst.expect('срок — 14 дней',
   (select (abs(expires_at - created_at - 14::bigint * 86400000) < 1000)::text from public.people_invites where token = current_setting('tst.tok1')), 'true');
-select tst.expect('приглашения читает Тимлид', tst.try('TL', $q$select * from public.people_invites where workspace_id = 'W'$q$, true), 'ok:1');
-select tst.expect('приглашения не читает технарь', tst.try('T1', $q$select * from public.people_invites$q$, true), 'ok:0');
+select tst.expect('таблицу приглашений не читает даже Тимлид', tst.try('TL', $q$select * from public.people_invites where workspace_id = 'W'$q$, true), 'deny');
+select tst.expect('…и Owner', tst.try('O', $q$select * from public.people_invites$q$, true), 'deny');
+select tst.expect('…и технарь', tst.try('T1', $q$select * from public.people_invites$q$, true), 'deny');
+select tst.expect('ссылку человека отдаёт person_invite_link',
+  tst.val('TL', format($q$select person_invite_link('W', %L) ->> 'token'$q$, current_setting('tst.new'))), current_setting('tst.tok1'));
+select tst.expect('person_invite_link — технарю нет', tst.val('T1', format($q$select person_invite_link('W', %L)::text$q$, current_setting('tst.new'))), 'error:42501');
+select tst.expect('person_invite_link — без приглашения null', coalesce(tst.val('TL', $q$select person_invite_link('W', 'opt_old')::text$q$), 'null'), 'null');
 select tst.expect('peek — посторонний видит ник и роли',
   tst.val('X', format($q$select concat_ws('|', r ->> 'workspaceId', r ->> 'nick', r ->> 'roles', r ->> 'expired', r ->> 'used', r ->> 'alreadyMember') from person_invite_peek(%L) r$q$, current_setting('tst.tok1'))),
   'W|Новенький|["tech"]|false|false|false');
@@ -321,8 +348,13 @@ select tst.expect('…peek: expired', tst.val('NEW2', format($q$select person_in
 select tst.expect('…и никого не привязал', coalesce((select uid from tst.per(tst.pid('Просрочка'))), '-'), '-');
 -- Аккаунт уже числится за другим человеком.
 select set_config('tst.tok4', tst.val('TL', format($q$select person_invite('W', %L) ->> 'token'$q$, tst.pid('Просрочка'))), false);
+select tst.expect('участник по ссылке не входит — 22023',
+  tst.err('NEW1', format($q$select person_bind(%L)::text$q$, current_setting('tst.tok4'))), '22023|');
+-- Бывший участник (документ снят), но всё ещё числится человеком.
+update public.core_docs set deleted = true where workspace_id = 'W' and kind = 'member' and id = 'NEW1';
 select tst.expect('аккаунт уже человек — 22023 (hint — его id)',
   tst.err('NEW1', format($q$select person_bind(%L)::text$q$, current_setting('tst.tok4'))), '22023|' || current_setting('tst.new'));
+update public.core_docs set deleted = false where workspace_id = 'W' and kind = 'member' and id = 'NEW1';
 select tst.expect('…второй человек по-прежнему без аккаунта', coalesce((select uid from tst.per(tst.pid('Просрочка'))), '-'), '-');
 select tst.expect('…роль NEW1 не сменилась', (select d ->> 'role' from tst.mem('NEW1') d), 'manager');
 -- Человеку уже назначили аккаунт мимо этого токена (одобрили заявку) — токен «чужой».
@@ -333,6 +365,22 @@ select set_config('tst.tok5', tst.val('TL', $q$select person_invite('W', 'opt_fr
 update public.people set uid = 'ZZ' where workspace_id = 'W' and id = 'opt_free';
 select tst.expect('токен человека, уже занятого другим аккаунтом, — 22023', tst.val('NEW3', format($q$select person_bind(%L)::text$q$, current_setting('tst.tok5'))), 'error:22023');
 update public.people set uid = null where workspace_id = 'W' and id = 'opt_free';
+-- Тимлид не выдаёт себе Технаря через своё же приглашение (ревью eed0d6a).
+select set_config('tst.selfp', tst.val('TL', $q$select person_create('W', 'Самтех', array['tech']) ->> 'id'$q$), false);
+select set_config('tst.selftok', tst.val('TL', format($q$select person_invite('W', %L) ->> 'token'$q$, current_setting('tst.selfp'))), false);
+select tst.expect('Тимлид своим токеном не входит', tst.val('TL', format($q$select person_bind(%L)::text$q$, current_setting('tst.selftok'))), 'error:22023');
+select tst.expect('…вторая роль Тимлида не появилась',
+  (select coalesce(array_to_string(extra_roles, ','), '') from public.rows_members where workspace_id = 'W' and uid = 'TL'), '');
+select tst.expect('…и человек без аккаунта', coalesce((select uid from tst.per(current_setting('tst.selfp'))), '-'), '-');
+select tst.expect('Тимлид токеном от Owner тоже не входит (он участник)',
+  tst.val('TL', format($q$select person_bind(%L)::text$q$, tst.val('O', format($q$select person_invite('W', %L) ->> 'token'$q$, current_setting('tst.selfp'))))), 'error:22023');
+-- Свой токен не принимается даже у бывшего участника.
+select set_config('tst.selftok2', tst.val('TL', format($q$select person_invite('W', %L) ->> 'token'$q$, current_setting('tst.selfp'))), false);
+update public.core_docs set deleted = true where workspace_id = 'W' and kind = 'member' and id = 'TL';
+select tst.expect('свой токен — 22023 и вне команды', tst.val('TL', format($q$select person_bind(%L)::text$q$, current_setting('tst.selftok2'))), 'error:22023');
+update public.core_docs set deleted = false where workspace_id = 'W' and kind = 'member' and id = 'TL';
+select tst.expect('…Тимлид снова в копии прав', (select role from public.rows_members where workspace_id = 'W' and uid = 'TL'), 'teamlead');
+
 -- Стажёр по приглашению не входит.
 select tst.run('TL', $q$select person_create('W', 'Стажёрка', array['intern'])$q$);
 select tst.expect('пригласить только-стажёра — 22023', tst.val('TL', format($q$select person_invite('W', %L)::text$q$, tst.pid('Стажёрка'))), 'error:22023');
@@ -357,6 +405,11 @@ select tst.expect('подсказка не предлагает людей с а
   tst.val('TL', $q$select count(*)::text from jsonb_array_elements(person_suggest_for_join('W', 'J4')) x where x ->> 'id' = 'opt_t1'$q$), '0');
 select tst.expect('подсказка — не больше трёх', tst.val('TL', $q$select (jsonb_array_length(person_suggest_for_join('W', 'J1')) <= 3)::text$q$), 'true');
 select tst.expect('одобрить — технарю нельзя', tst.val('T1', $q$select person_approve_join('W', 'J1', 'existing', 'opt_free')::text$q$), 'error:42501');
+insert into public.core_docs (workspace_id, kind, parent_id, id, data) values
+  ('W', 'join', '', 'TL', '{"uid":"TL","email":"tl@x.io","name":"Т","status":"pending","requestedRole":"manager","requestedNick":"Я"}');
+select tst.expect('свою заявку не одобрить', tst.val('TL', $q$select person_approve_join('W', 'TL', 'new', null, 'Себе', array['tech'])::text$q$), 'error:22023');
+select tst.expect('…роль Тимлида прежняя', (select (d ->> 'role') || '|' || coalesce(d ->> 'extraRoles', '-') from tst.mem('TL') d), 'teamlead|-');
+delete from public.core_docs where workspace_id = 'W' and kind = 'join' and id = 'TL';
 select tst.expect('неверный режим — 22023', tst.val('TL', $q$select person_approve_join('W', 'J1', 'bogus', 'opt_free')::text$q$), 'error:22023');
 select tst.expect('existing: привязать к человеку из команды',
   tst.val('TL', $q$select concat_ws('|', r ->> 'id', r ->> 'uid', r ->> 'memberRole') from person_approve_join('W', 'J1', 'existing', 'opt_free') r$q$), 'opt_free|J1|os');

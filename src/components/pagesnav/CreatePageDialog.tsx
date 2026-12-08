@@ -28,6 +28,7 @@ import { useSiteConfig } from "@/config/siteTerms";
 import { deskTemplateColumns } from "@/types/siteConfig";
 import { useStudioMode } from "@/config/studio";
 import { displayNameOf } from "@/utils/displayName";
+import { useHidesPrivate } from "@/hooks/usePeople";
 
 interface CreatePageDialogProps {
   open: boolean;
@@ -77,6 +78,8 @@ export function CreatePageDialog({ open, onOpenChange }: CreatePageDialogProps) 
   const { profile } = useAuth();
   const { activeWorkspace, activeWorkspaceId, pages, members } = useWorkspace();
   const permissions = usePermissions();
+  // Этап E: почту участника в новой системе видит только Owner.
+  const hidePrivate = useHidesPrivate();
   // Воркспейс «NOVA Studio»: подсказки о лимите — словами менеджера (только вид).
   const studio = useStudioMode();
   const [icon, setIcon] = useState<PageIconName>("LayoutGrid");
@@ -201,7 +204,7 @@ export function CreatePageDialog({ open, onOpenChange }: CreatePageDialogProps) 
                     <label key={m.uid} className="flex items-center gap-2 text-sm">
                       <Checkbox checked={allowedUsers.includes(m.uid)} onCheckedChange={() => toggleUser(m.uid)} />
                       <span className="truncate">{displayNameOf(m)}</span>
-                      <span className="truncate text-xs text-muted-foreground">{m.email}</span>
+                      {!hidePrivate && <span className="truncate text-xs text-muted-foreground">{m.email}</span>}
                     </label>
                   ))}
                 </div>
