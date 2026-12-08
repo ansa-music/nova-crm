@@ -877,7 +877,8 @@ select tst.expect('порядок BEFORE-триггеров desk_rows не из�
   'desk_rows_guard,desk_rows_os_managed,desk_rows_os_status_push,desk_rows_rev');
 select tst.expect('новый триггер — AFTER UPDATE и по имени раньше истории событий',
   (select string_agg(tgname, ',' order by tgname) from pg_trigger
-    where tgrelid = 'public.desk_rows'::regclass and not tgisinternal and (tgtype & 2) = 0 and (tgtype & 16) = 16),
+    where tgrelid = 'public.desk_rows'::regclass and not tgisinternal and (tgtype & 2) = 0 and (tgtype & 16) = 16
+      and tgname not like '%db_ring%'),
   'desk_rows_tech_push,desk_rows_zz_events');
 
 -- ---------------------------------------------------------------------

@@ -70,12 +70,86 @@ export function tableDiagEnabledSnapshot(): boolean {
 /** Отметить событие. Выключенная диагностика — ничего не делает. */
 export function diag(name: string, detail?: string) {
   if (!enabled) return;
-  events.push({ name, at: Date.now(), detail: detail ? detail.slice(0, 160) : undefined });
+  const at = Date.now();
+  push(name, at, detail);
+  if (name === "rows:data") pairRingWithRows(at);
+}
+
+function push(name: string, at: number, detail?: string) {
+  events.push({ name, at, detail: detail ? detail.slice(0, 160) : undefined });
   if (events.length > MAX_EVENTS) events.splice(0, events.length - MAX_EVENTS);
 }
 
 export function clearTableDiag() {
   events.length = 0;
+  ringMark = null;
+}
+
+// ---------------------------------------------------------------------------
+// Звонки (PLAN.md, B2): сколько пришло и от кого — `ring:rows:client`,
+// `ring:rows:db`, `ring:topic:…` (`db-dup` — звонок базы о своей записи,
+// пропущен), и «звонок → строки на экране»: от прихода звонка стола до
+// ближайшего `rows:data` (usePageRows отдал строки). Пара приблизительная:
+// звонок по другой вкладке или без перемен строк не даёт `rows:data`, и тогда
+// ждём не дольше RING_PAIR_MS — дальше считаем, что звонок ничего не показал.
+// ---------------------------------------------------------------------------
+
+/** Дольше этого «звонок → строки» не связываем. */
+const RING_PAIR_MS = 5000;
+export const RING_LATENCY_EVENT = "ring→rows";
+
+let ringMark: { at: number; source: string } | null = null;
+
+export type RingSource = "client" | "db" | "db-dup";
+
+/** Пришёл звонок (`kind` — стол или тема). Выключенная диагностика — ничего. */
+export function diagRing(kind: "rows" | "topic", source: RingSource, detail?: string) {
+  if (!enabled) return;
+  const at = Date.now();
+  push(`ring:${kind}:${source}`, at, detail);
+  if (kind === "rows" && (!ringMark || at - ringMark.at > RING_PAIR_MS)) ringMark = { at, source };
+}
+
+function pairRingWithRows(at: number) {
+  const mark = ringMark;
+  if (!mark) return;
+  ringMark = null;
+  const ms = at - mark.at;
+  if (ms > RING_PAIR_MS) return;
+  push(RING_LATENCY_EVENT, at, `${ms} ms ${mark.source}`);
+}
+
+export interface RingLatencyStats {
+  count: number;
+  medianMs: number | null;
+  maxMs: number | null;
+  /** Звонков стола и тем за окно: от клиента / от базы / звонок базы о своей записи. */
+  rings: { client: number; db: number; dbDup: number };
+}
+
+/** «Звонок → строки на экране» и звонки по источнику за последние `windowMs`. */
+export function ringLatencyStats(windowMs: number, now = Date.now()): RingLatencyStats {
+  const from = now - windowMs;
+  const values: number[] = [];
+  const rings = { client: 0, db: 0, dbDup: 0 };
+  for (const event of events) {
+    if (event.at < from) continue;
+    if (event.name === RING_LATENCY_EVENT) {
+      const ms = Number.parseInt(event.detail ?? "", 10);
+      if (Number.isFinite(ms)) values.push(ms);
+    } else if (event.name.startsWith("ring:")) {
+      if (event.name.endsWith(":db-dup")) rings.dbDup += 1;
+      else if (event.name.endsWith(":db")) rings.db += 1;
+      else if (event.name.endsWith(":client")) rings.client += 1;
+    }
+  }
+  values.sort((x, y) => x - y);
+  return {
+    count: values.length,
+    medianMs: values.length ? values[Math.floor((values.length - 1) / 2)] : null,
+    maxMs: values.length ? values[values.length - 1] : null,
+    rings,
+  };
 }
 
 export interface DiagSummary {

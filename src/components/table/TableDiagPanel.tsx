@@ -5,14 +5,17 @@ import {
   clearTableDiag,
   diag,
   disableTableDiag,
+  ringLatencyStats,
   subscribeTableDiag,
   summarizeTableDiag,
   syncTableDiagFlag,
   tableDiagEnabledSnapshot,
   type DiagSummary,
+  type RingLatencyStats,
 } from "@/utils/tableDiag";
 
 const WINDOW_MS = 10_000;
+const RING_WINDOW_MS = 60_000;
 
 function nodeLabel(node: Node | null | undefined): string {
   if (!node || node.nodeType !== 1) return "?";
@@ -43,6 +46,7 @@ function PanelBody() {
   const permissions = usePermissions();
   const location = useLocation();
   const [rows, setRows] = useState<DiagSummary[]>([]);
+  const [rings, setRings] = useState<RingLatencyStats | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -117,7 +121,11 @@ function PanelBody() {
   }, []);
 
   useEffect(() => {
-    const update = () => setRows(summarizeTableDiag(WINDOW_MS));
+    const update = () => {
+      setRows(summarizeTableDiag(WINDOW_MS));
+      // Звонков мало — их считаем за минуту, а не за 10 с.
+      setRings(ringLatencyStats(RING_WINDOW_MS));
+    };
     update();
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
@@ -134,6 +142,7 @@ function PanelBody() {
         viewport: `${window.innerWidth}x${window.innerHeight}@${window.devicePixelRatio}`,
         ua: navigator.userAgent,
         last30s: summarizeTableDiag(30_000),
+        rings60s: ringLatencyStats(RING_WINDOW_MS),
       },
       null,
       1
@@ -165,6 +174,15 @@ function PanelBody() {
           ✕
         </button>
       </div>
+      {rings && (rings.count > 0 || rings.rings.client + rings.rings.db + rings.rings.dbDup > 0) && (
+        <p className="mb-1 text-muted-foreground" data-ring-latency>
+          Звонки · 60 с: клиент {rings.rings.client} · база {rings.rings.db}
+          {rings.rings.dbDup > 0 ? ` (+${rings.rings.dbDup} о своей записи)` : ""}
+          {rings.count > 0
+            ? ` · звонок → строки: медиана ${rings.medianMs} мс, макс ${rings.maxMs} мс (${rings.count})`
+            : ""}
+        </p>
+      )}
       <div className="max-h-[40vh] overflow-auto">
         {rows.length === 0 ? (
           <p className="text-muted-foreground">Тихо — ничего не происходит.</p>

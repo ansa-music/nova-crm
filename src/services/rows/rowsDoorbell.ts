@@ -1,6 +1,7 @@
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { ringTargets, saltedTopic, whenRingSalt } from "@/services/sb/ringSalt";
+import { diagRing } from "@/utils/tableDiag";
 
 /**
  * «Звонок» об изменённых строках — живое обновление стола без Postgres Changes.
@@ -27,10 +28,17 @@ import { ringTargets, saltedTopic, whenRingSalt } from "@/services/sb/ringSalt";
  * (services/sb/ringSalt.ts): соль видит только участник, и посторонний с id
  * стола больше не слышит даже «там что-то поменяли». Прежняя тема слушается
  * тоже, а до конца перехода в неё и звонят — ради вкладок на старом коде.
+ *
+ * С 20261059_db_doorbell.sql в ту же тему звонит и САМА БАЗА (триггер на
+ * desk_rows, `from: "db"`, те же `tabs`): звонок не теряется, если вкладка
+ * писателя закрылась или строку записал триггер. Для клиента это чужой
+ * звонок; вкладка-писатель получает и звонок о своей записи, но таблица с
+ * записью в пути его пропускает (`pending`), а иначе это одна дельта «rev >
+ * курсор», не полная выборка, — отдельного отсева тут не нужно.
  */
 
 type Ring = (tabId: string) => void;
-type RoomRing = (tabs: string[], rid: string | null) => void;
+type RoomRing = (tabs: string[], rid: string | null, fromDb: boolean) => void;
 
 interface Room {
   channel: RealtimeChannel;
@@ -74,7 +82,8 @@ function joinRoom(target: SupabaseClient, topic: string, onRing: RoomRing, onSta
         if (payload.from === instanceId || !Array.isArray(payload.tabs)) return;
         const tabs = payload.tabs.filter((tab): tab is string => typeof tab === "string");
         const rid = typeof payload.rid === "string" ? payload.rid : null;
-        for (const listener of created.listeners) listener(tabs, rid);
+        const fromDb = payload.from === "db";
+        for (const listener of created.listeners) listener(tabs, rid, fromDb);
       })
       .subscribe((status) => {
         const ready = status === "SUBSCRIBED";
@@ -111,12 +120,13 @@ export function listenRowsDoorbell(
   if (!target) return () => {};
   const topic = topicOf(workspaceId, pageId);
   const seen: string[] = [];
-  const deliver: RoomRing = (tabs, rid) => {
+  const deliver: RoomRing = (tabs, rid, fromDb) => {
     if (rid) {
       if (seen.includes(rid)) return;
       seen.push(rid);
       if (seen.length > 32) seen.shift();
     }
+    diagRing("rows", fromDb ? "db" : "client", `${pageId}/${tabs.join(",")}`);
     for (const tab of tabs) onRing(tab);
   };
   let legacyReady = false;

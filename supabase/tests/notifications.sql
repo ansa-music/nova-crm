@@ -220,7 +220,8 @@ select tst.expect('после повторного наката строки н�
 select tst.expect('после повторного наката политик ровно три',
   (select count(*)::text from pg_policies where tablename = 'notifications'), '3');
 select tst.expect('после повторного наката триггеров два',
-  (select count(*)::text from pg_trigger where tgrelid = 'public.notifications'::regclass and not tgisinternal), '2');
+  (select count(*)::text from pg_trigger where tgrelid = 'public.notifications'::regclass and not tgisinternal
+     and tgname not like '%db_ring%'), '2');
 select tst.expect('после наката поверх «всех прав» прямая вставка снова закрыта',
   tst.try('T1', $q$insert into notifications (workspace_id, id, target_uid, from_uid, created_at) values ('W','x3','T2','T1',1)$q$), 'error');
 select tst.expect('после наката поверх «всех прав» TRUNCATE закрыт',

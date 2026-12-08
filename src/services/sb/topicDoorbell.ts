@@ -1,6 +1,7 @@
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { ringTargets, saltedTopic, whenRingSalt, workspaceOfTopic } from "@/services/sb/ringSalt";
+import { diagRing } from "@/utils/tableDiag";
 
 /**
  * «Звонок по теме» — живость коллекций Supabase без Postgres Changes.
@@ -25,10 +26,16 @@ import { ringTargets, saltedTopic, whenRingSalt, workspaceOfTopic } from "@/serv
  * ЭТОЙ вкладки узнают о своей записи сразу, без сети: Owner на дашборде,
  * пересчитавший стол, должен увидеть новые цифры, а свой звонок канал
  * обратно не приносит (`self: false`).
+ *
+ * С 20261059_db_doorbell.sql звонит и САМА БАЗА (триггеры, `from: "db"`):
+ * для клиента это чужой звонок. Если же у этой вкладки по той же теме уже
+ * стоит свой звонок в очереди (`pending`), звонок базы о НАШЕЙ записи
+ * пропускаем: через ≤600 мс свои слушатели и так дочитают дельту «rev >
+ * курсор», и она захватит всё, что зафиксировано до неё, — чужое тоже.
  */
 
 type Ring = (notes?: readonly string[]) => void;
-type RoomRing = (rid: string | null, notes: readonly string[]) => void;
+type RoomRing = (rid: string | null, notes: readonly string[], fromDb: boolean) => void;
 
 interface Room {
   channel: RealtimeChannel;
@@ -38,6 +45,8 @@ interface Room {
 }
 
 const RING_EVENT = "ring";
+/** `from` звонков, которые шлёт сама база (20261059_db_doorbell.sql). */
+const DB_SOURCE = "db";
 /** Серию быстрых записей — одним звонком. */
 const RING_COALESCE_MS = 600;
 
@@ -78,7 +87,8 @@ function joinRoom(target: SupabaseClient, topic: string, onRing: RoomRing, onSta
         if (payload.from === instanceId) return;
         const rid = typeof payload.rid === "string" ? payload.rid : null;
         const notes = cleanNotes(payload.notes);
-        for (const listener of created.listeners) listener(rid, notes);
+        const fromDb = payload.from === DB_SOURCE;
+        for (const listener of created.listeners) listener(rid, notes, fromDb);
       })
       .subscribe((status) => {
         const ready = status === "SUBSCRIBED";
@@ -131,12 +141,19 @@ export function listenTopic(topic: string, onRing: Ring, onStatus?: (ready: bool
   }
 
   const seen: string[] = [];
-  const deliver: RoomRing = (rid, notes) => {
+  const deliver: RoomRing = (rid, notes, fromDb) => {
+    // Звонок базы о своей же записи: свой звонок уже в очереди и сам
+    // доставится слушателям этой вкладки (см. шапку) — второй дочитки не нужно.
+    if (fromDb && pending.has(topic)) {
+      diagRing("topic", "db-dup", topic);
+      return;
+    }
     if (rid) {
       if (seen.includes(rid)) return;
       seen.push(rid);
       if (seen.length > 32) seen.shift();
     }
+    diagRing("topic", fromDb ? "db" : "client", topic);
     onRing(notes);
   };
   let legacyReady = false;
