@@ -1,5 +1,8 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+// «Новый вид (бета)»: атрибуты data-ui-beta / data-ui-theme на <html> — до
+// первого рендера, чтобы тема не мигала прежней.
+import "@/config/uiBeta";
 import App from "@/App";
 import "@/index.css";
 import { initPwa } from "@/utils/pwa";

@@ -9,7 +9,7 @@ import { NotificationBell } from "@/components/layout/NotificationBell";
 import { QuickAccess } from "@/components/layout/QuickAccess";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { SignatureTopNav } from "@/components/layout/SignatureTopNav";
-import { useUiStore } from "@/store/uiStore";
+import { useSignatureSkin } from "@/config/signatureNav";
 import { useIsMobile, useIsTablet } from "@/hooks/useMediaQuery";
 import { usePageMeta } from "@/hooks/useNavModel";
 
@@ -28,7 +28,7 @@ export const Topbar = memo(function Topbar({ title }: { title?: string }) {
   const meta = usePageMeta(pathname);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const signature = useUiStore((s) => s.uiSkin === "signature");
+  const signature = useSignatureSkin();
 
   if (!isCompactNav) {
     if (!signature) return null;

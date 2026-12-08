@@ -1,0 +1,76 @@
+import type { AssignCandidate } from "@/hooks/useOrderAssignment";
+import type { RandomModeStats } from "@/components/orders/RandomModeChooser";
+import type { WorkOrder, WorkOrderClaimScope, WorkOrderStatus, WorkspaceMember } from "@/types";
+
+/**
+ * Всё, что новому виду «Заказов» (бета) отдаёт `OrdersPage`: данные, права и
+ * действия. Новый вид НИЧЕГО не решает сам — ни подписок, ни прав, ни записи:
+ * каждая кнопка зовёт ту же функцию страницы, что и прежний вид, и
+ * показывается по тем же условиям (`orderActions.ts` повторяет их один в один).
+ */
+export interface OrdersBetaModel {
+  sectionTitle: string;
+  /** NOVA Studio — только слова и отсутствие «Свободные / Все», как в прежнем виде. */
+  studio: boolean;
+  /** «технари» / слово компании во множественном числе. */
+  techMany: string;
+  uid: string;
+  members: WorkspaceMember[];
+  nameOf: (uid: string | null | undefined, fallback?: string | null) => string;
+
+  // ── права (посчитаны страницей) ──
+  canIssue: boolean;
+  canClaim: boolean;
+  /** Owner / Тимлид / Тимлид+ — снять чужой отклик, «Отклик за технаря». */
+  fullAccess: boolean;
+  /** Биржа в Supabase: «Изменить» и «Перевыдать» из стола. */
+  sbOrders: boolean;
+  hasMyDesk: boolean;
+  myDeskClosed: boolean;
+
+  // ── данные ──
+  tab: WorkOrderStatus;
+  setTab: (tab: WorkOrderStatus) => void;
+  counts: Record<WorkOrderStatus, number | null>;
+  /** Заказы выбранного шага — тот же список, что у прежнего вида. */
+  visible: WorkOrder[];
+  /** Живые (открытые/выданные) и прочитанная история — чтобы панель видела свежую версию заказа. */
+  liveOrders: WorkOrder[];
+  history: WorkOrder[] | null;
+  loading: boolean;
+  /** Текст отказа чтения; null — всё прочиталось. */
+  error: string | null;
+  retry: () => void;
+  historyTab: boolean;
+  historyHasMore: boolean;
+  historyLoading: boolean;
+  loadMoreHistory: () => void;
+  busyId: string | null;
+  schedulesFailed: boolean;
+  retrySchedules: () => void;
+
+  // ── правила ──
+  canManage: (order: WorkOrder) => boolean;
+  /** Почему Я не могу откликнуться на этот заказ (null — могу). Только при `canClaim`. */
+  myClaimBlock: (order: WorkOrder) => string | null;
+  /** Кого руководство может отметить «Откликом за технаря». */
+  notClaimedCandidates: (order: WorkOrder) => AssignCandidate[];
+  canOpenTakenDesk: (pageId: string) => boolean;
+
+  // ── действия (те же функции, что у прежнего вида) ──
+  openIssue: () => void;
+  openAssign: (order: WorkOrder) => void;
+  toggleClaim: (order: WorkOrder, claimed: boolean) => void;
+  unclaimFor: (order: WorkOrder, who: { uid: string; name: string }) => void;
+  claimFor: (order: WorkOrder, who: { uid: string; name: string }) => void;
+  setScope: (order: WorkOrder, scope: WorkOrderClaimScope) => void;
+  randomStatsOf: (order: WorkOrder) => RandomModeStats;
+  randomPick: (order: WorkOrder, mode: "claimed" | "free") => void;
+  unassign: (order: WorkOrder) => void;
+  cancel: (order: WorkOrder) => void;
+  restore: (order: WorkOrder) => void;
+  edit: (order: WorkOrder) => void;
+  reissue: (order: WorkOrder) => void;
+  remove: (order: WorkOrder) => void;
+  take: (order: WorkOrder) => void;
+}

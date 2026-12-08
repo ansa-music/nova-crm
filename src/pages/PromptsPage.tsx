@@ -52,6 +52,8 @@ import { cn } from "@/utils/cn";
 import { myDisplayName } from "@/utils/displayName";
 import { personLabel } from "@/utils/peopleDesks";
 import type { WorkspaceMember } from "@/types";
+import { useUiBeta } from "@/config/uiBeta";
+import { PromptCardBeta, PromptStubBeta, PromptsTabsBeta } from "@/components/prompts/beta/PromptBeta";
 
 type Tab = "mine" | "shared";
 
@@ -65,6 +67,8 @@ export default function PromptsPage() {
   const { activeWorkspaceId, members } = useWorkspace();
   const { profile } = useAuth();
   const permissions = usePermissions();
+  // Новый вид (бета): те же данные и права, другая подача.
+  const beta = useUiBeta();
   const uid = profile?.uid ?? "";
   const ws = activeWorkspaceId ?? "";
   const snap = usePrompts(activeWorkspaceId);
@@ -148,6 +152,18 @@ export default function PromptsPage() {
     <Shell>
       {header}
 
+      {beta ? (
+        <PromptsTabsBeta
+          tab={tab}
+          onTab={setTab}
+          mineTotal={mineTotal}
+          sharedTotal={sharedTotal}
+          asking={data.requests.length}
+          query={query}
+          onQuery={setQuery}
+          canWriteShared={data.canWriteShared}
+        />
+      ) : (
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={pageChipClass(tab === "mine")} aria-pressed={tab === "mine"} onClick={() => setTab("mine")}>
           Мои · {mineTotal}
@@ -163,6 +179,7 @@ export default function PromptsPage() {
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти промт" className="h-9 pl-8" aria-label="Найти промт" />
         </div>
       </div>
+      )}
 
       {form ? (
         <PromptForm
@@ -186,6 +203,7 @@ export default function PromptsPage() {
             uid={uid}
             isOwner={data.isOwner}
             byUid={byUid}
+            beta={beta}
             onEdit={(p) => setForm(p)}
           />
         </>
@@ -204,19 +222,33 @@ export default function PromptsPage() {
             uid={uid}
             isOwner={data.isOwner}
             byUid={byUid}
+            beta={beta}
             onEdit={(p) => setForm(p)}
           />
           {granted.length ? (
             <Group title="Открытые вам">
-              <PromptList prompts={granted} empty="" ws={ws} uid={uid} isOwner={data.isOwner} byUid={byUid} onEdit={() => {}} />
+              <PromptList prompts={granted} empty="" ws={ws} uid={uid} isOwner={data.isOwner} byUid={byUid} beta={beta} onEdit={() => {}} />
             </Group>
           ) : null}
           {stubs.length ? (
             <Group title="Личные промты коллег" hint="Текст видит только автор — попросите доступ.">
               <div className="flex flex-col gap-1.5">
-                {stubs.map((s) => (
-                  <StubRow key={s.id} ws={ws} stub={s} author={byUid.get(s.authorUid)} sender={sender} />
-                ))}
+                {stubs.map((s) =>
+                  beta ? (
+                    <PromptStubBeta
+                      key={s.id}
+                      ws={ws}
+                      stub={s}
+                      authorName={(() => {
+                        const m = byUid.get(s.authorUid);
+                        return m ? personLabel(m) : "бывший участник";
+                      })()}
+                      sender={sender}
+                    />
+                  ) : (
+                    <StubRow key={s.id} ws={ws} stub={s} author={byUid.get(s.authorUid)} sender={sender} />
+                  )
+                )}
               </div>
             </Group>
           ) : null}
@@ -262,6 +294,7 @@ function PromptList({
   uid,
   isOwner,
   byUid,
+  beta = false,
   onEdit,
 }: {
   prompts: Prompt[];
@@ -270,10 +303,34 @@ function PromptList({
   uid: string;
   isOwner: boolean;
   byUid: Map<string, WorkspaceMember>;
+  beta?: boolean;
   onEdit: (p: Prompt) => void;
 }) {
   if (!prompts.length) {
     return empty ? <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-[13px] text-muted-foreground">{empty}</p> : null;
+  }
+  if (beta) {
+    return (
+      <div className="pb-list">
+        {prompts.map((p) => {
+          // То же правило, что у PromptCard: личный правит автор, общий — автор или Owner.
+          const mineAuthor = p.authorUid === uid;
+          const author = byUid.get(p.authorUid);
+          return (
+            <PromptCardBeta
+              key={p.id}
+              prompt={p}
+              ws={ws}
+              mineAuthor={mineAuthor}
+              canEdit={mineAuthor || (p.kind === "shared" && isOwner)}
+              authorName={author ? personLabel(author) : null}
+              onEdit={onEdit}
+              accessSlot={p.kind === "personal" && mineAuthor ? <AccessList ws={ws} prompt={p} byUid={byUid} /> : null}
+            />
+          );
+        })}
+      </div>
+    );
   }
   return (
     <div className="flex flex-col gap-1.5">

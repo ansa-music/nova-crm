@@ -58,6 +58,7 @@ import { useGrokPoolSignal } from "@/hooks/useGrokPoolSignal";
 import { brandName, term, useSiteConfig } from "@/config/siteTerms";
 import { HOME_TARGETS, isModuleEnabled, moduleOfPath, type SiteConfig } from "@/types/siteConfig";
 import { applySiteNav } from "@/config/siteNav";
+import { dismissThemeHint, setUiBeta, setUiTheme, useUiBeta, useUiTheme, type UiTheme } from "@/config/uiBeta";
 import { isStudioSite, useStudioMode } from "@/config/studio";
 import { useOsPendingOrderRequests } from "@/hooks/useOsPendingOrderRequests";
 import { useTelegramAccess, useTelegramRevokeGuard } from "@/services/telegram/telegramAccess";
@@ -886,6 +887,42 @@ export interface AccountMenu {
   signOut: AccountMenuItem;
   /** Есть ли что скачать — сервис бэкапа только у Owner. */
   canDownloadBackup: boolean;
+  /**
+   * «Новый вид (бета)» — личный выключатель на устройство (`config/uiBeta`).
+   * Пока бета включена — выбор темы «Строгая / Живая»; `hint` — тему ещё ни
+   * разу не выбирали: пульсирующая точка на переключателе и плашка-намёк.
+   */
+  uiBeta: {
+    on: boolean;
+    toggle: () => void;
+    theme: UiTheme;
+    themes: Array<{ value: UiTheme; label: string; active: boolean; select: () => void }>;
+    hint: boolean;
+    dismissHint: () => void;
+  };
+}
+
+/** Темы «Нового вида» — подписи как в прототипе. */
+export const UI_BETA_THEMES: Array<{ value: UiTheme; label: string }> = [
+  { value: "strict", label: "Строгая" },
+  { value: "live", label: "Живая" },
+];
+
+/**
+ * Выключатель «Нового вида (бета)» и его темы — отдельно от `useAccountMenu`,
+ * чтобы намёк и точку могли показать и места без меню аккаунта.
+ */
+export function useUiBetaMenu(): AccountMenu["uiBeta"] {
+  const on = useUiBeta();
+  const { theme, chosen } = useUiTheme();
+  return {
+    on,
+    toggle: () => setUiBeta(!on),
+    theme,
+    themes: UI_BETA_THEMES.map((t) => ({ ...t, active: theme === t.value, select: () => setUiTheme(t.value) })),
+    hint: on && !chosen,
+    dismissHint: dismissThemeHint,
+  };
 }
 
 /**
@@ -910,6 +947,7 @@ export function useAccountMenu(opts: { openCreatePage?: () => void; openCreateWo
   // «NOVA Studio»: ролей две — смотреть «как кто-то» незачем, «Режим доступа»
   // скрыт. Уже включённый режим остаётся виден, иначе из него не выйти.
   const studio = useStudioMode();
+  const uiBeta = useUiBetaMenu();
 
   const caption = permissions.isSimulating
     ? `Режим: ${roleLabel(permissions.role)}`
@@ -1071,5 +1109,6 @@ export function useAccountMenu(opts: { openCreatePage?: () => void; openCreateWo
       },
     },
     canDownloadBackup,
+    uiBeta,
   };
 }

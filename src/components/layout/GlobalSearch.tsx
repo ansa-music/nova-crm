@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { ClipboardList, Eye, Moon, Pin, Search, Sun, Users } from "lucide-react";
+import { ClipboardList, Eye, Moon, Palette, Pin, Search, Sparkles, Sun, Users } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,7 @@ import { useAccountMenu, useNavModel } from "@/hooks/useNavModel";
 import { PAGE_ICON_MAP } from "@/utils/pageIcons";
 import { canOpenDesk } from "@/utils/peopleDesks";
 import { displayNameOf } from "@/utils/displayName";
+import { hidesPrivateData } from "@/utils/peopleCache";
 import { cn } from "@/utils/cn";
 import { roleLabel, type WorkspacePage } from "@/types";
 
@@ -166,6 +167,21 @@ function PaletteBody({ onClose, onCreatePage }: { onClose: () => void; onCreateP
       icon: isDark ? Sun : Moon,
       run: account.toggleTheme,
     });
+    // «Новый вид (бета)» и, при нём, тема «Строгая / Живая».
+    list.push({
+      id: "act-ui-beta",
+      kind: "action",
+      label: account.uiBeta.on ? "Выключить новый вид (бета)" : "Новый вид (бета)",
+      hint: "вид",
+      icon: Sparkles,
+      run: account.uiBeta.toggle,
+    });
+    if (account.uiBeta.on) {
+      for (const t of account.uiBeta.themes) {
+        if (t.active) continue;
+        list.push({ id: `act-ui-theme-${t.value}`, kind: "action", label: `Тема «${t.label}»`, hint: "вид", icon: Palette, run: t.select });
+      }
+    }
     list.push({ id: "act-keys", kind: "action", label: "Горячие клавиши", hint: "?", icon: account.shortcuts.icon, run: () => void account.shortcuts.run() });
     if (account.showRoleSwitcher) {
       list.push({
@@ -270,6 +286,8 @@ function PaletteBody({ onClose, onCreatePage }: { onClose: () => void; onCreateP
         .filter((p) => {
           if (!q) return true;
           const owner = responsibleOf(p);
+          // Этап E: не-Owner ищет людей только по нику (имя и почта ему не видны).
+          if (hidesPrivateData()) return matches(q, p.name, owner && displayNameOf(owner));
           return matches(q, p.name, owner && displayNameOf(owner), owner?.name, owner?.nickname, owner?.email);
         })
         .map((p) => pageItem(p, "page")),
@@ -280,7 +298,7 @@ function PaletteBody({ onClose, onCreatePage }: { onClose: () => void; onCreateP
   const peopleItems: CommandItem[] = useMemo(() => {
     if (!q) return [];
     return members
-      .filter((m) => matches(q, m.name, m.email, m.nickname, displayNameOf(m)))
+      .filter((m) => (hidesPrivateData() ? matches(q, displayNameOf(m)) : matches(q, m.name, m.email, m.nickname, displayNameOf(m))))
       .map((m) => {
         const group = peopleGroups.find((g) => g.uid === m.uid);
         const openPage = group?.pages.find((page) => pageOpenable(page));
@@ -288,7 +306,7 @@ function PaletteBody({ onClose, onCreatePage }: { onClose: () => void; onCreateP
           id: `person-${m.uid || m.email}`,
           kind: "person" as const,
           label: displayNameOf(m),
-          hint: m.email,
+          hint: hidesPrivateData() ? undefined : m.email,
           href: openPage ? `/page/${openPage.id}` : "/people",
           icon: Users,
           run: m.uid ? () => selectPerson(m.uid) : undefined,

@@ -2,6 +2,8 @@ import { Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStudioMode } from "@/config/studio";
 import { useUiStore } from "@/store/uiStore";
+import { useUiBeta } from "@/config/uiBeta";
+import { ThemeHint } from "@/components/layout/ThemeHint";
 
 /**
  * Плашка «Новая версия дизайна» над контентом — чтобы новый вид (NOVA
@@ -10,6 +12,8 @@ import { useUiStore } from "@/store/uiStore";
  * не закрыл плашку; выбор и закрытие — личные, на устройство. Вернуть прежний
  * вид — в меню аккаунта (на телефоне — лист «Ещё»).
  * В «NOVA Studio» плашки нет: у студии свой вид «космос».
+ * При «Новом виде (бета)» на этом месте — намёк на тему «Живая» (ThemeHint):
+ * та же точка в потоке колонки над контентом.
  */
 export function SkinPromoBanner() {
   const uiSkin = useUiStore((s) => s.uiSkin);
@@ -17,7 +21,9 @@ export function SkinPromoBanner() {
   const setUiSkin = useUiStore((s) => s.setUiSkin);
   const dismiss = useUiStore((s) => s.dismissSkinPromo);
   const studio = useStudioMode();
+  const beta = useUiBeta();
 
+  if (beta) return studio ? null : <ThemeHint />;
   if (uiSkin !== "classic" || dismissed || studio) return null;
 
   return (

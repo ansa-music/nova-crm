@@ -1822,3 +1822,428 @@ html[data-ui="signature"]:not([data-site-fx]) .nav-link-active:hover {
   background-color: hsl(var(--primary) / 0.14);
   box-shadow: inset 2px 0 0 hsl(var(--primary));
 }
+
+/*
+  «Новый вид (бета)» — личный выключатель (src/config/uiBeta.ts ставит на <html>
+  data-ui-beta и data-ui-theme="strict|live"). Без атрибута ни одно правило
+  ниже не действует: сайт прежний. Токены перекрывают shadcn-переменные, и все
+  экраны перекрашиваются сами. Цвета и радиусы — из утверждённого прототипа
+  (prototype/index.html). «Космос» (NOVA Studio) исключён: у него свои
+  поверхности. Акцент/фон из Конструктора мост пишет инлайном — они сильнее.
+  Блок стоит последним и с большей специфичностью, чем NOVA Signature
+  (ThemeProvider в бете атрибут Signature и не ставит).
+*/
+
+/* ---- «Строгая»: тёмная плоская, один бирюзовый акцент ---- */
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) {
+  --background: 220 12% 5%;
+  --foreground: 216 11% 91%;
+  --card: 216 13% 8%;
+  --card-foreground: 216 11% 91%;
+  --popover: 220 12% 10%;
+  --popover-foreground: 216 11% 91%;
+  --primary: 189 67% 70%;
+  --primary-foreground: 220 12% 5%;
+  --secondary: 257 58% 71%;
+  --secondary-foreground: 220 12% 5%;
+  --muted: 220 12% 10%;
+  --muted-foreground: 216 7% 57%;
+  --accent: 220 12% 10%;
+  --accent-foreground: 189 67% 70%;
+  --destructive: 0 62% 68%;
+  --destructive-foreground: 220 12% 5%;
+  --success: 147 38% 56%;
+  --success-foreground: 220 12% 5%;
+  --warning: 40 63% 56%;
+  --warning-foreground: 220 12% 5%;
+  --border: 218 10% 15%;
+  --input: 218 10% 15%;
+  --ring: 189 67% 70%;
+  --sidebar: 216 13% 8%;
+  --sidebar-foreground: 216 7% 57%;
+  --sidebar-border: 218 10% 15%;
+  --sidebar-accent: 220 12% 10%;
+  --radius: 0.5rem;
+  --os-radius: 8px;
+  --desk-accent: 189 67% 70%;
+
+  /* Цвета разделов меню и статусов (прототип, D1). */
+  --beta-c-orders: hsl(189 67% 70%);
+  --beta-c-desk: hsl(217 73% 67%);
+  --beta-c-team: hsl(257 58% 71%);
+  --beta-c-table: hsl(147 38% 56%);
+  --beta-c-more: hsl(24 63% 59%);
+  --beta-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.6);
+  color-scheme: dark;
+}
+
+/* ---- «Живая»: тёплая светлая, розовый акцент, мягкие тени и градиенты ---- */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) {
+  --background: 33 58% 96%;
+  --foreground: 18 14% 15%;
+  --card: 0 0% 100%;
+  --card-foreground: 18 14% 15%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 18 14% 15%;
+  --primary: 339 68% 54%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 258 80% 61%;
+  --secondary-foreground: 0 0% 100%;
+  --muted: 32 44% 92%;
+  --muted-foreground: 24 9% 44%;
+  --accent: 32 44% 92%;
+  --accent-foreground: 337 69% 42%;
+  --destructive: 0 69% 51%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 147 70% 34%;
+  --success-foreground: 0 0% 100%;
+  --warning: 42 100% 35%;
+  --warning-foreground: 0 0% 100%;
+  --border: 31 35% 87%;
+  --input: 31 35% 87%;
+  --ring: 339 68% 54%;
+  --sidebar: 0 0% 100%;
+  --sidebar-foreground: 24 9% 44%;
+  --sidebar-border: 31 35% 87%;
+  --sidebar-accent: 32 44% 92%;
+  /* Прототип: карточки 18px, кнопки 13px, пункты меню 12px — шкала
+     lg 12 / xl 16 / 2xl 20 ложится на них без правки разметки. */
+  --radius: 0.75rem;
+  --os-radius: 14px;
+  --desk-accent: 339 68% 54%;
+
+  --beta-accent-soft: hsl(340 75% 94%);
+  --beta-accent-ink: hsl(337 69% 42%);
+  --beta-c-orders: hsl(339 68% 54%);
+  --beta-c-desk: hsl(220 82% 55%);
+  --beta-c-team: hsl(258 80% 61%);
+  --beta-c-table: hsl(147 70% 34%);
+  --beta-c-more: hsl(22 79% 49%);
+  --beta-c-new: hsl(42 100% 35%);
+  --beta-shadow: 0 8px 24px -12px rgb(80 40 20 / 0.25);
+  --beta-shadow-soft: 0 1px 2px rgb(80 40 20 / 0.06), 0 6px 18px -12px rgb(80 40 20 / 0.22);
+  /* ThemeProvider пишет color-scheme: dark инлайном — светлой «Живой» нужен
+     светлый (поля, полосы прокрутки, системные выпадашки). */
+  color-scheme: light !important;
+}
+
+/* «Живая» в тёмной системе — тёплая тёмная, как в прототипе. */
+@media (prefers-color-scheme: dark) {
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) {
+    --background: 20 17% 7%;
+    --foreground: 26 39% 93%;
+    --card: 20 16% 11%;
+    --card-foreground: 26 39% 93%;
+    --popover: 22 15% 14%;
+    --popover-foreground: 26 39% 93%;
+    --primary: 340 100% 71%;
+    --primary-foreground: 338 62% 10%;
+    --secondary: 254 100% 80%;
+    --secondary-foreground: 338 62% 10%;
+    --muted: 22 15% 14%;
+    --muted-foreground: 26 12% 62%;
+    --accent: 22 15% 14%;
+    --accent-foreground: 340 100% 81%;
+    --destructive: 0 100% 74%;
+    --destructive-foreground: 338 62% 10%;
+    --success: 142 69% 58%;
+    --success-foreground: 20 17% 7%;
+    --warning: 41 87% 59%;
+    --warning-foreground: 20 17% 7%;
+    --border: 24 15% 20%;
+    --input: 24 15% 20%;
+    --ring: 340 100% 71%;
+    --sidebar: 20 16% 11%;
+    --sidebar-foreground: 26 12% 62%;
+    --sidebar-border: 24 15% 20%;
+    --sidebar-accent: 22 15% 14%;
+    --desk-accent: 340 100% 71%;
+
+    --beta-accent-soft: hsl(336 33% 18%);
+    --beta-accent-ink: hsl(340 100% 81%);
+    --beta-c-orders: hsl(340 100% 71%);
+    --beta-c-desk: hsl(219 100% 73%);
+    --beta-c-team: hsl(254 100% 80%);
+    --beta-c-table: hsl(142 69% 58%);
+    --beta-c-more: hsl(23 100% 66%);
+    --beta-c-new: hsl(41 87% 59%);
+    --beta-shadow: 0 10px 28px -14px rgb(0 0 0 / 0.7);
+    --beta-shadow-soft: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 22px -14px rgb(0 0 0 / 0.7);
+    color-scheme: dark !important;
+  }
+}
+
+/* Явный фон body (#0b0c0e в базе) — под токен темы. */
+html[data-ui-beta]:not([data-site-fx]) body {
+  background-color: hsl(var(--background));
+}
+
+/* ---- Шрифты ---- */
+/* «Строгая»: Inter + IBM Plex Mono, без антиквы — заголовки гротеском. */
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .font-serif,
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .display,
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .hero {
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+/* «Живая»: Onest — текст, Unbounded — заголовки (шрифты качает uiBeta.ts
+   только при включённой «Живой»). Моноширинный (цифры таблиц) — прежний. */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]),
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .font-sans {
+  font-family: Onest, Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) body {
+  letter-spacing: normal;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .font-serif,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .display,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .hero,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .page-head h1 {
+  font-family: Unbounded, Onest, system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* ---- Активный пункт меню ---- */
+/* «Строгая»: спокойная подложка, акцентом — только значок (прототип). */
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .nav-link-active,
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .nav-link-active:hover {
+  color: hsl(var(--foreground));
+  background-color: hsl(var(--muted));
+  box-shadow: none;
+}
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .nav-link-active svg {
+  color: hsl(var(--primary));
+}
+/* «Живая»: розовая мягкая подложка и тёмно-розовый текст. */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .nav-link-active,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .nav-link-active:hover {
+  color: var(--beta-accent-ink);
+  background-color: var(--beta-accent-soft);
+  box-shadow: none;
+}
+
+/* Значок раздела в меню беты (Sidebar, нижняя панель): у каждого — свой цвет. */
+.nova-beta-ni {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .nova-beta-ni {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+  transition: transform 0.2s, background-color 0.15s, color 0.15s;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) [data-nav-active] .nova-beta-ni,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) [aria-current="page"] .nova-beta-ni {
+  color: hsl(var(--primary-foreground));
+  background: hsl(var(--primary));
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) [data-nav-active] .nova-beta-ni svg,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) [aria-current="page"] .nova-beta-ni svg {
+  color: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) a:hover > .nova-beta-ni {
+    transform: scale(1.06);
+  }
+}
+/* Нижняя панель «Живой»: плашка значка — «пилюля», как в прототипе. */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .nova-beta-tab .nova-beta-ni {
+  width: 44px;
+  height: 28px;
+  border-radius: 999px;
+}
+
+/* ---- «Живая»: карточки с мягкой тенью и лёгким градиентом ---- */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .bg-card.rounded-xl,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .bg-card.rounded-2xl,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-cluster,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .surface-card {
+  background-image: linear-gradient(
+    150deg,
+    color-mix(in srgb, hsl(var(--primary)) 5%, transparent),
+    transparent 45%,
+    color-mix(in srgb, var(--beta-c-new) 5%, transparent)
+  );
+  box-shadow: var(--beta-shadow-soft);
+}
+/* Всплывающее (меню, поповеры, диалоги) — тень глубже. */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .bg-popover {
+  box-shadow: var(--beta-shadow);
+}
+/* Главная кнопка — градиент акцента и цветная тень (прототип .btn.primary). */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) [data-size].bg-primary:not(:disabled) {
+  background-image: linear-gradient(135deg, hsl(var(--primary)), color-mix(in srgb, hsl(var(--primary)) 78%, var(--beta-c-more)));
+  box-shadow: 0 6px 16px -8px color-mix(in srgb, hsl(var(--primary)) 80%, transparent);
+}
+@media (hover: hover) {
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) [data-size].bg-primary:not(:disabled):hover {
+    filter: brightness(1.06);
+  }
+}
+
+/* ---- Намёк «есть ещё яркая тема «Живая»» (ThemeHint) ----
+   В «Строгой» это единственное розовое пятно на экране. Стоит в потоке над
+   контентом — нижнюю панель телефона не перекрывает. */
+.nova-th-hint {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  align-self: flex-end;
+  flex-shrink: 0;
+  margin: 10px 16px 0;
+  max-width: 480px;
+  padding: 6px 6px 6px 8px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 107 156 / 0.55);
+  background: linear-gradient(100deg, rgb(217 58 114 / 0.22), rgb(242 184 60 / 0.12) 70%, rgb(115 163 255 / 0.12));
+  color: #f4ece6;
+  box-shadow: 0 8px 24px -12px rgb(255 107 156 / 0.6);
+  animation: nova-th-in 0.35s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+@keyframes nova-th-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.nova-th-prev {
+  position: relative;
+  width: 44px;
+  height: 30px;
+  flex: none;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #ff6b9c, #d93a72);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
+}
+.nova-th-prev i {
+  position: absolute;
+  bottom: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.nova-th-prev i:nth-child(1) {
+  left: 6px;
+  background: #f2b83c;
+}
+.nova-th-prev i:nth-child(2) {
+  left: 16px;
+  background: #4ade80;
+}
+.nova-th-prev i:nth-child(3) {
+  left: 26px;
+  background: #73a3ff;
+}
+.nova-th-prev::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 22px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.85);
+}
+.nova-th-txt {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.nova-th-txt b {
+  color: #ff9cbd;
+  font-weight: 600;
+}
+.nova-th-go {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: #ff6b9c;
+  color: #2a0a16;
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.nova-th-go:hover {
+  filter: brightness(1.08);
+}
+.nova-th-x {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  border: 0;
+  background: none;
+  color: #d9cec6;
+  cursor: pointer;
+}
+.nova-th-x:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+/* Точка на переключателе темы (аккаунт, «Ещё»): пульсирует, пока тему не выбрали. */
+.nova-th-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff6b9c;
+  box-shadow: 0 0 0 2px hsl(var(--background));
+  animation: nova-th-pulse 1.6s ease-out infinite;
+  pointer-events: none;
+}
+.nova-th-dot[data-inline] {
+  position: static;
+  margin-left: auto;
+  flex: none;
+}
+@keyframes nova-th-pulse {
+  0% {
+    box-shadow: 0 0 0 2px hsl(var(--background)), 0 0 0 2px rgb(255 107 156 / 0.7);
+  }
+  100% {
+    box-shadow: 0 0 0 2px hsl(var(--background)), 0 0 0 11px rgb(255 107 156 / 0);
+  }
+}
+@media (max-width: 767px) {
+  .nova-th-hint {
+    align-self: stretch;
+    margin: 8px 12px 0;
+    max-width: none;
+    border-radius: 14px;
+    flex-wrap: wrap;
+  }
+  .nova-th-txt {
+    flex-basis: calc(100% - 110px);
+  }
+  .nova-th-go {
+    min-height: 44px;
+    flex: 1;
+  }
+  .nova-th-x {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nova-th-dot,
+  .nova-th-hint {
+    animation: none;
+  }
+}

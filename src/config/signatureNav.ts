@@ -1,5 +1,18 @@
 import { MORE_ITEM_KEY, isNavItemActive, pathMatches, type NavItem, type NavSection } from "@/config/nav";
 import type { NavModel } from "@/hooks/useNavModel";
+import { useUiStore } from "@/store/uiStore";
+import { useUiBeta } from "@/config/uiBeta";
+
+/**
+ * Действует ли сейчас NOVA Signature: выбрана и не перекрыта «Новым видом
+ * (бета)». Бета рисует своё меню из пяти пунктов, и верхняя панель Signature,
+ * её группы и переключатели при ней не показываются.
+ */
+export function useSignatureSkin(): boolean {
+  const signature = useUiStore((s) => s.uiSkin === "signature");
+  const beta = useUiBeta();
+  return signature && !beta;
+}
 
 /**
  * Меню NOVA Signature: те же пункты модели (`useNavModel`), разложенные заново.

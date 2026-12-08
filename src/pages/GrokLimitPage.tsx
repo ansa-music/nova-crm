@@ -61,6 +61,11 @@ import { cn } from "@/utils/cn";
 import { formatDate, formatResetCountdown } from "@/utils/date";
 import { myDisplayName } from "@/utils/displayName";
 import { formatChars, shownUsagePct } from "@/utils/grokUsage";
+import { useUiBeta } from "@/config/uiBeta";
+import { GrokBetaCard } from "@/components/grok/beta/GrokBetaCard";
+import { GrokBetaLockedCard, GrokBetaSections, GrokBetaSummary } from "@/components/grok/beta/GrokBetaParts";
+import { GrokClockContext, useGrokPageClock } from "@/components/grok/beta/grokClock";
+import { useGrokAlive } from "@/components/grok/beta/useGrokAlive";
 
 type SectionId = "grok" | "higgsfield" | "elevenlabs" | "other";
 type StatusFilter = "all" | GrokAccountStatus;
@@ -109,6 +114,8 @@ type Entry = PoolAccount & { section: SectionId; raw: { kind: "grok"; account: G
  */
 export default function GrokLimitPage() {
   const { profile } = useAuth();
+  // Новый вид (бета): та же логика и права, другая подача.
+  const beta = useUiBeta();
   const { role, roles, isResolved } = usePermissions();
   const canName = role === "owner" || isLeadRole(role) || role === "admin";
   // Грок is closed only to a pure ОС; any other role of theirs opens it.
@@ -233,7 +240,17 @@ export default function GrokLimitPage() {
   const [query, setQuery] = useState("");
   // Фильтр статуса — в адресе (`?f=available`): F5 и ссылка возвращают на то же место.
   const [filter, setFilter] = useUrlState<StatusFilter>("f", "all", { values: STATUS_FILTERS });
-  const [now, setNow] = useState(() => Date.now());
+  const [classicNow, setNow] = useState(() => Date.now());
+  // Бета: один таймер на страницу (секундный отсчёт, на свёрнутой вкладке стоит).
+  const resetBoundaries = useMemo(
+    () =>
+      [...grokAccounts, ...appAccounts]
+        .map((a) => a.limitResetAt)
+        .filter((at): at is number => typeof at === "number"),
+    [grokAccounts, appAccounts]
+  );
+  const clock = useGrokPageClock(beta, resetBoundaries);
+  const now = beta ? clock.now : classicNow;
   // Живое использование 11 Labs по ключу — только у аккаунтов с ключом.
   const elevenLabs = useElevenLabsUsage(appAccounts);
   const nameOf = usePersonName();
@@ -245,9 +262,10 @@ export default function GrokLimitPage() {
   const section: SectionId = isSectionId(paramSection) ? paramSection : readStoredSection() ?? "grok";
 
   useEffect(() => {
+    if (beta) return;
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [beta]);
 
   // «/» jumps to the search from anywhere on the page.
   useEffect(() => {
@@ -364,6 +382,7 @@ export default function GrokLimitPage() {
     return filter === "all" || getGrokAccountStatus({ available: e.available, limitResetAt: e.limitResetAt }, now) === filter;
   });
   const loading = grokLoading || appsLoading;
+  const aliveKeys = useGrokAlive(beta, entries, now);
   const totalAvailable = SECTIONS.reduce((n, s) => n + stats[s.id].available, 0);
   const totalAccounts = entries.length;
 
@@ -625,7 +644,38 @@ export default function GrokLimitPage() {
     }))
     .filter((g) => g.items.length > 0);
 
+  // Бета: ближайший к сбросу в разделе — для сводки с живым отсчётом.
+  const soonest = beta
+    ? entries
+        .filter((e) => e.section === section && e.limitResetAt != null && e.limitResetAt > now)
+        .filter((e) => getGrokAccountStatus({ available: e.available, limitResetAt: e.limitResetAt }, now) !== "available")
+        .sort((a, b) => (a.limitResetAt ?? 0) - (b.limitResetAt ?? 0))[0] ?? null
+    : null;
+  const elevenExtra = elevenSummary ? (
+    <>
+      {elevenSummary.answered > 0 && (
+        <>
+          {" · "}символов {formatChars(elevenSummary.used)} из {formatChars(elevenSummary.limit)}
+          {elevenSummary.resetAt ? `, сброс ${formatDate(elevenSummary.resetAt, "d MMM")}` : ""}
+        </>
+      )}
+      {elevenSummary.loading > 0 && " · 11 Labs проверяем…"}
+    </>
+  ) : null;
+  const elevenRefresh = elevenSummary ? (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-8 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground"
+      title="Спросить ElevenLabs заново"
+      onClick={() => elevenLabs.refresh()}
+    >
+      <RefreshCw className="h-3.5 w-3.5" /> Обновить
+    </Button>
+  ) : null;
+
   return (
+    <GrokClockContext.Provider value={clock.store}>
     <div className="flex h-full flex-col">
       <div className="page-header">
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -651,6 +701,23 @@ export default function GrokLimitPage() {
         <div className="mx-auto flex max-w-4xl flex-col gap-4 p-4 sm:p-6">
           {/* Разделы — чипы в одну строку (на телефоне — прокрутка вбок), а не
               четыре карточки: те съедали пол-экрана до первого аккаунта. */}
+          {beta ? (
+            <GrokBetaSections
+              sections={shownSections.map((s) => ({
+                id: s.id,
+                title: s.title,
+                subtitle: s.subtitle,
+                available: stats[s.id].available,
+                total: stats[s.id].total,
+                asking: pendingBySection(s.id).length,
+              }))}
+              activeId={searching ? null : section}
+              onSelect={(id) => {
+                setQuery("");
+                selectSection(id);
+              }}
+            />
+          ) : (
           <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:flex-wrap sm:px-0" role="tablist" aria-label="Разделы">
             {shownSections.map((s) => {
               const st = stats[s.id];
@@ -682,8 +749,21 @@ export default function GrokLimitPage() {
               );
             })}
           </div>
+          )}
 
-          {!searching && (
+          {!searching && beta && (
+            <GrokBetaSummary
+              available={currentStats.available}
+              resetToday={currentStats.resetToday}
+              unavailable={currentStats.unavailable}
+              total={currentStats.total}
+              subtitle={current.subtitle}
+              soonest={soonest && soonest.limitResetAt != null ? { title: soonest.nickname?.trim() || soonest.email, at: soonest.limitResetAt } : null}
+              extra={elevenExtra}
+              action={elevenRefresh}
+            />
+          )}
+          {!searching && !beta && (
             <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3 sm:flex-row sm:items-center sm:gap-5 sm:p-4">
               <div className="flex items-baseline gap-2">
                 <span className={cn("font-mono text-[1.6rem] font-medium leading-none tabular-nums", currentStats.available > 0 ? "text-success" : "text-muted-foreground")}>
@@ -805,7 +885,52 @@ export default function GrokLimitPage() {
             <p className="py-12 text-center text-sm text-muted-foreground">Под этот фильтр ничего нет.</p>
           )}
 
+          {!loading && beta && (visible.length > 0 || lockedStubs.length > 0) && (
+            <ul className="gb-grid" aria-label="Аккаунты">
+              {visible.map((entry) => (
+                <GrokBetaCard
+                  key={entry.key}
+                  account={entry}
+                  now={now}
+                  showService={searching || entry.section === "other"}
+                  canRename={canName}
+                  usageHint={SECTIONS.find((s) => s.id === entry.section)?.usageHint ?? ""}
+                  live={entry.apiKey?.trim() ? elevenLabs.byId[entry.id] ?? { kind: "loading" } : undefined}
+                  onRefreshLive={entry.apiKey?.trim() ? () => elevenLabs.refresh(entry.id) : undefined}
+                  askingCount={
+                    entry.raw.kind === "app" && canGrant(entry.raw.account.provider)
+                      ? pendingRequests.filter((r) => r.accountId === entry.id).length
+                      : 0
+                  }
+                  alive={aliveKeys.has(entry.key)}
+                  onPatch={(patch) => patchEntry(entry, patch)}
+                  onCopy={copyText}
+                  onEdit={() => editEntry(entry)}
+                  onRename={() => void renameEntry(entry)}
+                  onDelete={() => void deleteEntry(entry)}
+                  onAccess={
+                    entry.raw.kind === "app" && canGrant(entry.raw.account.provider)
+                      ? () => setAccessDialog(entry.raw.kind === "app" ? entry.raw.account : null)
+                      : undefined
+                  }
+                />
+              ))}
+              {lockedStubs.map((stub) => (
+                <GrokBetaLockedCard
+                  key={`stub:${stub.id}`}
+                  stub={stub}
+                  request={myRequestByAccount.get(stub.id)}
+                  showService={searching || section === "other"}
+                  busy={busyId === stub.id}
+                  onRequest={() => void askAccess(stub)}
+                  onWithdraw={(request) => void withdrawAccess(request)}
+                />
+              ))}
+            </ul>
+          )}
+
           {!loading &&
+            !beta &&
             groups.map((group) => (
               <section key={group.status} className="flex flex-col gap-2">
                 <h2 className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -839,7 +964,7 @@ export default function GrokLimitPage() {
               </section>
             ))}
 
-          {!loading && (
+          {!loading && !beta && (
             <GrokLockedAccounts
               stubs={lockedStubs}
               myRequests={myRequestByAccount}
@@ -889,5 +1014,6 @@ export default function GrokLimitPage() {
         defaultProvider={current.provider ?? "elevenlabs"}
       />
     </div>
+    </GrokClockContext.Provider>
   );
 }

@@ -1,10 +1,12 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { NavLink, useLocation } from "react-router";
 import { ClipboardList, Menu } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { bottomBarSlot, isHomeActive, useNavModel } from "@/hooks/useNavModel";
-import { DESKS_ITEM_KEY, pathMatches, pathOnly } from "@/config/nav";
+import { bottomBarSlot, isHomeActive, useNavModel, useUiBetaMenu } from "@/hooks/useNavModel";
+import { DESKS_ITEM_KEY, isNavItemActive, pathMatches, pathOnly } from "@/config/nav";
+import { BETA_KEYS, BETA_NAV_COLORS, buildBetaNav } from "@/config/betaNav";
+import { useStudioMode } from "@/config/studio";
 import { preloadRoute } from "@/config/pageLoaders";
 import { osDeskId } from "@/services/osDeskService";
 import { cn } from "@/utils/cn";
@@ -36,6 +38,8 @@ function Tab({
   alert,
   badge,
   onClick,
+  color,
+  dot,
 }: {
   to?: string;
   label: string;
@@ -44,15 +48,24 @@ function Tab({
   alert?: boolean;
   badge?: number;
   onClick?: () => void;
+  /** «Новый вид (бета)»: цвет раздела — значок в плашке `.nova-beta-ni`. */
+  color?: string;
+  /** Розовая пульсирующая точка — намёк на тему «Живая». */
+  dot?: boolean;
 }) {
   const className = cn(
-    "flex h-14 flex-col items-center justify-center gap-1 text-[11px] font-medium leading-none transition-colors duration-200",
+    "flex h-14 min-w-0 flex-col items-center justify-center gap-1 text-[11px] font-medium leading-none transition-colors duration-200",
+    color && "nova-beta-tab",
     active ? "text-primary" : alert ? "text-success" : "text-muted-foreground"
   );
   const body = (
     <>
-      <span className="relative">
+      <span
+        className={cn("relative", color && "nova-beta-ni")}
+        style={color ? ({ "--c": color } as CSSProperties) : undefined}
+      >
         <Icon className="h-5 w-5" />
+        {dot ? <span className="nova-th-dot" aria-hidden /> : null}
         {/* Не только цвет: точка отличает «зелёный пункт» от просто активного. */}
         {alert && !badge ? (
           <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-success motion-safe:animate-pulse" />
@@ -63,7 +76,7 @@ function Tab({
           </span>
         ) : null}
       </span>
-      <span>{label}</span>
+      <span className="max-w-full truncate px-0.5">{label}</span>
     </>
   );
   if (to) {
@@ -76,6 +89,7 @@ function Tab({
       <NavLink
         to={to}
         aria-current={active ? "page" : undefined}
+        data-nav-active={active ? "true" : undefined}
         className={className}
         onPointerEnter={preload}
         onPointerDown={() => preloadRoute(to, { intent: true })}
@@ -86,7 +100,7 @@ function Tab({
     );
   }
   return (
-    <button type="button" onClick={onClick} className={className}>
+    <button type="button" onClick={onClick} data-nav-active={active ? "true" : undefined} className={className}>
       {body}
     </button>
   );
@@ -132,6 +146,54 @@ export const BottomNav = memo(function BottomNav({
   const slotBadge = nav.studioMember && slot.key === "telegram" ? (nav.items.find((i) => i.key === "telegram")?.badge ?? 0) : 0;
   // Бейдж «Ещё» — всё непрочитанное, что не видно на трёх других кнопках.
   const moreBadge = nav.badgeTotal - (orders?.badge ?? 0) - slotBadge;
+
+  // «Новый вид (бета)»: пять кнопок из той же модели — Заказы · Мой стол ·
+  // Команда · Таблица · Ещё (что есть у роли). «Ещё» открывает лист.
+  const uiBeta = useUiBetaMenu();
+  const osDeskPath = profile?.uid ? `/page/${osDeskId(profile.uid)}` : null;
+  const studio = useStudioMode();
+  const betaMain = useMemo(
+    () => (uiBeta.on ? buildBetaNav(nav, { osDeskPath, studio }).main : null),
+    [uiBeta.on, nav, osDeskPath, studio]
+  );
+  if (betaMain) {
+    return (
+      <nav
+        aria-label="Нижняя панель"
+        className={cn(
+          "grid min-h-14 shrink-0 border-t border-border bg-background pb-[env(safe-area-inset-bottom)]",
+          hidden && "hidden"
+        )}
+        style={{ gridTemplateColumns: `repeat(${betaMain.length}, minmax(0, 1fr))` }}
+      >
+        {betaMain.map((item) =>
+          item.key === BETA_KEYS.more ? (
+            <Tab
+              key={item.key}
+              label={item.label}
+              icon={item.icon}
+              color={BETA_NAV_COLORS[item.key]}
+              active={moreOpen || isNavItemActive(item, pathname)}
+              badge={uiBeta.hint ? undefined : item.badge}
+              dot={uiBeta.hint}
+              onClick={onMore}
+            />
+          ) : (
+            <Tab
+              key={item.key}
+              to={item.to}
+              label={item.label}
+              icon={item.icon}
+              color={BETA_NAV_COLORS[item.key]}
+              active={isNavItemActive(item, pathname)}
+              alert={item.alert}
+              badge={item.badge}
+            />
+          )
+        )}
+      </nav>
+    );
+  }
 
   return (
     // min-h, а не h: при border-box отступ под home indicator съедал высоту

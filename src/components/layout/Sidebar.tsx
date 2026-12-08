@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type PointerEvent } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import {
   ChevronDown,
@@ -6,6 +6,7 @@ import {
   PanelLeft,
   PanelLeftClose,
   PanelLeftDashed,
+  Palette,
   Plus,
   Search,
   Settings,
@@ -37,7 +38,10 @@ import { useUiStore, type SidebarMode } from "@/store/uiStore";
 import { useCanHover } from "@/hooks/useMediaQuery";
 import { useAccountMenu, useNavModel } from "@/hooks/useNavModel";
 import { MORE_SECTION_KEY, NAV_SECTIONS_KEY, isNavItemActive, pathMatches, type NavChild, type NavSection } from "@/config/nav";
-import { signatureSections, signatureTopKeys } from "@/config/signatureNav";
+import { signatureSections, signatureTopKeys, useSignatureSkin } from "@/config/signatureNav";
+import { BETA_NAV_COLORS, buildBetaNav } from "@/config/betaNav";
+import { osDeskId } from "@/services/osDeskService";
+import { useStudioMode } from "@/config/studio";
 import { preloadRoute } from "@/config/pageLoaders";
 import { useSiteConfig } from "@/config/siteTerms";
 import { BrandMark } from "@/components/common/BrandMark";
@@ -107,6 +111,7 @@ function AppNavLink({
   hint,
   emphasis,
   title,
+  color,
 }: {
   to: string;
   end?: boolean;
@@ -124,7 +129,19 @@ function AppNavLink({
   emphasis?: boolean;
   /** Всплывашка с подписью — только у узкого закреплённого меню. */
   title?: string;
+  /** «Новый вид (бета)»: цвет раздела — значок в плашке `.nova-beta-ni`. */
+  color?: string;
 }) {
+  const iconEl = (cls: string) => {
+    const icon = <Icon className={cls} />;
+    return color ? (
+      <span className="nova-beta-ni" style={{ "--c": color } as CSSProperties}>
+        {icon}
+      </span>
+    ) : (
+      icon
+    );
+  };
   const { pathname } = useLocation();
   const active = isNavItemActive({ to, end, activeOn }, pathname);
   const preload = () => preloadRoute(to);
@@ -146,7 +163,7 @@ function AppNavLink({
     >
       {collapsed ? (
         <span className="relative">
-          <Icon className={cn("h-[18px] w-[18px]", emphasis && !active && "text-foreground")} />
+          {iconEl(cn("h-[18px] w-[18px]", emphasis && !active && "text-foreground"))}
           {badge ? <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-primary" /> : null}
           {/* Не только цвет: в свёрнутом меню видна одна иконка, и точка
               отличает «зелёный пункт» от просто наведения. */}
@@ -156,7 +173,7 @@ function AppNavLink({
         </span>
       ) : (
         <>
-          <Icon className="h-[18px] w-[18px] shrink-0" />
+          {iconEl("h-[18px] w-[18px] shrink-0")}
           <span className="min-w-0 flex-1 truncate">{label}</span>
           {hint && !badge ? (
             <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{hint}</span>
@@ -259,6 +276,7 @@ function NavSections({
                   alert={item.alert}
                   badge={item.badge}
                   emphasis={item.emphasis}
+                  color={BETA_NAV_COLORS[item.key]}
                   onNavigate={onNavigate}
                 />
               ))}
@@ -294,6 +312,7 @@ function NavSections({
                     badge={item.badge}
                     hint={item.hint}
                     emphasis={item.emphasis}
+                    color={BETA_NAV_COLORS[item.key]}
                     onNavigate={onNavigate}
                   />
                   {/* Закреплённые/недавние столы — подпунктами под «Столами».
@@ -452,12 +471,21 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
   });
   // NOVA Signature: те же пункты модели, но по смысловым группам (и без
   // страницы «Ещё» — её разделы стоят в группах). Классика — как была.
-  const uiSkin = useUiStore((s) => s.uiSkin);
   const setUiSkin = useUiStore((s) => s.setUiSkin);
-  const signature = uiSkin === "signature";
+  const signature = useSignatureSkin();
+  // «Новый вид (бета)»: пять пунктов из той же модели (Заказы · Мой стол ·
+  // Команда · Таблица · Ещё), остальное — на странице «Ещё». Без беты — как было.
+  const beta = account.uiBeta.on;
+  const uid = profile?.uid;
+  const studio = useStudioMode();
   const sections: NavSection[] = useMemo(
-    () => (signature ? signatureSections(nav.sections, signatureTopKeys(nav)) : nav.sections.filter((s) => s.key !== MORE_SECTION_KEY)),
-    [signature, nav]
+    () =>
+      beta
+        ? [{ key: "beta-main", items: buildBetaNav(nav, { osDeskPath: uid ? `/page/${osDeskId(uid)}` : null, studio }).main }]
+        : signature
+          ? signatureSections(nav.sections, signatureTopKeys(nav))
+          : nav.sections.filter((s) => s.key !== MORE_SECTION_KEY),
+    [beta, signature, nav, uid, studio]
   );
   function goHome() {
     navigate(nav.home.to);
@@ -638,9 +666,12 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
                       photoURL={profile.photoURL}
                       className="h-[34px] w-[34px]"
                     />
-                    {account.unread > 0 && (
+                    {account.uiBeta.hint ? (
+                      // Тему «Нового вида» ещё не выбирали — розовая пульсирующая точка.
+                      <span className="nova-th-dot" aria-hidden />
+                    ) : account.unread > 0 ? (
                       <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary" />
-                    )}
+                    ) : null}
                     {/* Режим другой роли — жёлтая точка вместо плашки на весь экран. */}
                     {account.simulating && (
                       <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-sidebar bg-warning" />
@@ -721,10 +752,52 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
                   {opt.active ? " ·" : ""}
                 </DropdownMenuItem>
               ))}
-              <DropdownMenuItem onClick={() => setUiSkin(signature ? "classic" : "signature")}>
+              {!beta && (
+                <DropdownMenuItem onClick={() => setUiSkin(signature ? "classic" : "signature")}>
+                  <Sparkles className="h-4 w-4" />
+                  {signature ? "Вернуть прежний вид" : "Новый вид: NOVA Signature"}
+                </DropdownMenuItem>
+              )}
+              {/* «Новый вид (бета)» — переключатель; при нём — выбор темы. */}
+              <DropdownMenuItem
+                onSelect={(e) => e.preventDefault()}
+                onClick={account.uiBeta.toggle}
+                role="menuitemcheckbox"
+                aria-checked={beta}
+              >
                 <Sparkles className="h-4 w-4" />
-                {signature ? "Вернуть прежний вид" : "Новый вид: NOVA Signature"}
+                <span className="flex-1">Новый вид (бета)</span>
+                <span
+                  aria-hidden
+                  className={cn(
+                    "relative h-4 w-7 shrink-0 rounded-full transition-colors",
+                    beta ? "bg-primary" : "bg-muted-foreground/40"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "absolute top-0.5 h-3 w-3 rounded-full bg-background transition-[left]",
+                      beta ? "left-3.5" : "left-0.5"
+                    )}
+                  />
+                </span>
               </DropdownMenuItem>
+              {beta && (
+                <DropdownMenuRadioGroup
+                  value={account.uiBeta.theme}
+                  onValueChange={(v) => account.uiBeta.themes.find((t) => t.value === v)?.select()}
+                >
+                  <DropdownMenuLabel className="flex items-center gap-2 text-[11px] font-normal text-muted-foreground">
+                    <Palette className="h-3.5 w-3.5" /> Тема
+                    {account.uiBeta.hint && <span className="nova-th-dot" data-inline aria-hidden />}
+                  </DropdownMenuLabel>
+                  {account.uiBeta.themes.map((t) => (
+                    <DropdownMenuRadioItem key={t.value} value={t.value} onSelect={(e) => e.preventDefault()}>
+                      {t.label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              )}
               <DropdownMenuItem onClick={() => void account.shortcuts.run()}>
                 <account.shortcuts.icon className="h-4 w-4" /> {account.shortcuts.label}
               </DropdownMenuItem>

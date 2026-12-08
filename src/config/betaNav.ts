@@ -1,0 +1,173 @@
+import { ClipboardList, FileSpreadsheet, LayoutGrid, Table2, Users } from "lucide-react";
+import { DESKS_ITEM_KEY, MORE_ITEM_KEY, isNavItemActive, pathMatches, pathOnly, type NavItem, type NavSection } from "@/config/nav";
+import { isHomeActive, type NavModel } from "@/hooks/useNavModel";
+import { isStudioBlockedPath } from "@/components/common/StudioGate";
+
+/**
+ * Меню «Нового вида (бета)» — пять главных пунктов, как в утверждённом
+ * прототипе: Заказы · Мой стол · Команда · Таблица · Ещё. Всё остальное — в
+ * «Ещё» (страница `/more` на ПК, лист «Ещё» на телефоне).
+ *
+ * Чистая перекладка модели `useNavModel()`: права ролей, модули Конструктора,
+ * бейджи и подсветка «здесь ждёт заказ» — оттуда. Своих проверок доступа тут
+ * нет: пункт появляется, только если его источник есть в модели у этой роли.
+ * Без беты этот файл никто не вызывает — прежнее меню не меняется.
+ */
+
+/** Ключи пяти главных пунктов беты. */
+export const BETA_KEYS = {
+  orders: "beta-orders",
+  desk: "beta-desk",
+  team: "beta-team",
+  table: "beta-table",
+  more: "beta-more",
+} as const;
+
+/**
+ * Цвет значка раздела («у каждого раздела свой цвет», D1). Тема решает, где
+ * его показать: «Строгая» красит только активный значок акцентом, «Живая» —
+ * плашку под каждым значком (index.css, `.nova-beta-nav`).
+ */
+export const BETA_NAV_COLORS: Record<string, string> = {
+  [BETA_KEYS.orders]: "var(--beta-c-orders)",
+  [BETA_KEYS.desk]: "var(--beta-c-desk)",
+  [BETA_KEYS.team]: "var(--beta-c-team)",
+  [BETA_KEYS.table]: "var(--beta-c-table)",
+  [BETA_KEYS.more]: "var(--beta-c-more)",
+};
+
+/** Разделы «Команды» (D2): ОС, технари, стажёры и списки людей — один пункт. */
+const TEAM_KEYS = ["team", "technicians", "os-desks", "users", "people", "interns"] as const;
+
+export interface BetaNav {
+  /** Главные пункты по порядку (только те, что есть у роли). Последний — «Ещё». */
+  main: NavItem[];
+  /** Всё, что не попало в главные, — по секциям модели («Ещё»). */
+  rest: NavSection[];
+}
+
+function sumBadges(items: NavItem[]): number | undefined {
+  const sum = items.reduce((s, i) => s + (i.badge ?? 0), 0);
+  return sum > 0 ? sum : undefined;
+}
+
+function activeAny(items: NavItem[]) {
+  return (pathname: string) => items.some((i) => isNavItemActive(i, pathname));
+}
+
+/**
+ * @param opts.osDeskPath Адрес личного стола ОС (`/page/osdesk_{uid}`):
+ * «/os-desk» сразу уводит туда, и «Мой стол» должен гореть и на нём.
+ * @param opts.studio «NOVA Studio»: разделов StudioGate (ABS, «Команда»…) в
+ * меню нет — страховка, как на странице «Ещё».
+ */
+export function buildBetaNav(
+  nav: Pick<NavModel, "home" | "items" | "sections" | "isOs" | "myDeskTo">,
+  opts: { osDeskPath?: string | null; studio?: boolean } = {}
+): BetaNav {
+  const { osDeskPath, studio = false } = opts;
+  const allowed = (i: NavItem) => !studio || !isStudioBlockedPath(i.to);
+  const byKey = new Map(nav.items.filter(allowed).map((i) => [i.key, i]));
+  const used = new Set<string>([MORE_ITEM_KEY]);
+  const main: NavItem[] = [];
+
+  // Заказы — пункт модели как есть (зелёный, «N откр.»).
+  const orders = byKey.get("orders");
+  if (orders) {
+    used.add(orders.key);
+    main.push({ ...orders, key: BETA_KEYS.orders, icon: ClipboardList });
+  }
+
+  // Мой стол: у ОС — стол ОС, у кого есть свой стол — он, у Owner без стола —
+  // «Столы». Иначе пункта нет (Тимлид без Технаря находит «Столы ОС» в «Команде»).
+  const osDesk = byKey.get("os-desk");
+  const desks = byKey.get(DESKS_ITEM_KEY);
+  const home = byKey.get("home");
+  if (nav.isOs && osDesk) {
+    used.add(osDesk.key);
+    main.push({
+      ...osDesk,
+      key: BETA_KEYS.desk,
+      label: "Мой стол",
+      icon: Table2,
+      activeOn: (pathname) => pathMatches(pathname, "/os-desk") || Boolean(osDeskPath && pathname === osDeskPath),
+    });
+  } else if (nav.home.myDeskId) {
+    const deskTo = `/page/${nav.home.myDeskId}`;
+    if (home && pathOnly(home.to) === deskTo) used.add(home.key);
+    main.push({
+      key: BETA_KEYS.desk,
+      to: deskTo,
+      label: "Мой стол",
+      icon: Table2,
+      alert: nav.home.alert,
+      activeOn: (pathname) => pathname === deskTo || (pathname === "/" && isHomeActive(pathname, nav.home)),
+    });
+  } else if (desks) {
+    used.add(desks.key);
+    main.push({
+      ...desks,
+      key: BETA_KEYS.desk,
+      icon: Table2,
+      children: undefined,
+      // Открытый из списка стол — тоже здесь.
+      activeOn: (pathname) => pathMatches(pathname, desks.to) || pathname.startsWith("/page/"),
+    });
+  }
+
+  // Команда — первый доступный роли раздел, горит на любом из них.
+  const teamItems = TEAM_KEYS.map((k) => byKey.get(k)).filter((i): i is NavItem => Boolean(i));
+  if (teamItems.length > 0) {
+    for (const i of teamItems) used.add(i.key);
+    main.push({
+      key: BETA_KEYS.team,
+      to: teamItems[0].to,
+      label: "Команда",
+      icon: Users,
+      badge: sumBadges(teamItems),
+      alert: teamItems.some((i) => i.alert) || undefined,
+      activeOn: activeAny(teamItems),
+    });
+  }
+
+  // Таблица: у ОС — «Таблица ОС»; иначе ABS (открывается на Google-таблице
+  // фин. отчёта) — он вкладка пункта «Дашборд · ABS», и раз тот пункт есть у
+  // роли, «/abs» ей открыт; нет и его — «Таблица ОС», если есть.
+  const osSheet = byKey.get("os-sheet");
+  const dashboard = byKey.get("dashboard");
+  if (osSheet && (nav.isOs || !dashboard)) {
+    used.add(osSheet.key);
+    main.push({ ...osSheet, key: BETA_KEYS.table, label: "Таблица", icon: FileSpreadsheet });
+  } else if (dashboard && !(studio && isStudioBlockedPath("/abs"))) {
+    main.push({
+      key: BETA_KEYS.table,
+      to: "/abs",
+      label: "Таблица",
+      icon: FileSpreadsheet,
+      activeOn: (pathname) => pathMatches(pathname, "/abs"),
+    });
+  }
+
+  // «Главная» модели, если она не стол и не раздел «Команды» (свой дом из
+  // Конструктора, «Общая таблица» у Тимлид+), остаётся в «Ещё».
+  if (home && !used.has(home.key) && main.some((m) => pathOnly(m.to) === pathOnly(home.to))) used.add(home.key);
+
+  const rest: NavSection[] = nav.sections
+    .map((s) => ({ ...s, items: s.items.filter((i) => !used.has(i.key) && allowed(i)) }))
+    .filter((s) => s.items.length > 0)
+    .map((s, idx) => ({ ...s, title: s.title ?? (idx === 0 ? "Частое" : undefined), collapsible: false }));
+  const restItems = rest.flatMap((s) => s.items);
+
+  main.push({
+    key: BETA_KEYS.more,
+    to: "/more",
+    label: "Ещё",
+    icon: LayoutGrid,
+    badge: sumBadges(restItems),
+    activeOn: (pathname) =>
+      pathname === "/more" ||
+      (restItems.some((i) => isNavItemActive(i, pathname)) && !main.some((m) => m.activeOn?.(pathname))),
+  });
+
+  return { main, rest };
+}

@@ -8,8 +8,9 @@ import { brandName, useSiteConfig } from "@/config/siteTerms";
 import { useStudioMode } from "@/config/studio";
 import { isStudioBlockedPath } from "@/components/common/StudioGate";
 import { cn } from "@/utils/cn";
-import { signatureSections } from "@/config/signatureNav";
-import { useUiStore } from "@/store/uiStore";
+import { signatureSections, useSignatureSkin } from "@/config/signatureNav";
+import { buildBetaNav } from "@/config/betaNav";
+import { useUiBeta } from "@/config/uiBeta";
 
 /**
  * «Ещё» — отдельная страница со всеми разделами, которых нет в быстром
@@ -78,7 +79,7 @@ export default function MorePage() {
   // NOVA Signature: кнопка «Все разделы» верхней панели ведёт сюда, и страница
   // показывает ВСЕ разделы роли (а не только «остальные») — теми же группами,
   // что боковая панель, плюс то, что вынесено наверх, и «Настройки».
-  const signature = useUiStore((s) => s.uiSkin === "signature");
+  const signature = useSignatureSkin();
   if (signature) {
     const all = signatureSections(nav.sections, new Set())
       .map((s) => ({ title: s.title ?? "Главное", items: studio ? s.items.filter((i) => !isStudioBlockedPath(i.to)) : s.items }))
@@ -87,6 +88,16 @@ export default function MorePage() {
     if (settings) all.push({ title: "Настройки", items: [settings] });
     groups.length = 0;
     groups.push(...all);
+  }
+  // «Новый вид (бета)»: в меню пять пунктов, здесь — всё остальное, что есть
+  // у роли в модели (секциями модели: «Частое», «Остальное»).
+  const beta = useUiBeta();
+  if (beta) {
+    const rest = buildBetaNav(nav, { studio })
+      .rest.map((s) => ({ title: s.title ?? "Разделы", items: s.items }))
+      .filter((g) => g.items.length > 0);
+    groups.length = 0;
+    groups.push(...rest);
   }
   // В студии подпись страницы — из её же главного меню, без технарей, ОС и ABS.
   const studioMain = studio
@@ -105,7 +116,13 @@ export default function MorePage() {
       <PageHeader
         eyebrow={brandName()}
         title={signature ? "Все разделы" : "Ещё"}
-        description={signature ? "Всё, что доступно вам в Nova. Частое — в панели сверху." : description}
+        description={
+          beta
+            ? "Всё, чего нет в главном меню."
+            : signature
+              ? "Всё, что доступно вам в Nova. Частое — в панели сверху."
+              : description
+        }
         actions={
           <button
             type="button"

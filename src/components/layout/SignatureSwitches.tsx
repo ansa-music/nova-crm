@@ -1,7 +1,6 @@
 import { PageModeSwitch } from "@/components/common/PageModeSwitch";
-import { DESKS_GROUP_KEYS, TEAM_GROUP_KEYS, groupTabs } from "@/config/signatureNav";
+import { DESKS_GROUP_KEYS, TEAM_GROUP_KEYS, groupTabs, useSignatureSkin } from "@/config/signatureNav";
 import { useNavModel } from "@/hooks/useNavModel";
-import { useUiStore } from "@/store/uiStore";
 
 /**
  * Переключатели объединённых разделов NOVA Signature (просьба Nurba
@@ -11,7 +10,7 @@ import { useUiStore } from "@/store/uiStore";
  * одна — ничего не рисуют.
  */
 function GroupSwitch({ keys, label, className }: { keys: readonly string[]; label: string; className?: string }) {
-  const signature = useUiStore((s) => s.uiSkin === "signature");
+  const signature = useSignatureSkin();
   const nav = useNavModel();
   if (!signature) return null;
   const tabs = groupTabs(nav.items, keys);

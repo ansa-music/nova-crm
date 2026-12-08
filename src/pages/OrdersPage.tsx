@@ -25,6 +25,9 @@ import { deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
 import { useCurrentPeriodKey } from "@/hooks/useCurrentPeriodKey";
 import { useOrderAssignment, type RandomRequest } from "@/hooks/useOrderAssignment";
 import { RandomModeChooser } from "@/components/orders/RandomModeChooser";
+import { OrdersBeta } from "@/components/orders/beta/OrdersBeta";
+import type { OrdersBetaModel } from "@/components/orders/beta/types";
+import { useUiBeta } from "@/config/uiBeta";
 import {
   assignOrder,
   OrderAlreadyIssuedError,
@@ -168,6 +171,8 @@ export default function OrdersPage() {
   const t = useTerms();
   const { profile } = useAuth();
   const permissions = usePermissions();
+  // «Новый вид (бета)» — выключатель одного человека на одном устройстве.
+  const beta = useUiBeta();
   const { activeWorkspace, activeWorkspaceId, members, pages, osDesks } = useWorkspace();
   // NOVA Studio (только вид): раздел называется как пункт меню («Рандом»),
   // исполнители — словом компании («менеджеры»), окно выдачи — без ОС и
@@ -685,7 +690,362 @@ export default function OrdersPage() {
     );
   }
 
+  // ── Действия карточки заказа. Вынесены из разметки без изменений логики:
+  // их зовут и прежний вид, и новый (бета, `components/orders/beta`). ──
+
+  /** Свой отклик: поставить / отозвать. */
+  function handleToggleClaim(order: WorkOrder, claimed: boolean) {
+    void withBusy(
+      order.id,
+      async () => {
+        if (!activeWorkspaceId) return;
+        await setOrderClaim(activeWorkspaceId, order, { uid, name: myName }, !claimed);
+      },
+      "Не удалось откликнуться"
+    );
+  }
+
+  /** Руководство снимает чужой отклик (с подтверждением). `name` — уже подпись человека. */
+  async function handleUnclaimFor(order: WorkOrder, who: { uid: string; name: string }) {
+    if (!activeWorkspaceId) return;
+    const name = who.name;
+    if (
+      !(await confirmDialog({
+        title: `Снять отклик ${name}?`,
+        description: `Отклик на заказ «${order.client}» уберётся, ${studio ? "менеджер" : "технарь"} получит уведомление и сможет откликнуться снова.`,
+        confirmLabel: "Снять отклик",
+      }))
+    )
+      return;
+    void withBusy(
+      order.id,
+      () => setOrderClaimFor(activeWorkspaceId, order, { uid: who.uid, name }, { uid, name: myName }, false),
+      "Не удалось снять отклик"
+    );
+  }
+
+  /** Руководство ставит отклик за технаря. */
+  function handleClaimFor(order: WorkOrder, who: { uid: string; name: string }) {
+    if (!activeWorkspaceId) return;
+    void withBusy(
+      order.id,
+      () => setOrderClaimFor(activeWorkspaceId, order, { uid: who.uid, name: who.name }, { uid, name: myName }, true),
+      "Не удалось поставить отклик"
+    );
+  }
+
+  function handleClaimScopeClick(order: WorkOrder, scope: WorkOrderClaimScope) {
+    void withBusy(order.id, () => handleClaimScope(order, scope), "Не удалось переключить");
+  }
+
+  /** Пулы «Рандома» для выбора режима на карточке — считаются в момент раскрытия. */
+  function randomStatsOf(order: WorkOrder) {
+    const candidates = candidatesFor(order);
+    const scope = orderClaimScope(order);
+    const stat = (mode: "claimed" | "free") => ({
+      count: randomPoolOf(candidates, mode, scope).length,
+      reason: randomPoolProblemOf(candidates, mode, scope),
+    });
+    return { claimed: stat("claimed"), free: stat("free") };
+  }
+
+  function handleRandomPick(order: WorkOrder, mode: "claimed" | "free") {
+    void withBusy(order.id, () => handleRandom(order, { mode }), "Не удалось выдать");
+  }
+
+  function handleUnassign(order: WorkOrder) {
+    void withBusy(order.id, () => (activeWorkspaceId ? unassignOrder(activeWorkspaceId, order, { uid, name: myName }) : Promise.resolve()), "Не удалось отозвать");
+  }
+
+  async function handleCancel(order: WorkOrder) {
+    if (!activeWorkspaceId) return;
+    // У выданного заказа технарь мог уже начать заезд:
+    // строка в его столе останется, убрать её мы не
+    // можем — в чужой стол пишет только он сам.
+    if (
+      order.status === "assigned" &&
+      !(await confirmDialog({
+        title: `Отменить заказ «${order.client}»?`,
+        description: `Заказ уже выдан${order.assignedName ? ` (${nameOf(order.assignedUid, order.assignedName)})` : ""}. Если он успел приехать в стол, строку оттуда уберёт только сам ${studio ? "менеджер" : "технарь"}.`,
+      }))
+    )
+      return;
+    void withBusy(order.id, () => setOrderCancelled(activeWorkspaceId, order, true), "Не удалось отменить");
+  }
+
+  function handleRestore(order: WorkOrder) {
+    void withBusy(order.id, () => (activeWorkspaceId ? setOrderCancelled(activeWorkspaceId, order, false) : Promise.resolve()), "Не удалось вернуть");
+  }
+
+  async function handleReissue(order: WorkOrder) {
+    if (!activeWorkspaceId || !profile) return;
+    if (
+      !(await confirmDialog({
+        title: `Перевыдать заказ «${order.client}»?`,
+        description: `Заказ вернётся в открытые, технари откликнутся заново. Строка в столе${order.assignedName ? ` (${nameOf(order.assignedUid, order.assignedName)})` : ""} удалится вместе со всем, что в неё внесли.`,
+        confirmLabel: "Перевыдать",
+      }))
+    )
+      return;
+    void withBusy(
+      order.id,
+      async () => {
+        await reissueOrder({
+          workspaceId: activeWorkspaceId,
+          order,
+          actor: { uid: profile.uid, name: myName },
+          technicianUids: technicians.map((m) => m.uid),
+        });
+        setHistory((prev) => (prev === null ? prev : prev.filter((o) => o.id !== order.id)));
+        setHistoryCounts((c) => bumpHistoryCount(c, "taken", -1));
+        setTab("open");
+        toast.success("Заказ снова открыт", { description: "Технари получили уведомление." });
+      },
+      "Не удалось перевыдать"
+    );
+  }
+
+  async function handleDelete(order: WorkOrder) {
+    if (!activeWorkspaceId) return;
+    const inDesk = Boolean(order.takenPageId);
+    if (
+      !(await confirmDialog({
+        title: `Удалить заказ «${order.client}»?`,
+        description: inDesk ? (studio ? "Строка в столе менеджера удалится вместе с ним." : "Строка в столе технаря удалится вместе с ним.") : undefined,
+        destructive: true,
+      }))
+    )
+      return;
+    void withBusy(
+      order.id,
+      async () => {
+        // Сначала строка у технаря, потом заказ: право убрать её
+        // правило берёт из самого заказа, и без него строка
+        // осталась бы в столе навсегда.
+        if (inDesk) {
+          try {
+            await removeOrderDeskRow(
+              activeWorkspaceId,
+              order,
+              permissions.hasFullDeskAccess || order.createdBy === profile?.uid
+            );
+          } catch (error) {
+            const anyway = await confirmDialog({
+              title: studio ? "Строку у менеджера убрать не удалось" : "Строку у технаря убрать не удалось",
+              description: `${firestoreErrorText(error, error instanceof Error && error.message ? error.message : "Ошибка базы")}. Удалить заказ всё равно? Строку тогда уберёт Owner.`,
+              destructive: true,
+            });
+            if (!anyway) return;
+          }
+        }
+        await deleteOrder(activeWorkspaceId, order);
+        // История не живая — убираем удалённый сами, и из счётчика чипа тоже.
+        setHistory((prev) => (prev === null ? prev : prev.filter((o) => o.id !== order.id)));
+        if (isHistoryOrderStatus(order.status)) {
+          const status = order.status;
+          setHistoryCounts((c) => bumpHistoryCount(c, status, -1));
+        }
+      },
+      "Не удалось удалить"
+    );
+  }
+
+  /** Данные, права и действия для нового вида — те же, что у прежнего. */
+  function betaModel(): OrdersBetaModel {
+    return {
+      sectionTitle,
+      studio,
+      techMany,
+      uid,
+      members,
+      nameOf,
+      canIssue,
+      canClaim,
+      fullAccess,
+      sbOrders,
+      hasMyDesk: Boolean(myDesk),
+      myDeskClosed,
+      tab,
+      setTab,
+      counts,
+      visible,
+      liveOrders: orders ?? [],
+      history,
+      loading: historyTab ? history === null && historyError === null : orders === null && !ordersError,
+      error: historyTab
+        ? history === null
+          ? historyError
+          : null
+        : ordersError
+          ? "Список не прочитался — это не значит, что заказов нет. Проверьте доступ и повторите."
+          : null,
+      retry: () => (historyTab ? setHistoryError(null) : setReloadKey((v) => v + 1)),
+      historyTab,
+      historyHasMore,
+      historyLoading,
+      loadMoreHistory: () => void loadHistory(true),
+      busyId,
+      schedulesFailed,
+      retrySchedules,
+      canManage: (order) => fullAccess || (canIssue && order.createdBy === uid),
+      myClaimBlock: (order) => (canClaim ? claimBlockReasonFor(uid, order) : null),
+      notClaimedCandidates: (order) => candidatesFor(order).filter((c) => c.claimedAt == null && c.uid !== uid),
+      canOpenTakenDesk,
+      openIssue,
+      openAssign: (order) => setAssignForId(order.id),
+      toggleClaim: handleToggleClaim,
+      unclaimFor: (order, who) => void handleUnclaimFor(order, who),
+      claimFor: handleClaimFor,
+      setScope: handleClaimScopeClick,
+      randomStatsOf,
+      randomPick: handleRandomPick,
+      unassign: handleUnassign,
+      cancel: (order) => void handleCancel(order),
+      restore: handleRestore,
+      edit: (order) => setEditId(order.id),
+      reissue: (order) => void handleReissue(order),
+      remove: (order) => void handleDelete(order),
+      take: (order) => void handleTake(order),
+    };
+  }
+
   if (!permissions.isResolved) return null;
+
+  // Окна выдачи, правки и барабан — общие для прежнего и нового вида.
+  const dialogs = (
+    <>
+      <IssueOrderDialog
+        open={issueOpen}
+        onOpenChange={setIssueOpen}
+        myOs={myOs}
+        osOptions={osOptions}
+        onSubmit={handleIssue}
+        studio={studio}
+        workTypeOptions={studioWorkTypes}
+      />
+      {(() => {
+        const editing = editId ? (visible.find((o) => o.id === editId) ?? (beta ? (orders ?? []).find((o) => o.id === editId) : undefined) ?? null) : null;
+        return (
+          <IssueOrderDialog
+            open={Boolean(editing)}
+            onOpenChange={(open) => !open && setEditId(null)}
+            myOs={myOs}
+            osOptions={osOptions}
+            edit={
+              editing
+                ? {
+                    osLabel: editing.osLabel,
+                    initial: {
+                      client: editing.client,
+                      phone: editing.phone,
+                      link: editing.link,
+                      deadline: editing.deadline ? ymdInTimeZone(editing.deadline) : "",
+                      urgency: editing.urgency,
+                      price: editing.price != null ? String(editing.price) : "",
+                      persons: editing.persons != null ? String(editing.persons) : "",
+                      minutes: editing.minutes != null ? String(editing.minutes) : "",
+                      note: editing.note,
+                      osValue: editing.osValue,
+                      workType: "",
+                      topic: "",
+                    },
+                  }
+                : null
+            }
+            onSubmit={async (form) => {
+              if (!activeWorkspaceId || !editing) return;
+              try {
+                await editOrder(activeWorkspaceId, editing, {
+                  client: form.client,
+                  phone: form.phone,
+                  link: form.link,
+                  deadline: deadlineMillis(form.deadline),
+                  urgency: form.urgency,
+                  price: parseOptionalNumber(form.price),
+                  persons: parseOptionalNumber(form.persons),
+                  minutes: parseOptionalNumber(form.minutes),
+                  note: form.note,
+                });
+                toast.success("Заказ изменён");
+              } catch (error) {
+                toast.error(error instanceof Error ? error.message : "Не удалось изменить заказ");
+                throw error;
+              }
+            }}
+          />
+        );
+      })()}
+      {deskIssuer ? (
+        <>
+          <OsDeskIssueDialog
+            open={deskIssueOpen}
+            onOpenChange={setDeskIssueOpen}
+            liveOrderIds={liveOrderIds}
+            onNewOrder={() => setDeskNewOpen(true)}
+            // Любой ОС выдаёт заказ и за другого ОС (просьба Nurba 12.10.2026) —
+            // раньше «мимо стола» было только у руководства. В окне выдачи
+            // список ОС открыт: свой ник первым, выбрать можно любого.
+            onWithoutDesk={() => {
+              setDeskIssueOpen(false);
+              setIssueOpen(true);
+            }}
+            onIssued={() => setTab("open")}
+          />
+          <IssueOrderDialog
+            open={deskNewOpen}
+            onOpenChange={setDeskNewOpen}
+            myOs={myOs}
+            osOptions={osOptions}
+            onSubmit={handleDeskNewOrder}
+            fromDesk
+            methods={paymentMethodsOf(activeWorkspace)}
+          />
+        </>
+      ) : null}
+      <AssignOrderDialog
+        order={assignFor}
+        onOpenChange={(open) => {
+          if (!open) {
+            setAssignForId(null);
+            setAssignCustom(false);
+          }
+        }}
+        candidates={assignFor ? candidatesFor(assignFor) : []}
+        randomPoolFor={randomPoolFor}
+        weightFor={weightFor}
+        startCustom={assignCustom}
+        onAssign={async (c) => {
+          if (!assignFor) return;
+          await handleAssign(assignFor, c);
+        }}
+        onRandom={async (request) => {
+          if (!assignFor) return;
+          await handleRandom(assignFor, request, true);
+        }}
+      />
+      <RandomWheelDialog
+        pool={wheel?.pool ?? []}
+        winnerUid={wheel?.winner.uid ?? null}
+        orderClient={wheel?.order.client ?? ""}
+        modeLabel={wheel?.among ?? null}
+        onAssign={async () => {
+          if (!wheel) return;
+          await handleAssign(wheel.order, wheel.winner, { silent: true });
+        }}
+        onClose={() => setWheel(null)}
+      />
+    </>
+  );
+
+  // «Новый вид (бета)»: та же логика и те же действия, другая подача.
+  if (beta) {
+    return (
+      <>
+        <OrdersBeta model={betaModel()} />
+        {dialogs}
+      </>
+    );
+  }
 
   return (
     <div className="mx-auto w-full min-w-0 max-w-4xl p-5 sm:p-8">
@@ -931,22 +1291,7 @@ export default function OrdersPage() {
                                     aria-label={`Снять отклик: ${name}`}
                                     disabled={busy}
                                     className="flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive disabled:opacity-50 [@media(pointer:coarse)]:h-7 [@media(pointer:coarse)]:w-7"
-                                    onClick={async () => {
-                                      if (!activeWorkspaceId) return;
-                                      if (
-                                        !(await confirmDialog({
-                                          title: `Снять отклик ${name}?`,
-                                          description: `Отклик на заказ «${order.client}» уберётся, ${studio ? "менеджер" : "технарь"} получит уведомление и сможет откликнуться снова.`,
-                                          confirmLabel: "Снять отклик",
-                                        }))
-                                      )
-                                        return;
-                                      void withBusy(
-                                        order.id,
-                                        () => setOrderClaimFor(activeWorkspaceId, order, { uid: c.uid, name }, { uid, name: myName }, false),
-                                        "Не удалось снять отклик"
-                                      );
-                                    }}
+                                    onClick={() => void handleUnclaimFor(order, { uid: c.uid, name })}
                                   >
                                     <X className="h-3 w-3" />
                                   </button>
@@ -978,14 +1323,7 @@ export default function OrdersPage() {
                             <DropdownMenuItem
                               key={c.uid}
                               disabled={!c.hasDesk}
-                              onSelect={() => {
-                                if (!activeWorkspaceId) return;
-                                void withBusy(
-                                  order.id,
-                                  () => setOrderClaimFor(activeWorkspaceId, order, { uid: c.uid, name: c.name }, { uid, name: myName }, true),
-                                  "Не удалось поставить отклик"
-                                );
-                              }}
+                              onSelect={() => handleClaimFor(order, { uid: c.uid, name: c.name })}
                             >
                               <MemberAvatar id={c.uid} name={c.member.name} nickname={c.member.nickname} photoURL={c.member.photoURL} className="h-6 w-6 shrink-0" />
                               <span className="min-w-0 flex-1 truncate">{c.name}</span>
@@ -1050,16 +1388,7 @@ export default function OrdersPage() {
                         variant={claimed ? "outline" : "default"}
                         className="h-8 gap-1.5"
                         disabled={busy}
-                        onClick={() =>
-                          void withBusy(
-                            order.id,
-                            async () => {
-                              if (!activeWorkspaceId) return;
-                              await setOrderClaim(activeWorkspaceId, order, { uid, name: myName }, !claimed);
-                            },
-                            "Не удалось откликнуться"
-                          )
-                        }
+                        onClick={() => handleToggleClaim(order, claimed)}
                       >
                         <Hand className="h-3.5 w-3.5" /> {claimed ? "Отозвать отклик" : "Откликнуться"}
                       </Button>
@@ -1106,7 +1435,7 @@ export default function OrdersPage() {
                             role="radio"
                             aria-checked={claimScope === scope}
                             disabled={busy}
-                            onClick={() => void withBusy(order.id, () => handleClaimScope(order, scope), "Не удалось переключить")}
+                            onClick={() => handleClaimScopeClick(order, scope)}
                             className={cn(
                               "h-full rounded-md px-2.5 text-[12px] font-medium transition-colors disabled:opacity-60",
                               claimScope === scope
@@ -1130,16 +1459,8 @@ export default function OrdersPage() {
                           disabled={busy}
                           busy={busyId === order.id}
                           studio={studio}
-                          statsOf={() => {
-                            const candidates = candidatesFor(order);
-                            const scope = orderClaimScope(order);
-                            const stat = (mode: "claimed" | "free") => ({
-                              count: randomPoolOf(candidates, mode, scope).length,
-                              reason: randomPoolProblemOf(candidates, mode, scope),
-                            });
-                            return { claimed: stat("claimed"), free: stat("free") };
-                          }}
-                          onPick={(mode) => void withBusy(order.id, () => handleRandom(order, { mode }), "Не удалось выдать")}
+                          statsOf={() => randomStatsOf(order)}
+                          onPick={(mode) => handleRandomPick(order, mode)}
                         />
                       </>
                     )}
@@ -1153,7 +1474,7 @@ export default function OrdersPage() {
                           variant="ghost"
                           className="h-8 gap-1.5"
                           disabled={busy}
-                          onClick={() => void withBusy(order.id, () => (activeWorkspaceId ? unassignOrder(activeWorkspaceId, order, { uid, name: myName }) : Promise.resolve()), "Не удалось отозвать")}
+                          onClick={() => handleUnassign(order)}
                         >
                           <Undo2 className="h-3.5 w-3.5" /> Перевыдать
                         </Button>
@@ -1165,27 +1486,13 @@ export default function OrdersPage() {
                         variant="ghost"
                         className="h-8 gap-1.5 text-muted-foreground"
                         disabled={busy}
-                        onClick={async () => {
-                          if (!activeWorkspaceId) return;
-                          // У выданного заказа технарь мог уже начать заезд:
-                          // строка в его столе останется, убрать её мы не
-                          // можем — в чужой стол пишет только он сам.
-                          if (
-                            order.status === "assigned" &&
-                            !(await confirmDialog({
-                              title: `Отменить заказ «${order.client}»?`,
-                              description: `Заказ уже выдан${order.assignedName ? ` (${nameOf(order.assignedUid, order.assignedName)})` : ""}. Если он успел приехать в стол, строку оттуда уберёт только сам ${studio ? "менеджер" : "технарь"}.`,
-                            }))
-                          )
-                            return;
-                          void withBusy(order.id, () => setOrderCancelled(activeWorkspaceId, order, true), "Не удалось отменить");
-                        }}
+                        onClick={() => void handleCancel(order)}
                       >
                         <XCircle className="h-3.5 w-3.5" /> Отменить
                       </Button>
                     )}
                     {canManage && order.status === "cancelled" && (
-                      <Button size="sm" variant="outline" className="h-8 gap-1.5" disabled={busy} onClick={() => void withBusy(order.id, () => (activeWorkspaceId ? setOrderCancelled(activeWorkspaceId, order, false) : Promise.resolve()), "Не удалось вернуть")}>
+                      <Button size="sm" variant="outline" className="h-8 gap-1.5" disabled={busy} onClick={() => handleRestore(order)}>
                         <Undo2 className="h-3.5 w-3.5" /> Вернуть в открытые
                       </Button>
                     )}
@@ -1207,33 +1514,7 @@ export default function OrdersPage() {
                         variant="outline"
                         className="h-8 gap-1.5"
                         disabled={busy}
-                        onClick={async () => {
-                          if (!activeWorkspaceId || !profile) return;
-                          if (
-                            !(await confirmDialog({
-                              title: `Перевыдать заказ «${order.client}»?`,
-                              description: `Заказ вернётся в открытые, технари откликнутся заново. Строка в столе${order.assignedName ? ` (${nameOf(order.assignedUid, order.assignedName)})` : ""} удалится вместе со всем, что в неё внесли.`,
-                              confirmLabel: "Перевыдать",
-                            }))
-                          )
-                            return;
-                          void withBusy(
-                            order.id,
-                            async () => {
-                              await reissueOrder({
-                                workspaceId: activeWorkspaceId,
-                                order,
-                                actor: { uid: profile.uid, name: myName },
-                                technicianUids: technicians.map((m) => m.uid),
-                              });
-                              setHistory((prev) => (prev === null ? prev : prev.filter((o) => o.id !== order.id)));
-                              setHistoryCounts((c) => bumpHistoryCount(c, "taken", -1));
-                              setTab("open");
-                              toast.success("Заказ снова открыт", { description: "Технари получили уведомление." });
-                            },
-                            "Не удалось перевыдать"
-                          );
-                        }}
+                        onClick={() => void handleReissue(order)}
                       >
                         <Undo2 className="h-3.5 w-3.5" /> Перевыдать
                       </Button>
@@ -1255,50 +1536,7 @@ export default function OrdersPage() {
                         variant="ghost"
                         className="h-8 gap-1.5 text-muted-foreground hover:text-destructive"
                         disabled={busy}
-                        onClick={async () => {
-                          if (!activeWorkspaceId) return;
-                          const inDesk = Boolean(order.takenPageId);
-                          if (
-                            !(await confirmDialog({
-                              title: `Удалить заказ «${order.client}»?`,
-                              description: inDesk ? (studio ? "Строка в столе менеджера удалится вместе с ним." : "Строка в столе технаря удалится вместе с ним.") : undefined,
-                              destructive: true,
-                            }))
-                          )
-                            return;
-                          void withBusy(
-                            order.id,
-                            async () => {
-                              // Сначала строка у технаря, потом заказ: право убрать её
-                              // правило берёт из самого заказа, и без него строка
-                              // осталась бы в столе навсегда.
-                              if (inDesk) {
-                                try {
-                                  await removeOrderDeskRow(
-                                    activeWorkspaceId,
-                                    order,
-                                    permissions.hasFullDeskAccess || order.createdBy === profile?.uid
-                                  );
-                                } catch (error) {
-                                  const anyway = await confirmDialog({
-                                    title: studio ? "Строку у менеджера убрать не удалось" : "Строку у технаря убрать не удалось",
-                                    description: `${firestoreErrorText(error, error instanceof Error && error.message ? error.message : "Ошибка базы")}. Удалить заказ всё равно? Строку тогда уберёт Owner.`,
-                                    destructive: true,
-                                  });
-                                  if (!anyway) return;
-                                }
-                              }
-                              await deleteOrder(activeWorkspaceId, order);
-                              // История не живая — убираем удалённый сами, и из счётчика чипа тоже.
-                              setHistory((prev) => (prev === null ? prev : prev.filter((o) => o.id !== order.id)));
-                              if (isHistoryOrderStatus(order.status)) {
-                                const status = order.status;
-                                setHistoryCounts((c) => bumpHistoryCount(c, status, -1));
-                              }
-                            },
-                            "Не удалось удалить"
-                          );
-                        }}
+                        onClick={() => void handleDelete(order)}
                       >
                         <Trash2 className="h-3.5 w-3.5" /> Удалить
                       </Button>
@@ -1321,126 +1559,7 @@ export default function OrdersPage() {
         </div>
       )}
 
-      <IssueOrderDialog
-        open={issueOpen}
-        onOpenChange={setIssueOpen}
-        myOs={myOs}
-        osOptions={osOptions}
-        onSubmit={handleIssue}
-        studio={studio}
-        workTypeOptions={studioWorkTypes}
-      />
-      {(() => {
-        const editing = editId ? (visible.find((o) => o.id === editId) ?? null) : null;
-        return (
-          <IssueOrderDialog
-            open={Boolean(editing)}
-            onOpenChange={(open) => !open && setEditId(null)}
-            myOs={myOs}
-            osOptions={osOptions}
-            edit={
-              editing
-                ? {
-                    osLabel: editing.osLabel,
-                    initial: {
-                      client: editing.client,
-                      phone: editing.phone,
-                      link: editing.link,
-                      deadline: editing.deadline ? ymdInTimeZone(editing.deadline) : "",
-                      urgency: editing.urgency,
-                      price: editing.price != null ? String(editing.price) : "",
-                      persons: editing.persons != null ? String(editing.persons) : "",
-                      minutes: editing.minutes != null ? String(editing.minutes) : "",
-                      note: editing.note,
-                      osValue: editing.osValue,
-                      workType: "",
-                      topic: "",
-                    },
-                  }
-                : null
-            }
-            onSubmit={async (form) => {
-              if (!activeWorkspaceId || !editing) return;
-              try {
-                await editOrder(activeWorkspaceId, editing, {
-                  client: form.client,
-                  phone: form.phone,
-                  link: form.link,
-                  deadline: deadlineMillis(form.deadline),
-                  urgency: form.urgency,
-                  price: parseOptionalNumber(form.price),
-                  persons: parseOptionalNumber(form.persons),
-                  minutes: parseOptionalNumber(form.minutes),
-                  note: form.note,
-                });
-                toast.success("Заказ изменён");
-              } catch (error) {
-                toast.error(error instanceof Error ? error.message : "Не удалось изменить заказ");
-                throw error;
-              }
-            }}
-          />
-        );
-      })()}
-      {deskIssuer ? (
-        <>
-          <OsDeskIssueDialog
-            open={deskIssueOpen}
-            onOpenChange={setDeskIssueOpen}
-            liveOrderIds={liveOrderIds}
-            onNewOrder={() => setDeskNewOpen(true)}
-            // Любой ОС выдаёт заказ и за другого ОС (просьба Nurba 12.10.2026) —
-            // раньше «мимо стола» было только у руководства. В окне выдачи
-            // список ОС открыт: свой ник первым, выбрать можно любого.
-            onWithoutDesk={() => {
-              setDeskIssueOpen(false);
-              setIssueOpen(true);
-            }}
-            onIssued={() => setTab("open")}
-          />
-          <IssueOrderDialog
-            open={deskNewOpen}
-            onOpenChange={setDeskNewOpen}
-            myOs={myOs}
-            osOptions={osOptions}
-            onSubmit={handleDeskNewOrder}
-            fromDesk
-            methods={paymentMethodsOf(activeWorkspace)}
-          />
-        </>
-      ) : null}
-      <AssignOrderDialog
-        order={assignFor}
-        onOpenChange={(open) => {
-          if (!open) {
-            setAssignForId(null);
-            setAssignCustom(false);
-          }
-        }}
-        candidates={assignFor ? candidatesFor(assignFor) : []}
-        randomPoolFor={randomPoolFor}
-        weightFor={weightFor}
-        startCustom={assignCustom}
-        onAssign={async (c) => {
-          if (!assignFor) return;
-          await handleAssign(assignFor, c);
-        }}
-        onRandom={async (request) => {
-          if (!assignFor) return;
-          await handleRandom(assignFor, request, true);
-        }}
-      />
-      <RandomWheelDialog
-        pool={wheel?.pool ?? []}
-        winnerUid={wheel?.winner.uid ?? null}
-        orderClient={wheel?.order.client ?? ""}
-        modeLabel={wheel?.among ?? null}
-        onAssign={async () => {
-          if (!wheel) return;
-          await handleAssign(wheel.order, wheel.winner, { silent: true });
-        }}
-        onClose={() => setWheel(null)}
-      />
+      {dialogs}
     </div>
   );
 }
