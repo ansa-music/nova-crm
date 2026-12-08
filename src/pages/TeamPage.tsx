@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { Contact, Lock, Search, Users } from "lucide-react";
+import { ArrowUpRight, Contact, Lock, Search, Users } from "lucide-react";
+import { deskHref, deskNavState } from "@/utils/deskLinks";
 import { AccessDenied } from "@/components/common/AccessDenied";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
@@ -81,8 +82,22 @@ function LegacyTeamPage() {
   const t = useTerms();
   const peopleState = usePeople();
   const { profile } = useAuth();
-  const { activeWorkspaceId, activeWorkspace, members } = useWorkspace();
+  const { activeWorkspaceId, activeWorkspace, members, allPages } = useWorkspace();
   const permissions = usePermissions();
+  // «Стол ↗» в строке человека (просьба Nurba 08.12.2026): его стол — технаря,
+  // стол ОС или любой, где он ответственный; активные первыми, стол ОС — последним
+  // у технаря. Кнопка — только если стол открыт смотрящему (canAccessPage).
+  const deskOfUid = useMemo(() => {
+    const map = new Map<string, { id: string; name: string }>();
+    const ranked = [...allPages].sort((a, b) => Number(Boolean(a.inactive)) - Number(Boolean(b.inactive)));
+    for (const p of ranked) {
+      const uid = p.responsibleUserId;
+      if (!uid || map.has(uid)) continue;
+      if (!permissions.canAccessPage(p)) continue;
+      map.set(uid, { id: p.id, name: p.name });
+    }
+    return map;
+  }, [allPages, permissions]);
   // Раздел — в адресе (`?g=os`): F5 и ссылка коллеге открывают тот же.
   const [group, setGroup] = useUrlState<TeamGroup>("g", "tech", { values: TEAM_GROUPS });
   const [query, setQuery] = useState("");
@@ -234,6 +249,17 @@ function LegacyTeamPage() {
                     </span>
                   </div>
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:max-w-[55%] sm:justify-end">
+                    {deskOfUid.get(m.uid) && (
+                      <Link
+                        to={deskHref(deskOfUid.get(m.uid)!.id)}
+                        state={deskNavState({ to: `/team?g=${group}`, label: "Команда" })}
+                        data-team-desk-link
+                        title={`Открыть стол «${deskOfUid.get(m.uid)!.name}»`}
+                        className="inline-flex h-8 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[12px] font-medium text-primary hover:bg-primary/20 [@media(pointer:coarse)]:h-10"
+                      >
+                        {m.uid === meUid ? "Мой стол" : "Стол"} <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                      </Link>
+                    )}
                     {chipKindsOf(m).map((k) => (
                       <MemberNickChip
                         key={k}
