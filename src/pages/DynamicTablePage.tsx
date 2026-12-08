@@ -55,11 +55,9 @@ import { DeskStudioSheet } from "@/components/pagesnav/DeskStudioSheet";
 import { HistoryPanel } from "@/components/history/HistoryPanel";
 import { PageChatPanel } from "@/components/chat/PageChatPanel";
 import { PersonalSpacePanel } from "@/components/personal/PersonalSpacePanel";
-import { IncomingDispatchBanner } from "@/components/dispatch/IncomingDispatchBanner";
 import { CarryOverBanner } from "@/components/table/CarryOverBanner";
 import { CarryOverDialog } from "@/components/table/CarryOverDialog";
 import { useCarryOver } from "@/hooks/useCarryOver";
-import { DISPATCH_ENABLED } from "@/config/features";
 import { useStudioMode, useStudioSaved } from "@/config/studio";
 import { toast } from "@/components/ui/sonner";
 import { RequestDeskViewButton } from "@/components/pagesnav/RequestDeskViewButton";
@@ -2682,14 +2680,6 @@ export default function DynamicTablePage() {
             </span>
           </span>
         </div>
-      )}
-
-      {DISPATCH_ENABLED && isOwnDesk && !chromeHidden && (
-        <IncomingDispatchBanner
-          workspaceId={page.workspaceId}
-          uid={permissions.uid}
-          page={page}
-        />
       )}
 
       {carry.eligible && !chromeHidden && carry.fromTab && carry.toTab && (

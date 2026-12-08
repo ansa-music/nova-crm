@@ -17,7 +17,6 @@ export const loadDesksPage = () => import("@/pages/DesksPage");
 export const loadMorePage = () => import("@/pages/MorePage");
 export const loadAnnouncementsPage = () => import("@/pages/AnnouncementsPage");
 export const loadGrokLimitPage = () => import("@/pages/GrokLimitPage");
-export const loadDispatchPage = () => import("@/pages/DispatchPage");
 export const loadTechniciansPage = () => import("@/pages/TechniciansPage");
 export const loadOrdersPage = () => import("@/pages/OrdersPage");
 export const loadOsDeskPage = () => import("@/pages/OsDeskPage");
@@ -55,7 +54,6 @@ const ROUTE_LOADERS: Record<string, () => Promise<unknown>> = {
   more: loadMorePage,
   announcements: loadAnnouncementsPage,
   "grok-limit": loadGrokLimitPage,
-  dispatch: loadDispatchPage,
   technicians: loadTechniciansPage,
   orders: loadOrdersPage,
   "os-desk": loadOsDeskPage,

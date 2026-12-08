@@ -21,7 +21,6 @@ export const STUDIO_BLOCKED_PATHS: readonly string[] = [
   "/os-desk",
   "/os-desks",
   "/os-dispatch",
-  "/dispatch",
   "/observers",
   "/team",
   "/abs",

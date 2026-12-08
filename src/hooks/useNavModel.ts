@@ -20,7 +20,6 @@ import {
   Megaphone,
   MessageCircle,
   MessageSquare,
-  PackageCheck,
   PenLine,
   Plus,
   RefreshCw,
@@ -45,7 +44,6 @@ import { usePeopleDesks } from "@/hooks/usePeopleDesks";
 import { useInboxSummary } from "@/hooks/useInboxSummary";
 import { useUserPageNav } from "@/hooks/useUserPageNav";
 import { useUiStore, type ThemeMode } from "@/store/uiStore";
-import { DISPATCH_ENABLED } from "@/config/features";
 import { hasFullAccess } from "@/utils/permissions";
 import { isWorkspaceAdmin } from "@/utils/adminAccess";
 import { displayNameOf, myDisplayName } from "@/utils/displayName";
@@ -79,7 +77,6 @@ const MORE_PAGE_PATHS = [
   "/team",
   "/users",
   "/announcements",
-  "/dispatch",
   "/settings",
 ];
 import { requestReloadEverywhere, updateHideAmounts } from "@/services/workspaceService";
@@ -238,14 +235,6 @@ function navGates(inp: NavInputs) {
   const { permissions, myDesk } = inp;
   const myMembership = inp.members.find((m) => m.uid === inp.uid);
   const showUsersNav = permissions.canManageUsers;
-  // Настоящая роль закрывает пункт сразу — Owner, смотрящий как Технарь,
-  // должен его потерять, поэтому проверяется и эффективная (permissions.role):
-  // то же правило, что держит сама DispatchPage.
-  const showDispatchNav =
-    DISPATCH_ENABLED &&
-    permissions.isResolved &&
-    (permissions.hasFullDeskAccess || permissions.role === "admin") &&
-    (hasFullAccess(permissions.role) || permissions.role === "admin");
   // У ОС стола нет — его дом «Технари». Тимлид ведёт людей, а не столы — его
   // дом «Пользователи». Обоим не показываем столовые секции. Со второй ролью
   // права складываются: без Грока и столов остаётся только чистый ОС, без
@@ -325,7 +314,6 @@ function navGates(inp: NavInputs) {
     isOs,
     isTeamlead,
     showUsersNav,
-    showDispatchNav,
     showDeskNav,
     showGrokNav,
     showTechniciansNav,
@@ -528,7 +516,6 @@ function buildDefaultSections(inp: NavInputs, g: NavGates, sig: NavSignals, desk
         // читает и скрытые пункты).
         { key: "messages", to: "/messages", label: "Сообщения", icon: MessageCircle, show: false },
         { key: "announcements", to: "/announcements", label: term("announcements", "one", site), icon: Megaphone },
-        { key: "dispatch", to: "/dispatch", label: "Выдача", icon: PackageCheck, show: g.showDispatchNav },
         { key: "settings", to: "/settings", label: "Настройки", icon: Settings },
       ],
     },

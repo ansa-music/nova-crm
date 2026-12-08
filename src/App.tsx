@@ -12,7 +12,6 @@ import { useWorkspaceListBootstrap } from "@/hooks/useWorkspace";
 import { useAppBootstrap } from "@/hooks/useAppBootstrap";
 import { wasGoogleRedirectPending } from "@/firebase/auth";
 import { joinPathAfterLogin, rememberCompanyIntentFromLocation, rememberJoinIntentFromPath } from "@/utils/joinIntent";
-import { DISPATCH_ENABLED } from "@/config/features";
 import { SiteStatusBanner } from "@/components/common/SiteStatusBanner";
 import { TableDiagPanel } from "@/components/table/TableDiagPanel";
 import { useBootstrapStore } from "@/store/bootstrapStore";
@@ -37,7 +36,6 @@ import {
   loadAnnouncementsPage,
   loadDashboardPage,
   loadDesksPage,
-  loadDispatchPage,
   loadMorePage,
   loadDynamicTablePage,
   loadGrokLimitPage,
@@ -71,7 +69,6 @@ const DesksPage = lazy(loadDesksPage);
 const MorePage = lazy(loadMorePage);
 const AnnouncementsPage = lazy(loadAnnouncementsPage);
 const GrokLimitPage = lazy(loadGrokLimitPage);
-const DispatchPage = lazy(loadDispatchPage);
 const TechniciansPage = lazy(loadTechniciansPage);
 const OrdersPage = lazy(loadOrdersPage);
 const OsDeskPage = lazy(loadOsDeskPage);
@@ -335,7 +332,7 @@ function AppShell() {
             <Route path="leads" element={<StudioGate><ModuleGate module="orders"><LeadBoardPage /></ModuleGate></StudioGate>} />
             <Route path="big-orders" element={<StudioGate><ModuleGate module="orders"><BigOrdersPage /></ModuleGate></StudioGate>} />
             <Route path="grok-limit/apps" element={<Navigate to="/grok-limit?s=higgsfield" replace />} />
-            <Route path="dispatch" element={DISPATCH_ENABLED ? <StudioGate><DispatchPage /></StudioGate> : <Navigate to="/" replace />} />
+            <Route path="dispatch" element={<Navigate to="/" replace />} />
             <Route path="chat" element={<ModuleGate module="chat"><WorkspaceChatPage /></ModuleGate>} />
             <Route path="messages" element={<ModuleGate module="chat"><MessagesPage /></ModuleGate>} />
             <Route path="messages/:peerUid" element={<ModuleGate module="chat"><MessagesPage /></ModuleGate>} />
