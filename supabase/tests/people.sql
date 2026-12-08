@@ -350,21 +350,32 @@ select tst.expect('…и никого не привязал', coalesce((select u
 select set_config('tst.tok4', tst.val('TL', format($q$select person_invite('W', %L) ->> 'token'$q$, tst.pid('Просрочка'))), false);
 select tst.expect('участник по ссылке не входит — 22023',
   tst.err('NEW1', format($q$select person_bind(%L)::text$q$, current_setting('tst.tok4'))), '22023|');
--- Бывший участник (документ снят), но всё ещё числится человеком.
+-- Убранного из команды возвращают: его человек (uid за удалённым участником) снова приглашается.
 update public.core_docs set deleted = true where workspace_id = 'W' and kind = 'member' and id = 'NEW1';
-select tst.expect('аккаунт уже человек — 22023 (hint — его id)',
-  tst.err('NEW1', format($q$select person_bind(%L)::text$q$, current_setting('tst.tok4'))), '22023|' || current_setting('tst.new'));
-update public.core_docs set deleted = false where workspace_id = 'W' and kind = 'member' and id = 'NEW1';
+select tst.expect('убранный: peek по старому токену — used больше не держит',
+  tst.val('X', format($q$select person_invite_peek(%L) ->> 'used'$q$, current_setting('tst.tok2'))), 'true');
+select set_config('tst.tokback', tst.val('TL', format($q$select person_invite('W', %L) ->> 'token'$q$, current_setting('tst.new'))), false);
+select tst.expect('убранного можно пригласить снова (токен выдан)', (length(current_setting('tst.tokback')) = 64)::text, 'true');
+select tst.expect('…и он возвращается в своего человека',
+  tst.val('NEW1', format($q$select (r ->> 'uid') || '|' || (r ->> 'memberRole') from person_bind(%L) r$q$, current_setting('tst.tokback'))), 'NEW1|manager');
+select tst.expect('…документ участника снова живой', (select (not deleted)::text from public.core_docs where workspace_id = 'W' and kind = 'member' and id = 'NEW1'), 'true');
+select tst.expect('живого участника по ссылке в его человека не вернуть — 22023',
+  tst.val('NEW1', format($q$select person_bind(%L)::text$q$, tst.val('TL', format($q$select person_invite('W', %L) ->> 'token'$q$, tst.pid('Просрочка'))))), 'error:22023');
+select tst.expect('пригласить живого — по-прежнему 22023', tst.val('TL', format($q$select person_invite('W', %L)::text$q$, current_setting('tst.new'))), 'error:22023');
 select tst.expect('…второй человек по-прежнему без аккаунта', coalesce((select uid from tst.per(tst.pid('Просрочка'))), '-'), '-');
+select set_config('tst.tok4', tst.val('TL', format($q$select person_invite('W', %L) ->> 'token'$q$, tst.pid('Просрочка'))), false);
 select tst.expect('…роль NEW1 не сменилась', (select d ->> 'role' from tst.mem('NEW1') d), 'manager');
 -- Человеку уже назначили аккаунт мимо этого токена (одобрили заявку) — токен «чужой».
 select tst.expect('ОС входит по этому токену', tst.val('NEW2', format($q$select person_bind(%L) ->> 'memberRole'$q$, current_setting('tst.tok4'))), 'os');
 select tst.expect('…ник ОС = id, копия прав видит его',
   (select (os_nick_value = tst.pid('Просрочка'))::text from public.rows_members where workspace_id = 'W' and uid = 'NEW2'), 'true');
 select set_config('tst.tok5', tst.val('TL', $q$select person_invite('W', 'opt_free') ->> 'token'$q$), false);
-update public.people set uid = 'ZZ' where workspace_id = 'W' and id = 'opt_free';
+-- Человек за ЖИВЫМ участником (T2): его токен «чужой».
+update public.people set uid = null where workspace_id = 'W' and id = 'p_T2';
+update public.people set uid = 'T2' where workspace_id = 'W' and id = 'opt_free';
 select tst.expect('токен человека, уже занятого другим аккаунтом, — 22023', tst.val('NEW3', format($q$select person_bind(%L)::text$q$, current_setting('tst.tok5'))), 'error:22023');
 update public.people set uid = null where workspace_id = 'W' and id = 'opt_free';
+update public.people set uid = 'T2' where workspace_id = 'W' and id = 'p_T2';
 -- Тимлид не выдаёт себе Технаря через своё же приглашение (ревью eed0d6a).
 select set_config('tst.selfp', tst.val('TL', $q$select person_create('W', 'Самтех', array['tech']) ->> 'id'$q$), false);
 select set_config('tst.selftok', tst.val('TL', format($q$select person_invite('W', %L) ->> 'token'$q$, current_setting('tst.selfp'))), false);
@@ -434,6 +445,31 @@ select tst.run('TL', $q$select person_create('W', 'Четвёртый', array['o
 select tst.expect('existing с правкой ролей: Технарь + ОС',
   tst.val('TL', format($q$select (r ->> 'memberRole') || '|' || (r ->> 'memberExtraRoles') from person_approve_join('W', 'J4', 'existing', %L, null, array['tech','os']) r$q$, tst.pid('Четвёртый'))),
   'manager|["os"]');
+
+-- Ник человека без аккаунта держит Owner — Тимлид не привязывает к нему заявку (ревью e2).
+insert into public.people (workspace_id, id, nick, nick_lower, roles) values ('W', 'opt_boss', 'Босс', 'босс', array['os']);
+update public.core_docs set data = data || '{"osNick":"Босс","osNickValue":"opt_boss"}' where workspace_id = 'W' and kind = 'member' and id = 'O';
+insert into public.core_docs (workspace_id, kind, parent_id, id, data) values
+  ('W', 'join', '', 'ALT', '{"uid":"ALT","email":"alt@x.io","name":"Альт","status":"pending","requestedNick":"x"}');
+select tst.expect('existing: Тимлид не привязывает к нику Owner', tst.val('TL', $q$select person_approve_join('W', 'ALT', 'existing', 'opt_boss', null, array['tech'])::text$q$), 'error:42501');
+select tst.expect('existing: и Owner не выдаёт чужой аккаунт под свой ник (другой вид тоже)',
+  tst.val('O', $q$select person_approve_join('W', 'ALT', 'existing', 'opt_boss', null, array['tech'])::text$q$), 'error:22023');
+select tst.expect('…ALT не участник, человек без аккаунта, роли прежние',
+  coalesce((select d ->> 'role' from tst.mem('ALT') d), '-') || '|' || (select coalesce(uid, '-') || '|' || array_to_string(roles, ',') from tst.per('opt_boss')), '-|-|os');
+update public.core_docs set data = data - 'osNick' - 'osNickValue' where workspace_id = 'W' and kind = 'member' and id = 'O';
+delete from public.people where workspace_id = 'W' and id = 'opt_boss';
+delete from public.core_docs where workspace_id = 'W' and kind = 'join' and id = 'ALT';
+-- Убранный заявитель возвращается: в своего человека (existing) или новым (new).
+update public.core_docs set deleted = true where workspace_id = 'W' and kind = 'member' and id = 'J3';
+update public.core_docs set data = data || '{"status":"pending"}' where workspace_id = 'W' and kind = 'join' and id = 'J3';
+select tst.expect('убранный J3 возвращается в своего человека (existing)',
+  tst.val('TL', format($q$select (r ->> 'uid') || '|' || (r ->> 'memberRole') from person_approve_join('W', 'J3', 'existing', %L) r$q$, tst.pid('Гость'))), 'J3|manager');
+update public.core_docs set deleted = true where workspace_id = 'W' and kind = 'member' and id = 'J3';
+update public.core_docs set data = data || '{"status":"pending"}' where workspace_id = 'W' and kind = 'join' and id = 'J3';
+select tst.expect('убранный J3 возвращается новым человеком (new)',
+  tst.val('O', $q$select (r ->> 'nick') || '|' || (r ->> 'uid') from person_approve_join('W', 'J3', 'new', null, 'Гость Новый', array['tech']) r$q$), 'Гость Новый|J3');
+select tst.expect('…прежний человек отпустил аккаунт', coalesce((select uid from tst.per(tst.pid('Гость'))), '-'), '-');
+select tst.expect('…у J3 один человек', (select count(*)::text from public.people where workspace_id = 'W' and uid = 'J3'), '1');
 
 -- =====================================================================
 -- И. Звонок из базы.

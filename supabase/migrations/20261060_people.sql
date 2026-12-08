@@ -258,6 +258,19 @@ end;
 $$;
 revoke all on function public.people_assert_person(text, text, text, text[]) from public, anon, authenticated;
 
+-- Аккаунт человека «живой» — за ним есть неудалённый документ участника.
+-- Убранного из команды (документа нет или он удалён) можно привязать заново:
+-- приглашением или одобрением заявки — то есть только решением руководства.
+create or replace function public.people_uid_live(p_ws text, p_uid text) returns boolean
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+  select p_uid is not null and exists (
+    select 1 from public.core_docs c
+    where c.workspace_id = p_ws and c.kind = 'member' and c.parent_id = '' and c.id = p_uid and not c.deleted)
+$$;
+revoke all on function public.people_uid_live(text, text) from public, anon, authenticated;
+
 -- Роли человека → роль и вторая роль участника («Вторая роль»: в extraRoles
 -- только manager / os). Роль руководства (owner, teamlead, leadplus, admin)
 -- не трогается — меняется только набор рабочих ролей. null — рабочей роли
@@ -349,6 +362,14 @@ begin
   else
     raise exception 'Участник не найден' using errcode = 'P0002';
   end if;
+  -- Ник человека (id или псевдоним) держит ДРУГОЙ живой участник — в любом
+  -- виде: такого человека этому аккаунту не выдать.
+  if exists (select 1 from public.core_docs c
+             where c.workspace_id = p_ws and c.kind = 'member' and c.parent_id = '' and not c.deleted and c.id <> p_uid
+               and ((c.data ->> 'osNickValue') = any (v_keys) or (c.data ->> 'techNickValue') = any (v_keys)
+                    or (c.data ->> 'otherNickValue') = any (v_keys))) then
+    raise exception 'Ник «%» закреплён за другим участником', per.nick using errcode = '22023';
+  end if;
   v_map := public.people_member_roles(per.roles, case when v_found then d ->> 'role' end);
   if v_map is null then
     raise exception 'Стажёр входит через раздел «Стажёры»: дайте человеку роль ОС, Технарь или Другое' using errcode = '22023';
@@ -437,15 +458,20 @@ begin
   if not found then
     raise exception 'Человек не найден' using errcode = 'P0002';
   end if;
-  if per.uid is not null then
+  if public.people_uid_live(p_ws, per.uid) and per.uid <> p_uid then
     raise exception 'Этот человек уже вошёл своим аккаунтом' using errcode = '22023';
   end if;
   if per.archived then
     raise exception 'Человек в архиве — сначала верните его' using errcode = '22023';
   end if;
-  select p.id into other_id from public.people p where p.workspace_id = p_ws and p.uid = p_uid;
+  select p.id into other_id from public.people p where p.workspace_id = p_ws and p.uid = p_uid and p.id <> p_id;
   if other_id is not null then
-    raise exception 'Этот аккаунт уже числится за другим человеком' using errcode = '22023', hint = other_id;
+    if public.people_uid_live(p_ws, p_uid) then
+      raise exception 'Этот аккаунт уже числится за другим человеком' using errcode = '22023', hint = other_id;
+    end if;
+    -- Аккаунт убрали из команды, а человек остался за ним: возвращаясь
+    -- (новым или другим человеком), аккаунт прежнего человека отпускает.
+    update public.people p set uid = null, updated_at = now_ms where p.workspace_id = p_ws and p.id = other_id;
   end if;
   if not exists (select 1 from public.core_docs c where c.workspace_id = p_ws and c.kind = 'member' and c.parent_id = '' and c.id = p_uid and not c.deleted)
      and not public.core_seat_free(p_ws) then
@@ -759,7 +785,7 @@ begin
     raise exception 'Человек не найден' using errcode = 'P0002';
   end if;
   perform public.people_assert_person(p_workspace, per.id, per.uid, per.aliases);
-  if per.uid is not null then
+  if public.people_uid_live(p_workspace, per.uid) then
     raise exception 'Этот человек уже вошёл своим аккаунтом' using errcode = '22023';
   end if;
   if per.archived then
@@ -796,7 +822,7 @@ begin
   select * into inv from public.people_invites i
   where i.workspace_id = p_workspace and i.person_id = per.id and i.used_at is null and i.expires_at >= public.people_ms()
   order by i.created_at desc limit 1;
-  if not found or per.uid is not null or per.archived then
+  if not found or public.people_uid_live(p_workspace, per.uid) or per.archived then
     return null;
   end if;
   return jsonb_build_object('token', inv.token, 'expiresAt', inv.expires_at);
@@ -827,7 +853,7 @@ begin
   return jsonb_build_object(
     'workspaceId', inv.workspace_id, 'personId', per.id, 'nick', per.nick, 'roles', to_jsonb(per.roles),
     'expired', inv.expires_at < public.people_ms() or per.archived,
-    'used', inv.used_at is not null or per.uid is not null,
+    'used', inv.used_at is not null or public.people_uid_live(inv.workspace_id, per.uid),
     'alreadyMember', exists (select 1 from public.core_docs c
                              where c.workspace_id = inv.workspace_id and c.kind = 'member' and c.parent_id = '' and c.id = me and not c.deleted));
 end;
@@ -926,7 +952,10 @@ begin
     if not found then
       raise exception 'Человек не найден' using errcode = 'P0002';
     end if;
-    if per.uid is not null then
+    -- Привязать к человеку — то же право, что менять его: и его аккаунт, и
+    -- участники, держащие его ник (например, Owner), должны быть «вашими».
+    perform public.people_assert_person(p_workspace, per.id, per.uid, per.aliases);
+    if public.people_uid_live(p_workspace, per.uid) then
       raise exception 'Этот человек уже вошёл своим аккаунтом' using errcode = '22023';
     end if;
     -- Роли можно поправить тут же.
