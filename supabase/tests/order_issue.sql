@@ -197,6 +197,51 @@ select tst.expect('переназначить после занятия слот
 select tst.expect('redraw после занятия слота — отказ',
   tst.jval('OS1', $q$select random_redraw('W', 's5', 'T1', 'Слот5', '[{"uid":"T2","name":"b","count":0}]', null, 'x')::text$q$), 'error:NV410');
 
+-- Строка-источник на СТОЛЕ ОС с order_id переназначению не мешает.
+select tst.run('OS1', $q$select order_write('W', 's6', 'create', '{"client":"Слот6"}'::jsonb)$q$);
+select tst.run('OS1', $q$select order_write('W', 's6', 'assign', '{"uid":"T1","name":"Тимур"}'::jsonb)$q$);
+insert into public.desk_rows (workspace_id, page_id, tab_id, id, cells, sort_order, created_at, updated_at, order_id)
+values ('W', 'osdesk_OS1', '', 'src6', '{"c":"Слот6"}'::jsonb, 1, 1, 1, 's6');
+select tst.expect('строка стола ОС не блокирует «Переназначить»',
+  tst.jval('TL', $q$select order_write('W', 's6', 'assign', '{"uid":"T2","name":"Толя","fromUid":"T1"}'::jsonb) ->> 'assignedUid'$q$), 'T2');
+select tst.expect('…и строка-источник ОС не тронута', (select coalesce(order_id, 'null') from public.desk_rows where id = 'src6'), 's6');
+
+-- Брошенная бронь (заезд оборвался > 2 мин назад) освобождается при переназначении.
+select tst.run('OS1', $q$select order_write('W', 's7', 'create', '{"client":"Слот7"}'::jsonb)$q$);
+select tst.run('OS1', $q$select order_write('W', 's7', 'assign', '{"uid":"T1","name":"Тимур"}'::jsonb)$q$);
+select tst.run('T1', $q$select order_take_slot('W', 'P1', 'month-2026-12', 's7')$q$);
+create temp table t7 as select page_id, tab_id, id from public.desk_rows where order_id = 's7';
+update public.desk_rows set updated_at = updated_at - 300000 where order_id = 's7';
+select tst.expect('просроченная бронь — «Переназначить» проходит',
+  tst.jval('TL', $q$select order_write('W', 's7', 'assign', '{"uid":"T2","name":"Толя","fromUid":"T1"}'::jsonb) ->> 'assignedUid'$q$), 'T2');
+select tst.expect('…и бронь снята со слота',
+  (select coalesce(d.order_id, 'null') from public.desk_rows d join t7 using (page_id, tab_id, id)), 'null');
+
+-- Отзыв снимает бронь сразу (даже свежую).
+select tst.run('OS1', $q$select order_write('W', 's8', 'create', '{"client":"Слот8"}'::jsonb)$q$);
+select tst.run('OS1', $q$select order_write('W', 's8', 'assign', '{"uid":"T1","name":"Тимур"}'::jsonb)$q$);
+select tst.run('T1', $q$select order_take_slot('W', 'P1', 'month-2026-12', 's8')$q$);
+select tst.expect('бронь есть', (select count(*)::text from public.desk_rows where order_id = 's8'), '1');
+select tst.run('OS1', $q$select order_write('W', 's8', 'unassign', '{}'::jsonb)$q$);
+select tst.expect('отзыв снял бронь пустого слота', (select count(*)::text from public.desk_rows where order_id = 's8'), '0');
+
+-- Заполненную строку отзыв не трогает.
+select tst.run('OS1', $q$select order_write('W', 's9', 'create', '{"client":"Слот9"}'::jsonb)$q$);
+select tst.run('OS1', $q$select order_write('W', 's9', 'assign', '{"uid":"T1","name":"Тимур"}'::jsonb)$q$);
+select tst.run('T1', $q$select order_take_slot('W', 'P1', 'month-2026-12', 's9')$q$);
+update public.desk_rows set cells = '{"c":"Слот9"}'::jsonb where order_id = 's9';
+select tst.run('OS1', $q$select order_write('W', 's9', 'cancel', '{}'::jsonb)$q$);
+select tst.expect('заполненная строка остаётся с меткой заказа', (select count(*)::text from public.desk_rows where order_id = 's9'), '1');
+
+-- Старая бронь заказа, который уже не ждёт стола, — свободный слот.
+insert into public.desk_rows (workspace_id, page_id, tab_id, id, cells, sort_order, created_at, updated_at, order_id)
+values ('W', 'P1', 'month-2026-12', 'ghost', '{}'::jsonb, -1000, 1, 1, 'ghost_order');
+select tst.run('OS1', $q$select order_write('W', 's10', 'create', '{"client":"Слот10"}'::jsonb)$q$);
+select tst.run('OS1', $q$select order_write('W', 's10', 'assign', '{"uid":"T1","name":"Тимур"}'::jsonb)$q$);
+select tst.expect('брошенная бронь чужого заказа занимается как пустой слот',
+  tst.jval('T1', $q$select order_take_slot('W', 'P1', 'month-2026-12', 's10') ->> 'rowId'$q$), 'ghost');
+select tst.expect('…и теперь помечена новым заказом', (select order_id from public.desk_rows where id = 'ghost'), 's10');
+
 -- ---------------------------------------------------------------------
 -- Г. Повторный накат.
 -- ---------------------------------------------------------------------

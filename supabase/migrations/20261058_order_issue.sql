@@ -75,14 +75,72 @@ end;
 $$;
 revoke all on function public.order_issue_refuse(public.work_orders) from public, anon, authenticated;
 
--- Технарь уже забирает заказ: в каком-то столе есть строка с этим order_id.
+-- Строка пустая по содержимому: ни ячейки с непробельным значением, ни
+-- визитки, ни вложений, и строка ничья (не строка-заказ ОС, не чья-то
+-- копия). order_id НЕ смотрит — это решают вызывающие.
+create or replace function public.order_row_empty(p_row public.desk_rows) returns boolean
+language sql immutable
+set search_path = public, pg_temp
+as $$
+  select p_row.os_uid is null
+    and p_row.src_row_id is null
+    and p_row.mirror_row_id is null
+    and (p_row.attachments is null or coalesce(jsonb_typeof(p_row.attachments), '') <> 'array'
+         or jsonb_array_length(p_row.attachments) = 0)
+    and not exists (
+      select 1 from jsonb_each(case when jsonb_typeof(p_row.extras) = 'object' then p_row.extras else '{}'::jsonb end) x
+      where jsonb_typeof(x.value) <> 'null'
+        and not (jsonb_typeof(x.value) = 'string' and (x.value #>> '{}') !~ '[^[:space:]]'))
+    and not exists (
+      select 1 from jsonb_each(case when jsonb_typeof(p_row.cells) = 'object' then p_row.cells else '{}'::jsonb end) c
+      where jsonb_typeof(c.value) <> 'null'
+        and not (jsonb_typeof(c.value) = 'string' and (c.value #>> '{}') !~ '[^[:space:]]'))
+$$;
+revoke all on function public.order_row_empty(public.desk_rows) from public, anon, authenticated;
+
+-- Сколько живёт «бронь» пустого слота (order_take_slot пометил, клиент ещё
+-- не вписал ячейки). Старше — заезд оборвался, слот можно освободить.
+create or replace function public.order_slot_hold_ms() returns bigint
+language sql immutable as $$ select 120000::bigint $$;
+revoke all on function public.order_slot_hold_ms() from public, anon, authenticated;
+
+-- Технарь уже забирает заказ: в СТОЛЕ ТЕХНАРЯ есть строка этого заказа —
+-- заполненная или свежая бронь. Строку-источник на столе ОС (sendOsRowToExchange
+-- ставит ей order_id) и строки-копии ОС (os_uid) не считаем: иначе заказ со
+-- стола ОС нельзя было бы переназначить никогда.
 create or replace function public.order_desk_row_exists(p_workspace text, p_order text) returns boolean
 language sql stable
 set search_path = public, pg_temp
 as $$
-  select exists (select 1 from public.desk_rows d where d.workspace_id = p_workspace and d.order_id = p_order)
+  select exists (
+    select 1 from public.desk_rows d
+    where d.workspace_id = p_workspace and d.order_id = p_order
+      and d.os_uid is null
+      and not exists (select 1 from public.rows_page_acl a
+                      where a.workspace_id = d.workspace_id and a.page_id = d.page_id and a.os_desk)
+      and (not public.order_row_empty(d)
+           or d.updated_at > (extract(epoch from clock_timestamp()) * 1000)::bigint - public.order_slot_hold_ms()))
 $$;
 revoke all on function public.order_desk_row_exists(text, text) from public, anon, authenticated;
+
+-- Снять бронь заказа с ПУСТЫХ слотов в столах технарей (заказ отозван,
+-- отменён, удалён или переназначен). p_stale_only — только просроченные
+-- брони (переназначение: свежая бронь значит «технарь вписывает прямо сейчас»).
+create or replace function public.order_release_slots(p_workspace text, p_order text, p_stale_only boolean)
+returns void
+language sql volatile
+set search_path = public, pg_temp
+as $$
+  update public.desk_rows d
+  set order_id = null, updated_at = (extract(epoch from clock_timestamp()) * 1000)::bigint
+  where d.workspace_id = p_workspace and d.order_id = p_order
+    and public.order_row_empty(d)
+    and not exists (select 1 from public.rows_page_acl a
+                    where a.workspace_id = d.workspace_id and a.page_id = d.page_id and a.os_desk)
+    and (not p_stale_only
+         or d.updated_at <= (extract(epoch from clock_timestamp()) * 1000)::bigint - public.order_slot_hold_ms())
+$$;
+revoke all on function public.order_release_slots(text, text, boolean) from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- Б. order_write — полная копия 20261044 + правка ветки assign (20261058).
@@ -238,6 +296,8 @@ begin
             and (p_args ->> 'fromUid') = r.assigned_uid then
         -- «Переназначить»: выдающий видел заказ выданным ИМЕННО этому
         -- человеку. Технарь уже начал забирать его в стол — поздно.
+        -- Брошенную бронь (заезд оборвался) сначала освобождаем.
+        perform public.order_release_slots(p_workspace, p_id, true);
         if public.order_desk_row_exists(p_workspace, p_id) then
           raise exception 'Заказ уже забирают в стол: %', coalesce(nullif(btrim(r.data ->> 'assignedName'), ''), r.assigned_uid)
             using errcode = 'NV410', hint = 'picking';
@@ -252,9 +312,11 @@ begin
         'assignedAt', v_now,
         'assignedBy', me);
     elsif p_op = 'unassign' then
+      perform public.order_release_slots(p_workspace, p_id, false);
       d := d || jsonb_build_object('status', 'open', 'assignedUid', null, 'assignedName', null,
         'assignedAt', null, 'assignedBy', null);
     elsif p_op = 'cancel' then
+      perform public.order_release_slots(p_workspace, p_id, false);
       if coalesce((p_args ->> 'cancelled')::boolean, true) then
         d := d || jsonb_build_object('status', 'cancelled', 'cancelledAt', v_now);
       else
@@ -262,6 +324,7 @@ begin
       end if;
       d := d || jsonb_build_object('assignedUid', null, 'assignedName', null, 'assignedAt', null, 'assignedBy', null);
     else
+      perform public.order_release_slots(p_workspace, p_id, false);
       update public.work_orders o set deleted = true, updated_at = v_now,
         data = d || jsonb_build_object('updatedAt', v_now)
       where o.workspace_id = p_workspace and o.id = p_id
@@ -397,6 +460,7 @@ begin
       if not (r.status = 'assigned' and r.assigned_uid = p_from_uid) then
         perform public.order_issue_refuse(r);
       end if;
+      perform public.order_release_slots(p_workspace, p_order_id, true);
       if public.order_desk_row_exists(p_workspace, p_order_id) then
         raise exception 'Заказ уже забирают в стол: %', coalesce(nullif(btrim(r.data ->> 'assignedName'), ''), r.assigned_uid)
           using errcode = 'NV410', hint = 'picking';
@@ -542,23 +606,17 @@ grant execute on function public.random_redraw(text, text, text, text, jsonb, nu
 -- (не строка-заказ ОС, не чья-то копия, без order_id). Строже — безопасно:
 -- в худшем случае заказ ляжет новой строкой в конец, а не в слот.
 create or replace function public.order_slot_blank(p_row public.desk_rows) returns boolean
-language sql immutable
+language sql stable
 set search_path = public, pg_temp
 as $$
-  select p_row.os_uid is null
-    and p_row.order_id is null
-    and p_row.src_row_id is null
-    and p_row.mirror_row_id is null
-    and (p_row.attachments is null or coalesce(jsonb_typeof(p_row.attachments), '') <> 'array'
-         or jsonb_array_length(p_row.attachments) = 0)
-    and not exists (
-      select 1 from jsonb_each(case when jsonb_typeof(p_row.extras) = 'object' then p_row.extras else '{}'::jsonb end) x
-      where jsonb_typeof(x.value) <> 'null'
-        and not (jsonb_typeof(x.value) = 'string' and (x.value #>> '{}') !~ '[^[:space:]]'))
-    and not exists (
-      select 1 from jsonb_each(case when jsonb_typeof(p_row.cells) = 'object' then p_row.cells else '{}'::jsonb end) c
-      where jsonb_typeof(c.value) <> 'null'
-        and not (jsonb_typeof(c.value) = 'string' and (c.value #>> '{}') !~ '[^[:space:]]'))
+  select public.order_row_empty(p_row)
+    and (p_row.order_id is null
+         -- Брошенная бронь чужого заказа: слот пустой, бронь просрочена, а
+         -- заказ уже не ждёт стола (отозван, отменён, удалён, не из таблицы).
+         or (p_row.updated_at <= (extract(epoch from clock_timestamp()) * 1000)::bigint - public.order_slot_hold_ms()
+             and not exists (select 1 from public.work_orders w
+                             where w.workspace_id = p_row.workspace_id and w.id = p_row.order_id
+                               and not w.deleted and w.status in ('assigned', 'taken'))))
 $$;
 revoke all on function public.order_slot_blank(public.desk_rows) from public, anon, authenticated;
 
