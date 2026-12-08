@@ -29,6 +29,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { RoleSwitcher } from "@/components/common/RoleSwitcher";
 import { NotificationBell } from "@/components/layout/NotificationBell";
+import { ThemeToggleButton } from "@/components/layout/ThemeToggleButton";
 import { CreatePageDialog } from "@/components/pagesnav/CreatePageDialogLazy";
 import { CreateWorkspaceDialog } from "@/components/layout/CreateWorkspaceDialogLazy";
 import { useAuth } from "@/hooks/useAuth";
@@ -547,6 +548,7 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
               {site.brand ? <BrandMark variant="mark" /> : "N"}
             </button>
             <NotificationBell className="h-10 w-10 rounded-lg" onOpenChange={onHoldChange(setBellOpen)} />
+            <ThemeToggleButton />
             {/* Значок установки приложения: во что сворачивается плашка над контентом. */}
             <InstallAppIcon />
           </div>
@@ -562,6 +564,7 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
             {!mobile && (
               <div className="flex shrink-0 items-center gap-0.5">
                 <InstallAppIcon />
+                <ThemeToggleButton className="h-9 w-9" />
                 <NotificationBell className="rounded-lg" onOpenChange={onHoldChange(setBellOpen)} />
               </div>
             )}

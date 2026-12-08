@@ -1,4 +1,4 @@
-import { ClipboardList, FileSpreadsheet, LayoutGrid, Table2, Users } from "lucide-react";
+import { ClipboardList, FileSpreadsheet, KeyRound, LayoutDashboard, LayoutGrid, Table2, Users } from "lucide-react";
 import { DESKS_ITEM_KEY, MORE_ITEM_KEY, isNavItemActive, pathMatches, pathOnly, type NavItem, type NavSection } from "@/config/nav";
 import { isHomeActive, type NavModel } from "@/hooks/useNavModel";
 import { isStudioBlockedPath } from "@/components/common/StudioGate";
@@ -18,6 +18,8 @@ import { isStudioBlockedPath } from "@/components/common/StudioGate";
 export const BETA_KEYS = {
   orders: "beta-orders",
   desk: "beta-desk",
+  desks: "beta-desks",
+  grok: "beta-grok",
   team: "beta-team",
   table: "beta-table",
   more: "beta-more",
@@ -31,6 +33,8 @@ export const BETA_KEYS = {
 export const BETA_NAV_COLORS: Record<string, string> = {
   [BETA_KEYS.orders]: "var(--beta-c-orders)",
   [BETA_KEYS.desk]: "var(--beta-c-desk)",
+  [BETA_KEYS.desks]: "var(--beta-c-desk)",
+  [BETA_KEYS.grok]: "var(--beta-c-more)",
   [BETA_KEYS.team]: "var(--beta-c-team)",
   [BETA_KEYS.table]: "var(--beta-c-table)",
   [BETA_KEYS.more]: "var(--beta-c-more)",
@@ -113,6 +117,18 @@ export function buildBetaNav(
       // Открытый из списка стол — тоже здесь.
       activeOn: (pathname) => pathMatches(pathname, desks.to) || pathname.startsWith("/page/"),
     });
+  }
+
+  // Быстрый доступ (просьба Nurba): «Столы ТЕХ/ОС» — если пункт не стал «Моим
+  // столом», и «Грок лимит» — если он у роли есть (ОС его не видит).
+  if (desks && !used.has(desks.key)) {
+    used.add(desks.key);
+    main.push({ ...desks, key: BETA_KEYS.desks, label: "Столы", icon: LayoutDashboard, children: undefined });
+  }
+  const grok = byKey.get("grok");
+  if (grok) {
+    used.add(grok.key);
+    main.push({ ...grok, key: BETA_KEYS.grok, label: "Грок", icon: KeyRound });
   }
 
   // Команда — первый доступный роли раздел, горит на любом из них.

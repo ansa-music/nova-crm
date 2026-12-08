@@ -69,8 +69,9 @@ function emit(): void {
   for (const l of listeners) l();
 }
 
+/** С 08.12.2026 новый вид — по умолчанию (просьба Nurba): выключен только у того, кто выключил сам. */
 export function isUiBeta(): boolean {
-  return read(BETA_KEY) === "1";
+  return read(BETA_KEY) !== "0";
 }
 
 export function setUiBeta(on: boolean): void {
@@ -110,7 +111,7 @@ function subscribe(cb: () => void): () => void {
 }
 
 export function useUiBeta(): boolean {
-  return useSyncExternalStore(subscribe, isUiBeta, () => false);
+  return useSyncExternalStore(subscribe, isUiBeta, () => true);
 }
 
 export function useUiTheme(): { theme: UiTheme; chosen: boolean } {

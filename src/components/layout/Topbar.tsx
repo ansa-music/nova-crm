@@ -7,6 +7,7 @@ import { InstallAppIcon } from "@/components/common/InstallApp";
 import { RoleSwitcher } from "@/components/common/RoleSwitcher";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { QuickAccess } from "@/components/layout/QuickAccess";
+import { ThemeToggleButton } from "@/components/layout/ThemeToggleButton";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { SignatureTopNav } from "@/components/layout/SignatureTopNav";
 import { useSignatureSkin } from "@/config/signatureNav";
@@ -53,6 +54,7 @@ export const Topbar = memo(function Topbar({ title }: { title?: string }) {
         </div>
         {/* Значок установки приложения — пока его можно поставить (сам решает, показываться ли). */}
         <InstallAppIcon className="h-11 w-11" />
+        <ThemeToggleButton className="h-11 w-11" />
         <Button
           type="button"
           variant="ghost"
@@ -112,6 +114,7 @@ export const Topbar = memo(function Topbar({ title }: { title?: string }) {
         </>
       )}
       <InstallAppIcon />
+      <ThemeToggleButton />
       <NotificationBell />
       <RoleSwitcher />
     </header>
