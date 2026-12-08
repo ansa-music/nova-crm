@@ -2250,3 +2250,13 @@ html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) [data-size].bg-prim
     animation: none;
   }
 }
+
+/* Бета, нижняя панель телефона: пунктов много и они листаются вбок, а «Ещё»
+   (всегда последний) прилипает справа и виден всегда. */
+html[data-ui-beta] nav > .nova-beta-tab:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: hsl(var(--background));
+  box-shadow: -8px 0 12px -8px rgb(0 0 0 / 0.35);
+}

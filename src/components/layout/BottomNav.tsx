@@ -55,7 +55,8 @@ function Tab({
 }) {
   const className = cn(
     "flex h-14 min-w-0 flex-col items-center justify-center gap-1 text-[11px] font-medium leading-none transition-colors duration-200",
-    color && "nova-beta-tab",
+    // Бета: пунктов бывает 8–9 — у каждого минимум 64 px, лишние листаются вбок.
+    color && "nova-beta-tab min-w-[64px] flex-1 shrink-0",
     active ? "text-primary" : alert ? "text-success" : "text-muted-foreground"
   );
   const body = (
@@ -161,10 +162,9 @@ export const BottomNav = memo(function BottomNav({
       <nav
         aria-label="Нижняя панель"
         className={cn(
-          "grid min-h-14 shrink-0 border-t border-border bg-background pb-[env(safe-area-inset-bottom)]",
+          "flex min-h-14 shrink-0 overflow-x-auto border-t border-border bg-background pb-[env(safe-area-inset-bottom)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
           hidden && "hidden"
         )}
-        style={{ gridTemplateColumns: `repeat(${betaMain.length}, minmax(0, 1fr))` }}
       >
         {betaMain.map((item) =>
           item.key === BETA_KEYS.more ? (

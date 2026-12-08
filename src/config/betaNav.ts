@@ -20,6 +20,8 @@ export const BETA_KEYS = {
   desk: "beta-desk",
   desks: "beta-desks",
   grok: "beta-grok",
+  osDesks: "beta-os-desks",
+  interns: "beta-interns",
   team: "beta-team",
   table: "beta-table",
   more: "beta-more",
@@ -35,13 +37,15 @@ export const BETA_NAV_COLORS: Record<string, string> = {
   [BETA_KEYS.desk]: "var(--beta-c-desk)",
   [BETA_KEYS.desks]: "var(--beta-c-desk)",
   [BETA_KEYS.grok]: "var(--beta-c-more)",
+  [BETA_KEYS.osDesks]: "var(--beta-c-orders)",
+  [BETA_KEYS.interns]: "var(--beta-c-table)",
   [BETA_KEYS.team]: "var(--beta-c-team)",
   [BETA_KEYS.table]: "var(--beta-c-table)",
   [BETA_KEYS.more]: "var(--beta-c-more)",
 };
 
 /** Разделы «Команды» (D2): ОС, технари, стажёры и списки людей — один пункт. */
-const TEAM_KEYS = ["team", "technicians", "os-desks", "users", "people", "interns"] as const;
+const TEAM_KEYS = ["team", "technicians", "users", "people"] as const;
 
 export interface BetaNav {
   /** Главные пункты по порядку (только те, что есть у роли). Последний — «Ещё». */
@@ -129,6 +133,18 @@ export function buildBetaNav(
   if (grok) {
     used.add(grok.key);
     main.push({ ...grok, key: BETA_KEYS.grok, label: "Грок", icon: KeyRound });
+  }
+
+  // «Столы ОС» и «Стажёры» — отдельными пунктами, у кого они есть (просьба Nurba).
+  const osDesksItem = byKey.get("os-desks");
+  if (osDesksItem && !used.has(osDesksItem.key)) {
+    used.add(osDesksItem.key);
+    main.push({ ...osDesksItem, key: BETA_KEYS.osDesks, label: "Столы ОС" });
+  }
+  const internsItem = byKey.get("interns");
+  if (internsItem) {
+    used.add(internsItem.key);
+    main.push({ ...internsItem, key: BETA_KEYS.interns, label: "Стажёры" });
   }
 
   // Команда — первый доступный роли раздел, горит на любом из них.
