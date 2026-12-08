@@ -20,6 +20,8 @@ import { refreshWorkspaceMembers } from "@/hooks/useWorkspace";
 import { useTenantInfo } from "@/hooks/useTenantInfo";
 import { assertSeatAvailable } from "@/utils/seats";
 import { studioSavedFor, useStudioMode } from "@/config/studio";
+import { usePeople } from "@/hooks/usePeople";
+import { ApprovePersonJoinDialog } from "@/components/people/ApprovePersonJoinDialog";
 import { roleLabel, type JoinRequest, type Role, type Workspace, type WorkspaceMember } from "@/types";
 
 /**
@@ -40,7 +42,38 @@ function grantStudioTelegram(workspaceId: string, uids: string[]): void {
  * поменять — и роль, и ник — и уже потом впустить. Участник, ник и статус
  * заявки пишутся одной транзакцией (`approveJoinRequest`).
  */
-export function ApproveJoinDialog({
+type ApproveJoinDialogProps = {
+  workspaceId: string;
+  workspace: Workspace | null | undefined;
+  request: JoinRequest;
+  members: WorkspaceMember[];
+  approverUid: string;
+  onClose: () => void;
+  onApproved: () => Promise<void> | void;
+};
+
+/**
+ * Этап E: когда `people` включена и заполнена — новое окно («Новый человек» /
+ * «Это уже есть в команде», `person_approve_join`). Иначе — прежнее окно с
+ * выбором роли и вида ника.
+ */
+export function ApproveJoinDialog(props: ApproveJoinDialogProps) {
+  const { enabled } = usePeople();
+  const studio = useStudioMode();
+  if (enabled && !studio) {
+    return (
+      <ApprovePersonJoinDialog
+        workspaceId={props.workspaceId}
+        request={props.request}
+        onClose={props.onClose}
+        onApproved={props.onApproved}
+      />
+    );
+  }
+  return <LegacyApproveJoinDialog {...props} />;
+}
+
+function LegacyApproveJoinDialog({
   workspaceId,
   workspace,
   request,

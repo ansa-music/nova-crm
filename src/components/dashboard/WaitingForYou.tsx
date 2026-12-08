@@ -13,6 +13,7 @@ import { fetchJoinRequests, rejectJoinRequest, subscribeJoinRequests } from "@/s
 import { resendInvite } from "@/services/memberService";
 import { roleLabel, type JoinRequest, type WorkspaceMember } from "@/types";
 import { timeAgo } from "@/utils/date";
+import { usePeople } from "@/hooks/usePeople";
 
 function normalizeEmail(email: string | undefined | null): string {
   return email?.trim().toLowerCase() ?? "";
@@ -23,6 +24,9 @@ export function WaitingForYou() {
   const { profile } = useAuth();
   const { activeWorkspaceId, activeWorkspace, members } = useWorkspace();
   const permissions = usePermissions();
+  // Этап E: настоящее имя и почту в новой системе видит только Owner.
+  const { enabled: peopleOn } = usePeople();
+  const showPrivate = !peopleOn || permissions.actsAsOwner;
   const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
   const [approveRequest, setApproveRequest] = useState<JoinRequest | null>(null);
 
@@ -138,8 +142,8 @@ export function WaitingForYou() {
                   className="h-8 w-8"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{request.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">{request.email}</p>
+                  <p className="truncate text-sm font-medium">{showPrivate ? request.name : `«${request.requestedNick?.trim() || "без ника"}»`}</p>
+                  {showPrivate && <p className="truncate text-xs text-muted-foreground">{request.email}</p>}
                   <p className="text-xs text-muted-foreground">
                     {request.requestedRole ? `${roleLabel(request.requestedRole)}` : "роль не выбрал"}
                     {request.requestedNick ? ` · ник «${request.requestedNick}»` : ""} · {timeAgo(request.requestedAt)}

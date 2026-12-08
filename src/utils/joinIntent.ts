@@ -20,6 +20,12 @@ export function rememberJoinIntent(workspaceId: string) {
 }
 
 export function rememberJoinIntentFromPath(pathname: string) {
+  // `/join/p/:token` — приглашение конкретного человека (этап E), не workspace «p».
+  const person = pathname.match(/^\/join\/p\/([^/]+)/);
+  if (person?.[1]) {
+    rememberPersonInvite(decodeURIComponent(person[1]));
+    return;
+  }
   const match = pathname.match(/^\/join\/([^/]+)/);
   if (match?.[1]) rememberJoinIntent(decodeURIComponent(match[1]));
 }
@@ -120,8 +126,59 @@ export function joinPathAfterLogin(from: string | undefined): string {
   const company = companyStartPath();
   if (company) return company;
   if (from && from.startsWith("/join/")) return from;
+  // Google-редирект теряет `from` — приглашение человека помним отдельно.
+  const personToken = getPersonInvite();
+  if (personToken) return `/join/p/${encodeURIComponent(personToken)}`;
   const stored = getJoinIntent();
   if (stored) return `/join/${stored}`;
   if (from && from !== "/login") return from;
   return "/";
+}
+
+/**
+ * Приглашение конкретного человека (`/join/p/:token`, этап E «Это вы?») —
+ * переживает вход через Google-редирект, как заявка в workspace.
+ */
+const PERSON_KEY = "nova-crm:person-invite";
+
+export function rememberPersonInvite(token: string) {
+  const value = token.trim();
+  if (!value) return;
+  try {
+    sessionStorage.setItem(PERSON_KEY, value);
+  } catch {
+    /* private mode */
+  }
+  try {
+    localStorage.setItem(PERSON_KEY, value);
+  } catch {
+    /* private mode */
+  }
+}
+
+export function getPersonInvite(): string | null {
+  try {
+    const session = sessionStorage.getItem(PERSON_KEY);
+    if (session) return session;
+  } catch {
+    /* ignore */
+  }
+  try {
+    return localStorage.getItem(PERSON_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function clearPersonInvite() {
+  try {
+    sessionStorage.removeItem(PERSON_KEY);
+  } catch {
+    /* ignore */
+  }
+  try {
+    localStorage.removeItem(PERSON_KEY);
+  } catch {
+    /* ignore */
+  }
 }

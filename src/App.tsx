@@ -92,6 +92,7 @@ const SchedulePage = lazy(loadSchedulePage);
 const WorkspaceChatPage = lazy(loadWorkspaceChatPage);
 const MessagesPage = lazy(loadMessagesPage);
 const JoinWorkspacePage = lazy(() => import("@/pages/JoinWorkspacePage"));
+const PersonInvitePage = lazy(() => import("@/pages/PersonInvitePage"));
 const StartCompanyPage = lazy(() => import("@/pages/StartCompanyPage"));
 const LandingPage = lazy(() => import("@/pages/LandingPage"));
 const PrivacyPage = lazy(() => import("@/pages/LegalPage").then((m) => ({ default: m.PrivacyPage })));
@@ -271,6 +272,15 @@ function AppShell() {
               <RedirectIfAuthed>
                 <LoginPage />
               </RedirectIfAuthed>
+            }
+          />
+          {/* Этап E: приглашение конкретного человека — «Это вы?». */}
+          <Route
+            path="/join/p/:token"
+            element={
+              <RequireAuth>
+                <PersonInvitePage />
+              </RequireAuth>
             }
           />
           <Route

@@ -45,6 +45,8 @@ import { PeriodsSettingsPanel } from "@/components/settings/PeriodsSettingsPanel
 import { CompanySettingsPanel } from "@/components/settings/CompanySettingsPanel";
 import { OrderSoundSettingsPanel } from "@/components/settings/OrderSoundSettingsPanel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PeopleMigrationCard } from "@/components/people/PeopleMigrationCard";
+import { usePeople } from "@/hooks/usePeople";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -193,6 +195,7 @@ export default function SettingsPage() {
   useEffect(() => setSettingsTab(tabParam), [tabParam]);
   const { profile } = useAuth();
   const permissions = usePermissions();
+  const peopleState = usePeople();
   // «NOVA Studio»: вкладок «Касса» и «Визитка» нет, а «Роли и доступ» — только
   // у того, кто ведёт людей: менеджера она вела в тупик («Пользователи» ему
   // закрыты, Тимлида в студии нет). Ссылка на скрытую вкладку (старая
@@ -601,6 +604,11 @@ export default function SettingsPage() {
               </CardDescription>
             </CardHeader>
           </Card>
+
+          {/* Этап E: перенос ников — только Owner и только когда SQL уже в базе. */}
+          {permissions.actsAsOwner && peopleState.available && activeWorkspace?.id && (
+            <PeopleMigrationCard workspaceId={activeWorkspace.id} peopleCount={peopleState.people.length} />
+          )}
         </TabsContent>
 
         {permissions.actsAsOwner && (

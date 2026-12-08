@@ -59,6 +59,7 @@ import { usePresenceMap } from "@/hooks/usePresenceMap";
 import { roleLabel, EXTRA_ROLES, memberHasRole, rolesOf, type JoinRequest, type PageIconName, type Role, type WorkspaceMember } from "@/types";
 import { confirmDialog } from "@/utils/appDialog";
 import { STUDIO_ASSIGNABLE_ROLES, useStudioMode } from "@/config/studio";
+import { usePeople } from "@/hooks/usePeople";
 
 /** Owner выдаёт и «Тимлид+»; Тимлиду этой роли в списке нет. */
 const LEADPLUS_ASSIGNABLE: Role[] = ["teamlead", "leadplus", "admin", "manager", "os", "viewer"];
@@ -82,6 +83,9 @@ export default function UsersPage() {
   const { profile } = useAuth();
   const { activeWorkspaceId, activeWorkspace, members, pages } = useWorkspace();
   const permissions = usePermissions();
+  // Этап E: настоящее имя и почту в новой системе видит только Owner.
+  const { enabled: peopleOn } = usePeople();
+  const showPrivate = !peopleOn || permissions.actsAsOwner;
   // «NOVA Studio» (только вид): выдаётся одна роль, второй роли нет, чипы — Owner и «Менеджер».
   const studio = useStudioMode();
   const [expandedUid, setExpandedUid] = useState<string | null>(null);
@@ -443,8 +447,8 @@ export default function UsersPage() {
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   <MemberAvatar id={request.uid} name={request.name} photoURL={request.photoURL} className="h-8 w-8 shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{request.name}</p>
-                    <p className="truncate text-xs text-muted-foreground">{request.email}</p>
+                    <p className="truncate text-sm font-medium">{showPrivate ? request.name : `«${request.requestedNick?.trim() || "без ника"}»`}</p>
+                    {showPrivate && <p className="truncate text-xs text-muted-foreground">{request.email}</p>}
                     <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
                       {request.requestedRole ? (
                         <span className="text-foreground">{roleLabel(request.requestedRole)}</span>
@@ -493,7 +497,7 @@ export default function UsersPage() {
                 />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{displayNameOf(member)}</p>
-                  <p className="truncate text-xs text-muted-foreground">{member.email}</p>
+                  {showPrivate && <p className="truncate text-xs text-muted-foreground">{member.email}</p>}
                 </div>
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {timeAgo(member.lastActiveAt || member.joinedAt || member.invitedAt)}
@@ -596,7 +600,7 @@ export default function UsersPage() {
                     {member.uid === profile?.uid && <span className="ml-1.5 text-xs text-muted-foreground">(вы)</span>}
                     {noDesk && <span className="ml-1.5 text-xs text-muted-foreground">стола нет</span>}
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">{member.email}</p>
+                  {showPrivate && <p className="truncate text-xs text-muted-foreground">{member.email}</p>}
                   {(extraRoles.length > 0 || (canEditExtraRoles && addableRoles.length > 0)) && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-1">
                       {extraRoles.map((role) => (
@@ -653,7 +657,8 @@ export default function UsersPage() {
                       Свои роли и ник меняет Owner или другой Тимлид
                     </p>
                   )}
-                  {nickKinds.length > 0 && (
+                  {/* Этап E: ники ведутся в карточке человека на «Команде», чипов трёх видов нет. */}
+                  {!peopleOn && nickKinds.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-1">
                       {nickKinds.map((kind) => (
                         <MemberNickChip

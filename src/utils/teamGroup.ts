@@ -1,5 +1,6 @@
 import type { NickKind } from "@/services/memberService";
 import { memberHasRole, type Role, type WorkspaceMember } from "@/types";
+import { personNickFor } from "@/utils/peopleCache";
 
 /**
  * Раздел «Команды», в котором стоит человек. Ровно один: у кого роль
@@ -136,6 +137,11 @@ export type NickHolder = {
   /** Ник ОС (подпись варианта «Ответственный»); в счёт только при `osNickValue`. */
   osNick?: string;
   osNickValue?: string;
+  /** Значения ников технаря и «Другие» — по ним человек ищется в `people` (этап E). */
+  techNickValue?: string;
+  otherNickValue?: string;
+  /** Аккаунт — первый ключ поиска человека в `people` (этап E). */
+  uid?: string | null;
   role?: Role;
   extraRoles?: readonly Role[] | null;
 };
@@ -156,6 +162,10 @@ export type NickHolder = {
  * `osNickValue`, чтобы откреплённый ник не всплывал подписью.
  */
 export function workNickOf(entity: NickHolder | null | undefined): string {
+  // Этап E: один ник на человека. Есть `people` и человек нашёлся (по uid,
+  // по id или по прежнему псевдониму) — его ник, и всё. Нет — прежняя логика.
+  const personNick = personNickFor(entity);
+  if (personNick) return personNick;
   const tech = entity?.techNick?.trim() || "";
   const other = entity?.otherNick?.trim() || "";
   const os = entity?.osNickValue ? entity.osNick?.trim() || "" : "";

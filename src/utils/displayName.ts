@@ -49,6 +49,9 @@ export function myDisplayName(
     me
       ? {
           ...profile,
+          uid: profile?.uid ?? me.uid,
+          techNickValue: me.techNickValue,
+          otherNickValue: me.otherNickValue,
           techNick: me.techNick,
           otherNick: me.otherNick,
           osNick: me.osNick,

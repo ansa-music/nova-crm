@@ -35,6 +35,9 @@ import {
   type TeamGroup,
 } from "@/utils/teamGroup";
 import { useTerms } from "@/config/siteTerms";
+import { usePeople } from "@/hooks/usePeople";
+import { PeopleTeamView } from "@/components/people/PeopleTeamView";
+import { PeopleMigrationCard } from "@/components/people/PeopleMigrationCard";
 import { rolesLabel, type WorkspaceMember } from "@/types";
 
 const GROUP_TEXT: Record<TeamGroup, { description: string; empty: string }> = {
@@ -62,8 +65,21 @@ const GROUP_TEXT: Record<TeamGroup, { description: string; empty: string }> = {
  * «Пользователях»; Nurba попросил отдельную страницу и раздел «Другие».
  * Открывают Owner и Тимлид (`canManageUsers`), правила держат то же самое.
  */
+/**
+ * Этап E: когда `people` включена и заполнена — новая «Команда» (один ник на
+ * человека, карточка человека). Иначе — прежняя страница со списками ников,
+ * а Owner, у которого система уже есть в базе, но пуста, видит перенос.
+ */
 export default function TeamPage() {
+  const { enabled } = usePeople();
+  const permissions = usePermissions();
+  if (enabled && permissions.isResolved && permissions.canManageUsers) return <PeopleTeamView />;
+  return <LegacyTeamPage />;
+}
+
+function LegacyTeamPage() {
   const t = useTerms();
+  const peopleState = usePeople();
   const { profile } = useAuth();
   const { activeWorkspaceId, activeWorkspace, members } = useWorkspace();
   const permissions = usePermissions();
@@ -171,6 +187,9 @@ export default function TeamPage() {
       </div>
 
       <div className="flex flex-col gap-4">
+        {viewerIsOwner && peopleState.available && peopleState.people.length === 0 && (
+          <PeopleMigrationCard workspaceId={activeWorkspaceId} peopleCount={0} />
+        )}
         <Card>
           <CardHeader>
             <CardTitle className="flex flex-wrap items-center gap-2">

@@ -38,6 +38,7 @@ import { NavModelProvider } from "@/hooks/useNavModel";
 import { useWorkspaceStore } from "@/store/workspaceStore";
 import { useAppBootstrap } from "@/hooks/useAppBootstrap";
 import { usePresenceHeartbeat } from "@/hooks/usePresenceHeartbeat";
+import { usePeopleSync } from "@/hooks/usePeople";
 import { useOpenApprovedDesk } from "@/hooks/useOpenApprovedDesk";
 import { useMonthTabAutopilot } from "@/hooks/useMonthTabAutopilot";
 import { useWeekTemplateAutopilot } from "@/hooks/useWeekTemplateAutopilot";
@@ -68,7 +69,7 @@ import { useUiStore } from "@/store/uiStore";
 import { SkinPromoBanner } from "@/components/layout/SkinPromoBanner";
 import { MiniGameHost } from "@/components/common/MiniGameHost";
 import { isWorkspaceAdmin } from "@/utils/adminAccess";
-import { companyStartPath, FALLBACK_JOIN_WORKSPACE_ID, getJoinIntent } from "@/utils/joinIntent";
+import { companyStartPath, FALLBACK_JOIN_WORKSPACE_ID, getJoinIntent, getPersonInvite } from "@/utils/joinIntent";
 import { isInternDevice } from "@/utils/internDevice";
 
 
@@ -79,6 +80,9 @@ function NoWorkspaceJoinRedirect() {
   // На этом устройстве входил стажёр (не участник компании) — в его кабинет,
   // а не заявкой в компанию.
   if (isInternDevice()) return <Navigate to="/intern" replace />;
+  // Пришёл по ссылке «Это вы?» (этап E) — туда, а не заявкой.
+  const personToken = getPersonInvite();
+  if (personToken) return <Navigate to={`/join/p/${encodeURIComponent(personToken)}`} replace />;
   const id = getJoinIntent() || FALLBACK_JOIN_WORKSPACE_ID;
   return <Navigate to={`/join/${id}`} replace />;
 }
@@ -93,6 +97,8 @@ export function AppLayout() {
   // Копия прав в Supabase — пока строки живут там (Owner/Тимлид; ответственный — свой стол).
   useRowAclSync();
   usePresenceHeartbeat();
+  // Этап E: люди workspace (`people`) — один слушатель на приложение, кэш подписей.
+  usePeopleSync();
   useOpenApprovedDesk();
   useMonthTabAutopilot();
   useWeekTemplateAutopilot();
