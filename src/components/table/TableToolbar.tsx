@@ -275,7 +275,7 @@ export function TableToolbar({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Поиск  Ctrl+F"
-            className="h-9 rounded-md border-border bg-transparent pl-8 pr-8 text-[12.5px] sm:h-8"
+            className="table-search-input h-9 rounded-md border-border bg-transparent pl-8 pr-8 text-[12.5px] sm:h-8"
             autoFocus={searchOpen && !searchQuery}
             onFocus={() => setSearchOpen(true)}
             onBlur={() => {
@@ -525,7 +525,7 @@ export function TableToolbar({
           сегмент видов нужен под пальцем (кнопки 40×36, были 34×28), на десктопе
           он в «⋯». Активный вид — акцентной подложкой, а не variant="secondary":
           тот теперь bg-muted и на чёрном почти не отличим от ghost. */}
-      <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-border p-0.5 sm:hidden">
+      <div className="table-view-seg flex shrink-0 items-center gap-0.5 rounded-md border border-border p-0.5 sm:hidden">
         <Button
           variant="ghost"
           size="sm"

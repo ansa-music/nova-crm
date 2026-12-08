@@ -45,7 +45,8 @@ export function StatusBadge({ value, options, className, showTick, variant = "pi
     const done = muteDone && isDoneStatusLabel(option.label);
     return (
       <span
-        className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5 truncate text-[12.5px]", done && "text-muted-foreground", className)}
+        className={cn("status-plain inline-flex min-w-0 max-w-full items-center gap-1.5 truncate text-[12.5px]", done && "text-muted-foreground", className)}
+        data-done={done ? "" : undefined}
         style={done ? undefined : { color: `hsl(${option.color})` }}
       >
         <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: `hsl(${option.color})` }} aria-hidden />

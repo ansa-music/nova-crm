@@ -1,0 +1,88 @@
+import { useSyncExternalStore } from "react";
+import { CheckCircle2, Clock3, Hourglass, Wallet } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type { DeskSummary } from "@/types/deskSummary";
+import { AMOUNTS_HIDDEN, formatCount, formatNumber } from "@/utils/format";
+
+/** Тот же стор, что у DeskSummaryInline в DynamicTablePage. */
+interface SummarySource {
+  get: () => DeskSummary | null;
+  subscribe: (listener: () => void) => () => void;
+}
+
+interface Metric {
+  key: string;
+  label: string;
+  value: number;
+  sub: string | null;
+  tone: "total" | "done" | "work" | "wait";
+  icon: LucideIcon;
+  /** Доля от «Общего» 0..1 — тонкая полоска внизу карточки. */
+  share: number | null;
+}
+
+function shareOf(part: number, total: number): number | null {
+  if (!(total > 0)) return null;
+  return Math.max(0, Math.min(1, part / total));
+}
+
+function percent(share: number | null): string | null {
+  return share === null ? null : `${Math.round(share * 100)}%`;
+}
+
+/**
+ * «Новый вид (бета)» стола: итоги по видимым строкам крупными карточками —
+ * «Общий · Готово · В работе · Ждём». Числа те же, что у DeskSummaryInline
+ * (их считает DataTable — types/deskSummary.ts), подписка на тот же стор:
+ * правка в таблице перерисовывает только этот блок. Без денежного столбца или
+ * при «Скрыть суммы» блока нет; без статуса — только «Общий».
+ */
+export function DeskBetaMetrics({ store }: { store: SummarySource }) {
+  const summary = useSyncExternalStore(store.subscribe, store.get, store.get);
+  if (!summary?.hasCurrency || AMOUNTS_HIDDEN) return null;
+
+  const metrics: Metric[] = [
+    {
+      key: "total",
+      label: "Общий",
+      value: summary.total,
+      sub: formatCount(summary.rowCount, ["заказ", "заказа", "заказов"]),
+      tone: "total",
+      icon: Wallet,
+      share: null,
+    },
+  ];
+  if (summary.hasStatus) {
+    const done = shareOf(summary.done, summary.total);
+    const work = shareOf(summary.inProgress, summary.total);
+    const wait = shareOf(summary.waiting, summary.total);
+    metrics.push(
+      { key: "done", label: "Готово", value: summary.done, sub: percent(done), tone: "done", icon: CheckCircle2, share: done },
+      { key: "work", label: "В работе", value: summary.inProgress, sub: percent(work), tone: "work", icon: Clock3, share: work },
+      { key: "wait", label: "Ждём", value: summary.waiting, sub: percent(wait), tone: "wait", icon: Hourglass, share: wait },
+    );
+  }
+
+  return (
+    <section className="desk-beta-metrics" aria-label="Итоги по видимым строкам">
+      {metrics.map((m) => {
+        const Icon = m.icon;
+        return (
+          <div key={m.key} className="desk-beta-metric" data-tone={m.tone} data-zero={m.value === 0 ? "" : undefined}>
+            <span className="desk-beta-metric-label">
+              <Icon className="desk-beta-metric-ico" aria-hidden />
+              {m.label}
+            </span>
+            <b className="desk-beta-metric-value">{formatNumber(m.value)}</b>
+            {m.sub ? <span className="desk-beta-metric-sub">{m.sub}</span> : null}
+            {m.share !== null ? (
+              <span className="desk-beta-metric-meter" aria-hidden>
+                <i style={{ width: `${Math.round(m.share * 100)}%` }} />
+              </span>
+            ) : null}
+          </div>
+        );
+      })}
+    </section>
+  );
+}

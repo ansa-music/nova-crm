@@ -1,0 +1,433 @@
+/*
+  Стол технаря/ОС — «Новый вид (бета)» (прототип, раздел «Мой стол»).
+  Класс .desk-beta ставит DynamicTablePage на корень страницы ТОЛЬКО при
+  useUiBeta(), и каждое правило ниже начинается с html[data-ui-beta] — без беты
+  ни одно не действует. «Космос» (data-site-fx) исключён, как и в index.css.
+
+  Сама таблица (ячейки, липкие столбцы, z-index, высоты строк, ширины) здесь
+  НЕ трогается: только шапка, карточки итогов, тулбар, полоса итогов (без её
+  высоты: от --table-totals-h считает панель выделения), карточки строк и
+  статус в ячейке. Свойство display у элементов с адаптивными утилитами
+  (max-sm:hidden, xl:hidden…) не задаётся: наш селектор сильнее и перебил бы их.
+*/
+
+/* ───────── Шапка-герой ───────── */
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-head {
+  align-items: center;
+}
+@media (min-width: 640px) {
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-head {
+    padding-top: 14px;
+    padding-bottom: 8px;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-title {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-eyebrow {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: hsl(var(--muted-foreground));
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-title h1 {
+  font-size: 26px;
+  line-height: 1.05;
+}
+
+/* Сегмент месяцев: активный месяц — акцентом. */
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-header-tabs .rounded-lg.border > .bg-muted {
+  color: hsl(var(--primary));
+  background-color: hsl(var(--primary) / 0.12);
+}
+
+/* ───────── Итоги карточками ───────── */
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 2px 16px 12px;
+}
+@media (min-width: 640px) {
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric {
+  --m: hsl(var(--primary));
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 14px 12px;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-radius: 12px;
+  background: hsl(var(--card));
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="done"] {
+  --m: hsl(var(--success));
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="work"] {
+  --m: var(--beta-c-desk, hsl(217 73% 67%));
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="wait"] {
+  --m: hsl(var(--warning));
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--m);
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-value {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: hsl(var(--foreground));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric:not([data-tone="total"]) .desk-beta-metric-value {
+  color: var(--m);
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-zero] .desk-beta-metric-value {
+  color: hsl(var(--muted-foreground));
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-sub {
+  font-size: 11.5px;
+  color: hsl(var(--muted-foreground));
+  font-variant-numeric: tabular-nums;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-meter {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: hsl(var(--muted));
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-meter i {
+  display: block;
+  height: 100%;
+  background: var(--m);
+  transition: width 0.3s;
+}
+
+/* Карточки итогов на экране — в полосе итогов «Готово / В работе / Ждём» не
+   повторяем (без карточек, например на весь экран, они там снова есть). */
+html[data-ui-beta]:not([data-site-fx]) .desk-beta:has(.desk-beta-metrics) .table-totals-status {
+  display: none;
+}
+
+/* Телефон: карточки в одну строку, лишнее — прокруткой внутри строки
+   (страница вбок не едет). Подписи под числом нет — место у списка. */
+@media (max-width: 639px) {
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics {
+    display: flex;
+    gap: 8px;
+    padding: 2px 12px 8px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics::-webkit-scrollbar {
+    display: none;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric {
+    flex: 1 0 auto;
+    min-width: 104px;
+    gap: 2px;
+    padding: 7px 10px 9px;
+    border-radius: 10px;
+    scroll-snap-align: start;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-label {
+    font-size: 10.5px;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-ico {
+    width: 12px;
+    height: 12px;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-value {
+    font-size: 16px;
+    overflow: visible;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-sub {
+    display: none;
+  }
+}
+
+/* ───────── Тулбар ───────── */
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .table-chip {
+  border-radius: 8px;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .table-search-input {
+  border-radius: 8px;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .table-view-seg {
+  border-radius: 10px;
+  background: hsl(var(--muted));
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .table-view-seg > button {
+  border-radius: 7px;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .table-view-seg > button[aria-pressed="true"] {
+  background: hsl(var(--card));
+  box-shadow: 0 0 0 1px hsl(var(--border));
+}
+
+/* ───────── Статус в ячейке: мягкая пилюля вместо «● Слово» ───────── */
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .status-plain {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  line-height: 1.45;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .status-plain[data-done] {
+  background: hsl(var(--muted));
+}
+
+/* ───────── Карточки строк (вид «Карточки», телефон) ───────── */
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .card-list-item:not([data-card-footer]) {
+  border-radius: 12px;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .card-list-item[data-card-footer] {
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .card-list-title {
+  font-weight: 600;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .card-list-amount {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 15px;
+  font-weight: 500;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .card-list-meta {
+  margin-top: 8px;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .card-list-grid {
+  gap: 8px;
+}
+
+/* ═════════════ «Живая»: ярче — градиенты, цветные тени, скругления ═════════════ */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-eyebrow {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--beta-accent-ink, hsl(var(--primary)));
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-title h1 {
+  font-size: 28px;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-header-tabs > div > div.rounded-lg.border {
+  border-radius: 14px;
+  background: hsl(var(--muted));
+  padding: 3px;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-header-tabs .rounded-lg.border > button {
+  border-radius: 11px;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-header-tabs .rounded-lg.border > .bg-muted {
+  color: hsl(var(--foreground));
+  background: hsl(var(--card));
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+  font-weight: 600;
+}
+
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric {
+  border-radius: 18px;
+  border-color: color-mix(in srgb, var(--m) 22%, hsl(var(--border)));
+  background: linear-gradient(150deg, color-mix(in srgb, var(--m) 13%, hsl(var(--card))), hsl(var(--card)) 62%);
+  box-shadow: 0 10px 24px -18px color-mix(in srgb, var(--m) 85%, transparent);
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric-ico {
+  width: 22px;
+  height: 22px;
+  padding: 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--m) 16%, transparent);
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric-value {
+  font-family: Onest, Inter, system-ui, sans-serif;
+  font-size: 25px;
+  font-weight: 700;
+}
+/* «Общий» — главная карточка: заливка акцентом, как главная кнопка. */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="total"] {
+  border-color: transparent;
+  color: hsl(var(--primary-foreground));
+  background: linear-gradient(135deg, hsl(var(--primary)), color-mix(in srgb, hsl(var(--primary)) 72%, var(--beta-c-more, hsl(22 79% 49%))));
+  box-shadow: 0 12px 26px -14px color-mix(in srgb, hsl(var(--primary)) 90%, transparent);
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="total"] .desk-beta-metric-label,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="total"] .desk-beta-metric-sub,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="total"] .desk-beta-metric-value,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="total"] .desk-beta-metric-ico {
+  color: inherit;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="total"] .desk-beta-metric-label,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="total"] .desk-beta-metric-sub {
+  opacity: 0.85;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="total"] .desk-beta-metric-ico {
+  background: rgb(255 255 255 / 0.2);
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric-meter {
+  left: 14px;
+  right: 14px;
+  bottom: 8px;
+  height: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric:has(.desk-beta-metric-meter) {
+  padding-bottom: 18px;
+}
+@media (max-width: 639px) {
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric {
+    border-radius: 14px;
+  }
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric-value {
+    font-size: 17px;
+  }
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric-ico {
+    width: 18px;
+    height: 18px;
+    padding: 3px;
+    border-radius: 6px;
+  }
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric-meter {
+    left: 10px;
+    right: 10px;
+    bottom: 6px;
+    height: 3px;
+  }
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric:has(.desk-beta-metric-meter) {
+    padding-bottom: 14px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric {
+    animation: desk-beta-in 0.25s ease-out both;
+  }
+}
+@keyframes desk-beta-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* Тулбар «Живой»: чипы-пилюли, активный — тёмной заливкой (прототип). */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-chip {
+  border-radius: 999px;
+  padding-left: 12px;
+  padding-right: 12px;
+  font-weight: 600;
+  background: hsl(var(--card));
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-chip.text-primary {
+  border-color: hsl(var(--foreground));
+  background: hsl(var(--foreground));
+  color: hsl(var(--background));
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-search-input {
+  border-radius: 999px;
+  background: hsl(var(--card));
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-search-input:focus {
+  box-shadow: 0 0 0 3px var(--beta-accent-soft, hsl(var(--primary) / 0.18));
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-view-seg {
+  border-radius: 14px;
+  padding: 3px;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-view-seg > button {
+  border-radius: 11px;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-view-seg > button[aria-pressed="true"] {
+  color: hsl(var(--primary));
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+}
+
+/* Полоса итогов «Живой»: числа — гротеском, жирнее (высоту не трогаем). */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-totals-bar {
+  background: hsl(var(--card));
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-totals-sum {
+  font-family: Onest, Inter, system-ui, sans-serif;
+  font-weight: 700;
+}
+
+/* Статус «Живой» — насыщеннее и жирнее. */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .status-plain {
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .status-plain[data-done] {
+  background: hsl(var(--muted));
+}
+
+/* Карточки строк «Живой»: 16 px, мягкая тень, сумма крупнее. */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .card-list-item:not([data-card-footer]) {
+  border-radius: 16px;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .card-list-item[data-card-footer] {
+  border-top-left-radius: 16px;
+  border-top-right-radius: 16px;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .card-list-grid > .card-list-item {
+  box-shadow: var(--beta-shadow-soft, none);
+  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .card-list-grid > .card-list-item:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px -16px hsl(var(--primary) / 0.7);
+  }
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .card-list-title {
+  font-weight: 700;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .card-list-amount {
+  font-family: Onest, Inter, system-ui, sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .card-list-grid {
+  gap: 10px;
+}
+
+/* Плавающая «+ Заказ» на телефоне «Живой» — градиент и цветная тень. */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-fab {
+  background-image: linear-gradient(135deg, hsl(var(--primary)), color-mix(in srgb, hsl(var(--primary)) 72%, var(--beta-c-more, hsl(22 79% 49%))));
+  box-shadow: 0 10px 24px -10px color-mix(in srgb, hsl(var(--primary)) 85%, transparent);
+}

@@ -5106,7 +5106,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
                   кнопку «Статистика»), а уже этих чисел там нет — дублируем
                   их здесь компактно, из той же сводки. */}
               {grandTotals && deskSummary.hasStatus && (
-                <span className="flex items-baseline gap-x-4 whitespace-nowrap xl:hidden">
+                <span className="table-totals-status flex items-baseline gap-x-4 whitespace-nowrap xl:hidden">
                   <span className="flex items-baseline gap-1.5">
                     Готово <span className="table-totals-sum text-success">{maskAmount(formatNumber(deskSummary.done))}</span>
                   </span>

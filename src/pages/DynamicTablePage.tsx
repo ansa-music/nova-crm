@@ -178,6 +178,9 @@ import { isMonthlyDesk } from "@/services/monthTabService";
 import type { PageRow, PaymentMethod, SubPage, WorkspacePage } from "@/types";
 import type { DeskSummary, DeskTableActions } from "@/types/deskSummary";
 import { AMOUNTS_HIDDEN, formatNumber } from "@/utils/format";
+import { useUiBeta } from "@/config/uiBeta";
+import { DeskBetaMetrics } from "@/components/table/beta/DeskBetaMetrics";
+import "@/components/table/beta/deskBeta.css";
 import { PaymentChip } from "@/components/cashbox/PaymentChip";
 import {
   OsDatesCell,
@@ -414,6 +417,9 @@ export default function DynamicTablePage() {
   // Сводка и действия стола — их считает DataTable (у него отфильтрованные
   // строки и статусы), шапка только рисует. См. types/deskSummary.ts.
   const [summaryStore] = useState(createDeskSummaryStore);
+  // «Новый вид (бета)»: только оформление шапки и итогов (классы desk-beta-*,
+  // стили — deskBeta.css под html[data-ui-beta]). Логика стола та же.
+  const beta = useUiBeta();
   const [actions, setActions] = useState<DeskTableActions | null>(null);
   const [activeSubPageId, setActiveSubPageId] = useState<string | null>(null);
   // Пока грузится другой стол или вкладка, DataTable ещё не смонтирован и
@@ -2221,7 +2227,7 @@ export default function DynamicTablePage() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+    <div className={cn("flex h-full min-h-0 flex-col overflow-hidden", beta && "desk-beta")}>
       {runsOsDispatch ? (
         <OsExchangePicker
           order={pickOrder}
@@ -2328,6 +2334,7 @@ export default function DynamicTablePage() {
           // уходили второй строкой, а «+ Заказ» стоял наверху, куда не достать
           // большим пальцем; теперь он плавающей кнопкой над списком.
           "page-header flex-wrap gap-x-4 gap-y-2 border-transparent bg-transparent py-2.5 max-sm:flex-nowrap max-sm:gap-x-2 max-sm:py-1.5 sm:flex-nowrap",
+          beta && "desk-beta-head",
           chromeHidden && "hidden",
         )}
       >
@@ -2353,9 +2360,25 @@ export default function DynamicTablePage() {
             {cameFrom?.label ?? "Назад"}
           </span>
         </Button>
-        <h1 className="min-w-0 shrink truncate font-serif text-[22px] font-light leading-none tracking-[-0.01em] max-sm:hidden sm:text-[26px]">
-          {page.name}
-        </h1>
+        {beta ? (
+          // Бета: «герой» — над названием стола подпись «Мой стол · Ноябрь».
+          <div className="desk-beta-title min-w-0 shrink max-sm:hidden">
+            <span className="desk-beta-eyebrow">
+              {(isOwnDesk ? "Мой стол" : "Стол") + (page.osDesk ? " ОС" : "")}
+              {!personalSpaceOpen ? (
+                <>
+                  {" · "}
+                  {activeSubPage?.name ?? page.mainTabName ?? "Основная"}
+                </>
+              ) : null}
+            </span>
+            <h1 className="truncate font-serif leading-none">{page.name}</h1>
+          </div>
+        ) : (
+          <h1 className="min-w-0 shrink truncate font-serif text-[22px] font-light leading-none tracking-[-0.01em] max-sm:hidden sm:text-[26px]">
+            {page.name}
+          </h1>
+        )}
         {/* Стол «только для Owner» открывает один Owner — ему и метка. На
             телефоне только замок: заголовка там нет, строка узкая. */}
         {page.ownerOnly && (
@@ -2419,7 +2442,7 @@ export default function DynamicTablePage() {
         <div className={cn("flex-1", !personalSpaceOpen && "max-sm:hidden")} />
         {/* Итоги по видимым строкам — свой маленький компонент на сторе:
             правка в таблице перерисовывает только его, а не всю страницу. */}
-        <DeskSummaryInline store={summaryStore} />
+        {!beta ? <DeskSummaryInline store={summaryStore} /> : null}
         {!personalSpaceOpen ? (
           <Button
             type="button"
@@ -2598,6 +2621,12 @@ export default function DynamicTablePage() {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+
+      {/* Бета: итоги «Общий · Готово · В работе · Ждём» крупными карточками
+          под шапкой (без беты они строкой моно в шапке — DeskSummaryInline). */}
+      {beta && !chromeHidden && !personalSpaceOpen ? (
+        <DeskBetaMetrics store={summaryStore} />
+      ) : null}
 
       {isMyOsDesk && !osGuideHidden && !chromeHidden && !personalSpaceOpen ? (
         <OsDeskGuide

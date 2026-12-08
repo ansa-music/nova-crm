@@ -87,7 +87,7 @@ export function CardListView({ columns, rows, canEdit, onOpenRow, onAddOrder, re
   }, [orders, fields.currency]);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background p-3 pb-[max(env(safe-area-inset-bottom,0px),12px)] scrollbar-thin max-sm:pb-20">
+    <div className="card-list-view min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background p-3 pb-[max(env(safe-area-inset-bottom,0px),12px)] scrollbar-thin max-sm:pb-20">
       {/* На телефоне число заказов и сумму уже показывает полоса итогов под
           списком — вторая такая строка над ним только отнимала место. Без суммы
           (нет денежного столбца) полосы итогов нет, и строка остаётся. */}
@@ -101,7 +101,7 @@ export function CardListView({ columns, rows, canEdit, onOpenRow, onAddOrder, re
       {orders.length === 0 ? (
         <p className="px-1 py-8 text-center text-sm text-muted-foreground">{emptyText ?? "Заказов пока нет."}</p>
       ) : (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="card-list-grid grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {visible.map((row) => {
             const title = fields.title ? String(row.cells[fields.title.key] ?? "").trim() : "";
             const amount = fields.currency
@@ -137,23 +137,24 @@ export function CardListView({ columns, rows, canEdit, onOpenRow, onAddOrder, re
                 key={footer ? undefined : row.id}
                 type="button"
                 onClick={() => onOpenRow(row.id)}
+                data-card-footer={footer ? "" : undefined}
                 className={cn(
-                  "flex w-full items-start gap-2 p-3 text-left transition-colors hover:bg-accent/40",
+                  "card-list-item flex w-full items-start gap-2 p-3 text-left transition-colors hover:bg-accent/40",
                   footer ? "rounded-t-lg" : cn("rounded-lg border hover:border-primary/40", tone)
                 )}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start gap-2">
                     {title ? (
-                      <p className="min-w-0 flex-1 truncate font-medium leading-snug">{title}</p>
+                      <p className="card-list-title min-w-0 flex-1 truncate font-medium leading-snug">{title}</p>
                     ) : (
                       <p className="min-w-0 flex-1 truncate italic text-muted-foreground">Без названия</p>
                     )}
                     {amount !== null && (
-                      <span className="tabular shrink-0 text-sm font-medium">{formatCurrency(amount)}</span>
+                      <span className="card-list-amount tabular shrink-0 text-sm font-medium">{formatCurrency(amount)}</span>
                     )}
                   </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
+                  <div className="card-list-meta mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
                     {/* Не просто цвет: подпись «новый» читается и в чёрно-белом
                         режиме, и тем, кто цвета различает плохо. Стоит в строке
                         мета-данных, а не у заголовка — там он съедал имя клиента. */}
@@ -216,7 +217,7 @@ export function CardListView({ columns, rows, canEdit, onOpenRow, onAddOrder, re
             );
             if (!footer) return card;
             return (
-              <div key={row.id} className={cn("flex flex-col rounded-lg border transition-colors hover:border-primary/40", tone)}>
+              <div key={row.id} className={cn("card-list-item flex flex-col rounded-lg border transition-colors hover:border-primary/40", tone)}>
                 {card}
                 <div className="flex min-h-11 items-center gap-2 border-t border-border/60 px-3 py-1.5">{footer}</div>
               </div>
