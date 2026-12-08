@@ -27,6 +27,7 @@ import { useOrderAssignment, type RandomRequest } from "@/hooks/useOrderAssignme
 import { RandomModeChooser } from "@/components/orders/RandomModeChooser";
 import {
   assignOrder,
+  OrderAlreadyIssuedError,
   countOrdersWithStatus,
   createOrder,
   deleteOrder,
@@ -619,7 +620,14 @@ export default function OrdersPage() {
 
   async function handleAssign(order: WorkOrder, candidate: OrderCandidate, opts: { silent?: boolean } = {}) {
     if (!activeWorkspaceId || !profile) return;
-    await assignOrder({ workspaceId: activeWorkspaceId, order, technician: { uid: candidate.uid, name: candidate.name }, actorUid: profile.uid, actorName: myName });
+    try {
+      await assignOrder({ workspaceId: activeWorkspaceId, order, technician: { uid: candidate.uid, name: candidate.name }, actorUid: profile.uid, actorName: myName });
+    } catch (error) {
+      // Кто-то выдал раньше (или заказ отменили): «Заказ уже выдан: <имя>».
+      // Тост — и ошибка дальше, в окно выдачи / барабан.
+      if (error instanceof OrderAlreadyIssuedError) toast.error(error.message);
+      throw error;
+    }
     // Крупный заказ («300к+»): +1 к счётчику получившего — и при «Рандоме» тоже.
     noteBigQueuePick(
       activeWorkspaceId,

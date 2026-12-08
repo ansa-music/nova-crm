@@ -1,4 +1,4 @@
-import { deleteDoc, deleteField, onSnapshot, query, setDoc, updateDoc, where } from "firebase/firestore";
+import { deleteDoc, deleteField, onSnapshot, query, runTransaction, setDoc, updateDoc, where } from "firebase/firestore";
 import { db } from "@/firebase/firebase";
 import { paths } from "@/firebase/firestore";
 import { deskRowHref } from "@/utils/deskLinks";
@@ -11,6 +11,8 @@ import { sendNotification } from "@/services/notificationService";
 import { addRow, deleteRow, fetchRows, markRowOrder, updateRowCellsBulk } from "@/services/pageService";
 import { addSubPageRow, deleteSubPageRow, fetchSubPageRows, fetchSubPages, updateSubPageRowCellsBulk } from "@/services/subPageService";
 import { usesSupabaseRows } from "@/services/rows/rowsBackend";
+import { supabaseRows } from "@/lib/supabaseRows";
+import { isSbMissingError } from "@/services/sb/sbCollections";
 import { sbDeleteRow, sbDropOrderRow, sbPatchRow } from "@/services/rows/supabaseRowStore";
 import { sbFindDeskRowTab } from "@/services/rows/osOrderClaim";
 import { findInProgressStatusOption, getColumnOptions } from "@/utils/columnOptions";
@@ -36,6 +38,7 @@ export type { OrderHistoryCursor };
 import { WORK_ORDER_URGENCY_LABELS } from "@/types";
 import type {
   PageColumn,
+  PageRow,
   WorkOrder,
   WorkOrderOsSource,
   WorkOrderClaim,
@@ -543,6 +546,37 @@ export async function setOrderClaimScope(input: {
   }
 }
 
+/**
+ * Заказ уже выдан (или отменён) — выдать его ещё раз нельзя. Текст готов для
+ * тоста: «Заказ уже выдан: <имя>». База отвечает кодом NV410 (SQL 20261058),
+ * Firestore-заказы проверяет транзакция в `assignOrder`.
+ */
+export class OrderAlreadyIssuedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OrderAlreadyIssuedError";
+  }
+}
+
+/** Ответ базы «заказ уже выдан» (NV410) → OrderAlreadyIssuedError, остальное как есть. */
+export function asOrderIssueError(error: unknown): unknown {
+  const e = error as { code?: unknown; message?: unknown } | null;
+  if (e && typeof e === "object" && e.code === "NV410") {
+    const text = typeof e.message === "string" && e.message.trim() ? e.message.trim() : "Заказ уже выдан";
+    return new OrderAlreadyIssuedError(text);
+  }
+  return error;
+}
+
+/**
+ * Выдать заказ. Только из «Открыт» — это проверяет база под замком строки
+ * заказа (SQL 20261058), а у заказов Firestore — транзакция ниже. Тому же
+ * человеку повторно — безвредный повтор (так «Рандом», который уже выдал
+ * заказ в базе, дописывает выдачу с клиента). Выданный (`assigned`) другому
+ * — только «Переназначить»: выдающий видел заказ выданным именно
+ * `order.assignedUid`, и база сверяет это (`fromUid`). Иначе —
+ * OrderAlreadyIssuedError «Заказ уже выдан: <имя>».
+ */
 export async function assignOrder(input: {
   workspaceId: string;
   order: WorkOrder;
@@ -551,17 +585,42 @@ export async function assignOrder(input: {
   actorName: string;
 }) {
   if (!db) throw new Error("Firebase не настроен");
+  const firestoreDb = db;
   const now = Date.now();
-  await routeOrderWrite(input.workspaceId, input.order, "assign", { uid: input.technician.uid, name: input.technician.name }, () =>
-    updateDoc(paths.order(input.workspaceId, input.order.id), {
-      status: "assigned",
-      assignedUid: input.technician.uid,
-      assignedName: input.technician.name,
-      assignedAt: now,
-      assignedBy: input.actorUid,
-      updatedAt: now,
-    })
-  );
+  const fromUid = input.order.status === "assigned" && input.order.assignedUid ? input.order.assignedUid : null;
+  const args: Record<string, unknown> = { uid: input.technician.uid, name: input.technician.name };
+  if (fromUid) args.fromUid = fromUid;
+  try {
+    await routeOrderWrite(input.workspaceId, input.order, "assign", args, () =>
+      runTransaction(firestoreDb, async (tx) => {
+        const ref = paths.order(input.workspaceId, input.order.id);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error("Заказа уже нет — обновите страницу");
+        const cur = snap.data() as Partial<WorkOrder>;
+        const sameTech = cur.assignedUid === input.technician.uid;
+        // Повтор той же выдачи — заказ как есть.
+        if ((cur.status === "assigned" || cur.status === "taken") && sameTech) return;
+        const reassign = cur.status === "assigned" && Boolean(fromUid) && cur.assignedUid === fromUid;
+        if (cur.status !== "open" && !reassign) {
+          throw new OrderAlreadyIssuedError(
+            cur.status === "cancelled"
+              ? "Заказ отменён — выдать его нельзя"
+              : `Заказ уже выдан: ${cur.assignedName || cur.assignedUid || "—"}`
+          );
+        }
+        tx.update(ref, {
+          status: "assigned",
+          assignedUid: input.technician.uid,
+          assignedName: input.technician.name,
+          assignedAt: now,
+          assignedBy: input.actorUid,
+          updatedAt: now,
+        });
+      })
+    );
+  } catch (error) {
+    throw asOrderIssueError(error);
+  }
   await sendNotification(
     {
       workspaceId: input.workspaceId,
@@ -840,9 +899,18 @@ export async function takeOrderToDesk(input: {
   // Заказ со стола ОС заводит в стол сам ОС (строкой-заказом с его меткой).
   if (fresh.osSource) throw new Error("Этот заказ приедет в стол от ОС — забирать его не нужно");
   const order = fresh;
-  const subPageId = isMonthlyDesk(page, input.members)
+  const periodSubPageId = isMonthlyDesk(page, input.members)
     ? (currentMonthSubPageId(page, input.monthKey) ?? (await ensureMonthTab(page, input.monthKey, me.uid)))
     : null;
+
+  // Строки в Supabase: место для заказа выдаёт БАЗА под замком
+  // (`order_take_slot`, SQL 20261058) — своя строка заказа, если уже есть
+  // (повтор, второе устройство, сессия Owner), иначе пустой слот, тут же
+  // помеченный заказом, иначе новая строка. Два заезда больше не берут один
+  // пустой слот. Нет функции (старый SQL) — `null`, прежний путь ниже.
+  const slot = usesSupabaseRows(workspaceId) ? await claimDeskSlot(workspaceId, page.id, periodSubPageId, order.id) : null;
+  // Своя строка заказа могла уже лежать на другой вкладке стола — пишем туда.
+  const subPageId = slot ? slot.tabId : periodSubPageId;
 
   // Столбцы БЕРЁМ У ТОЙ ТАБЛИЦЫ, КУДА ПИШЕМ. У месячной вкладки свой набор
   // столбцов со своими ключами: если подставлять ключи «Основной», значения
@@ -912,6 +980,24 @@ export async function takeOrderToDesk(input: {
     if (inProgress) cells[statusColumn.key] = inProgress.value;
   }
 
+  let row;
+  if (slot) {
+    // Место уже за этим заказом (order_id стоит) — дописываем ячейки в него.
+    const patch: Record<string, string | number | null> = {};
+    for (const [key, value] of Object.entries(cells)) if (isFilledCellValue(value)) patch[key] = value;
+    if (studio?.dateKey && isFilledCellValue(slot.cells[studio.dateKey])) delete patch[studio.dateKey];
+    // Пустой слот заняли сейчас — время внесения от этой минуты (новая строка
+    // и так рождается сейчас).
+    const filledAt =
+      slot.state !== "new" && isBlankRow({ cells: slot.cells, extras: slot.extras ?? undefined, attachments: slot.attachments }) ? Date.now() : undefined;
+    if (subPageId) await updateSubPageRowCellsBulk(workspaceId, page.id, subPageId, slot.rowId, patch, extras ?? null, true, filledAt);
+    else await updateRowCellsBulk(workspaceId, page.id, slot.rowId, patch, extras ?? null, true, filledAt);
+    row = { id: slot.rowId, cells: { ...slot.cells, ...patch }, extras: extras ?? slot.extras ?? undefined, highlight: true, orderId: order.id };
+    await markOrderTaken(workspaceId, order, { pageId: page.id, subPageId, rowId: row.id });
+    await notifyOrderTaken(workspaceId, order, page, me);
+    return row;
+  }
+
   const rows = subPageId ? await fetchSubPageRows(workspaceId, page.id, subPageId) : await fetchRows(workspaceId, page.id);
   // Свободный слот занимаем, а не добавляем строку под пустыми — то же
   // правило, что у «Добавить строку» и «Быстрого заказа».
@@ -922,7 +1008,6 @@ export async function takeOrderToDesk(input: {
   // пустой слот, лежит под id слота.
   const mine = rows.find((r) => r.id === orderRowId(order.id) || r.orderId === order.id);
   const blank = mine ?? rows.find((r) => isBlankRow(r));
-  let row;
   if (blank) {
     const patch: Record<string, string | number | null> = {};
     for (const [key, value] of Object.entries(cells)) if (isFilledCellValue(value)) patch[key] = value;
@@ -949,22 +1034,74 @@ export async function takeOrderToDesk(input: {
       : await addRow(workspaceId, page.id, cells, nextOrder, extras, true, orderRowId(order.id), order.id);
   }
   await markOrderTaken(workspaceId, order, { pageId: page.id, subPageId, rowId: row.id });
-  if (order.createdBy !== me.uid) {
-    await sendNotification(
-      {
-        workspaceId,
-        title: `${me.name} забрал заказ ${order.client} в стол`,
-        body: `Стол «${page.name}».`,
-        priority: "normal",
-        fromUid: me.uid,
-        fromName: me.name,
-        target: "selected",
-        // На «Заказы», а не в стол: автор заказа — как правило ОС, а чужой
-        // стол он не откроет, и переход упирался в «нет доступа».
-        href: "/orders",
-      },
-      [order.createdBy]
-    ).catch(() => {});
-  }
+  await notifyOrderTaken(workspaceId, order, page, me);
   return row;
+}
+
+async function notifyOrderTaken(
+  workspaceId: string,
+  order: WorkOrder,
+  page: Pick<WorkspacePage, "name">,
+  me: { uid: string; name: string }
+): Promise<void> {
+  if (order.createdBy === me.uid) return;
+  await sendNotification(
+    {
+      workspaceId,
+      title: `${me.name} забрал заказ ${order.client} в стол`,
+      body: `Стол «${page.name}».`,
+      priority: "normal",
+      fromUid: me.uid,
+      fromName: me.name,
+      target: "selected",
+      // На «Заказы», а не в стол: автор заказа — как правило ОС, а чужой
+      // стол он не откроет, и переход упирался в «нет доступа».
+      href: "/orders",
+    },
+    [order.createdBy]
+  ).catch(() => {});
+}
+
+/** Место в столе, выданное базой (`order_take_slot`). */
+interface DeskSlot {
+  rowId: string;
+  /** Вкладка строки: null — «Основная». */
+  tabId: string | null;
+  /** mine — строка этого заказа уже была; slot — занят пустой слот; new — новая строка. */
+  state: "mine" | "slot" | "new";
+  cells: Record<string, string | number | null>;
+  extras: PageRow["extras"] | null;
+  attachments: PageRow["attachments"] | undefined;
+}
+
+/**
+ * Попросить у базы место для заказа в столе (SQL 20261058, `order_take_slot`):
+ * под замком вкладки — своя строка заказа, пустой слот (сразу помеченный
+ * order_id) или новая строка. `null` — функции в базе нет (SQL старее
+ * сборки): вызывающий идёт прежним путём. NV411 — заказ уже не ждёт стола.
+ */
+async function claimDeskSlot(workspaceId: string, pageId: string, tab: string | null, orderId: string): Promise<DeskSlot | null> {
+  const { data, error } = await supabaseRows.rpc("order_take_slot", {
+    p_workspace: workspaceId,
+    p_page: pageId,
+    p_tab: tab ?? "",
+    p_order_id: orderId,
+  });
+  if (error) {
+    if (isSbMissingError(error)) return null;
+    if (error.code === "NV411") throw new OrderNotAssignedError();
+    if (!error.code) throw new OrderOfflineError();
+    throw Object.assign(new Error(error.message || "Не удалось занять место в столе"), { code: error.code });
+  }
+  const raw = (typeof data === "string" ? JSON.parse(data) : data) as Record<string, unknown> | null;
+  if (!raw || typeof raw.rowId !== "string") throw new Error("База не вернула строку для заказа");
+  const state = raw.state === "mine" || raw.state === "slot" || raw.state === "new" ? raw.state : "slot";
+  return {
+    rowId: raw.rowId,
+    tabId: typeof raw.tabId === "string" && raw.tabId !== "" ? raw.tabId : null,
+    state,
+    cells: raw.cells && typeof raw.cells === "object" ? (raw.cells as Record<string, string | number | null>) : {},
+    extras: raw.extras && typeof raw.extras === "object" ? (raw.extras as PageRow["extras"]) : null,
+    attachments: Array.isArray(raw.attachments) ? (raw.attachments as PageRow["attachments"]) : undefined,
+  };
 }

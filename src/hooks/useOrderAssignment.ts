@@ -184,6 +184,9 @@ export function useOrderAssignment(enabled: boolean) {
    * держим, иначе «Рандом» умер бы совсем. Победителя выбирает БАЗА по
    * скрытым шансам Owner (`random_draw`) и зовёт всех на сайте смотреть
    * барабан; нет функции в базе — поровну в браузере, как раньше.
+   * С SQL 20261058 бросок по заказу из базы сразу и выдаёт его (одной
+   * транзакцией); выдача с клиента после колеса — безвредный повтор (она же
+   * шлёт уведомление). Заказ уже выдан — OrderAlreadyIssuedError.
    */
   const drawRandom = useCallback(
     async (order: WorkOrder, request: RandomRequest = { mode: "claimed" }): Promise<RandomDraw> => {
@@ -213,6 +216,10 @@ export function useOrderAssignment(enabled: boolean) {
           pool: pool.map((c) => ({ uid: c.uid, name: c.name, count: orderCounts.get(c.uid) ?? 0 })),
           checkTotal: order.price ?? null,
           byName: myDisplayName(profile, members),
+          // «Переназначить»: заказ на экране выдан этому человеку — база
+          // сверит это под замком (random_redraw). Иначе бросок только у
+          // открытого заказа, и база сразу же выдаёт его победителю.
+          reassignFrom: order.status === "assigned" ? (order.assignedUid ?? null) : null,
         });
         if (server) {
           const winner = pool.find((c) => c.uid === server.winnerUid);

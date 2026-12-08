@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { supabaseRows } from "@/lib/supabaseRows";
 import { isSbMissingError } from "@/services/sb/sbCollections";
+import { OrderAlreadyIssuedError } from "@/services/orderService";
 import { ringTopic } from "@/services/sb/topicDoorbell";
 import { updateRandomSettings } from "@/services/workspaceService";
 import { randomSettingsKey, sanitizeRandomSettings, type RandomSettings } from "@/types/randomSettings";
@@ -178,6 +179,12 @@ export function isOwnSpin(id: string): boolean {
 /**
  * Бросок на сервере. `null` — функции в базе нет (SQL не накатан): крутим
  * поровну в браузере, как раньше.
+ *
+ * С SQL 20261058 бросок по заказу из `work_orders` сразу и ВЫДАЁТ его
+ * победителю (одна транзакция, строка заказа под замком): `assigned: true`.
+ * Заказ уже выдан/отменён — OrderAlreadyIssuedError «Заказ уже выдан: <имя>».
+ * `reassignFrom` — «Переназначить»: заказ выдан именно этому uid
+ * (`random_redraw`; нет функции — прежний `random_draw`).
  */
 export async function drawOnServer(args: {
   ws: string;
@@ -186,29 +193,41 @@ export async function drawOnServer(args: {
   pool: DrawPoolEntry[];
   checkTotal: number | null;
   byName: string;
-}): Promise<{ spinId: string; winnerUid: string } | null> {
-  const { data, error } = await supabaseRows.rpc("random_draw", {
+  reassignFrom?: string | null;
+}): Promise<{ spinId: string; winnerUid: string; assigned: boolean } | null> {
+  const common = {
     p_workspace: args.ws,
     p_order_id: args.orderId,
     p_title: args.title,
     p_pool: args.pool.map((p) => ({ uid: p.uid, name: p.name, count: p.count })),
     p_check: args.checkTotal && args.checkTotal > 0 ? args.checkTotal : null,
     p_by_name: args.byName,
-  });
+  };
+  let { data, error } =
+    args.reassignFrom && args.orderId
+      ? await supabaseRows.rpc("random_redraw", { ...common, p_from_uid: args.reassignFrom })
+      : await supabaseRows.rpc("random_draw", common);
+  // Нет random_redraw (SQL старее 20261058) — старый random_draw заказ не
+  // проверяет и не выдаёт: выдачу с переназначением пишет клиент.
+  if (error && args.reassignFrom && isSbMissingError(error)) {
+    ({ data, error } = await supabaseRows.rpc("random_draw", common));
+  }
   if (error) {
     // Нет функции (SQL не накатан) или компания без копии прав в Supabase
     // (строки в Firestore) — крутим поровну в браузере, как раньше.
     if (isSbMissingError(error) || (error.message ?? "").includes("не участник workspace")) return null;
+    if (error.code === "NV410") throw new OrderAlreadyIssuedError(error.message?.trim() || "Заказ уже выдан");
+    if (error.code === "P0002") throw new Error("Заказа уже нет — обновите страницу");
     const text = `${error.message ?? ""} ${(error as { hint?: string }).hint ?? ""}`;
     if (text.includes("all_zero") || text.includes("некому выпасть")) {
       throw new RandomNoWinnerError("Выпасть некому — выдайте заказ вручную");
     }
     throw new Error(errorText(error, "Не удалось крутить барабан"));
   }
-  const row = (data ?? {}) as { id?: unknown; winner?: unknown };
+  const row = (data ?? {}) as { id?: unknown; winner?: unknown; assigned?: unknown };
   if (typeof row.id !== "string" || typeof row.winner !== "string") throw new Error("База не вернула победителя");
   ownSpins.add(row.id);
-  return { spinId: row.id, winnerUid: row.winner };
+  return { spinId: row.id, winnerUid: row.winner, assigned: row.assigned === true };
 }
 
 /** Позвать всех, у кого открыт сайт, посмотреть на барабан. */

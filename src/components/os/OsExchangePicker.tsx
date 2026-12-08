@@ -5,7 +5,7 @@ import { toast } from "@/components/ui/sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { useOrderAssignment } from "@/hooks/useOrderAssignment";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { assignOrder, RANDOM_MODE_LABELS, type OrderCandidate } from "@/services/orderService";
+import { assignOrder, OrderAlreadyIssuedError, RANDOM_MODE_LABELS, type OrderCandidate } from "@/services/orderService";
 import { myDisplayName } from "@/utils/displayName";
 import type { WorkOrder } from "@/types";
 
@@ -29,13 +29,19 @@ export function OsExchangePicker({ order, onClose }: { order: WorkOrder | null; 
 
   async function assign(target: WorkOrder, candidate: OrderCandidate, silent = false) {
     if (!activeWorkspaceId || !profile) throw new Error("Нет входа в workspace");
-    await assignOrder({
-      workspaceId: activeWorkspaceId,
-      order: target,
-      technician: { uid: candidate.uid, name: candidate.name },
-      actorUid: profile.uid,
-      actorName: myName,
-    });
+    try {
+      await assignOrder({
+        workspaceId: activeWorkspaceId,
+        order: target,
+        technician: { uid: candidate.uid, name: candidate.name },
+        actorUid: profile.uid,
+        actorName: myName,
+      });
+    } catch (error) {
+      // «Заказ уже выдан: <имя>» — кто-то успел раньше (база держит выдачу под замком).
+      if (error instanceof OrderAlreadyIssuedError) toast.error(error.message);
+      throw error;
+    }
     if (!silent) {
       toast.success(`«${target.client}» — ${candidate.name}`, {
         description: "Заказ едет в его стол: у вас в строке появится ник технаря.",
