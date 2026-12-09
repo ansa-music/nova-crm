@@ -1,6 +1,8 @@
 import { carriedLabel } from "@/utils/carryOver";
-import { useMemo, useState, type ReactNode } from "react";
-import { CalendarClock, CalendarDays, ChevronRight, Phone, Plus } from "lucide-react";
+import { useMemo, useState, type ReactNode, type SyntheticEvent } from "react";
+import { CalendarClock, CalendarDays, ChevronRight, Copy, Phone, Plus } from "lucide-react";
+import { toast } from "@/components/ui/sonner";
+import { useUiBeta } from "@/config/uiBeta";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { StatusBadge } from "@/components/table/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -63,9 +65,63 @@ interface CardListViewProps {
  * На телефоне карточки идут одной колонкой, на широком экране — сеткой:
  * иначе на десктопе это была бы одна колонка во всю ширину стола.
  */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+/**
+ * «Новый вид (бета)»: копировать номер клиента в одно касание, не открывая
+ * карточку. Карточка — <button>, поэтому здесь span с role=button (кнопка в
+ * кнопке — невалидная разметка); клик и клавиши не всплывают до карточки.
+ */
+function CopyPhoneButton({ phone }: { phone: string }) {
+  const run = async (e: SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const ok = await copyText(phone);
+    if (ok) toast.success("Номер скопирован");
+    else toast.error("Не удалось скопировать номер");
+  };
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      aria-label={`Скопировать номер ${phone}`}
+      title="Скопировать номер"
+      data-card-copy-phone=""
+      onClick={run}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") void run(e);
+      }}
+      className="-my-2 inline-flex h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+    >
+      <Copy className="h-3.5 w-3.5" aria-hidden />
+    </span>
+  );
+}
+
 export function CardListView({ columns, rows, canEdit, onOpenRow, onAddOrder, renderMeta, renderFooter, emptyText, tabNames, deadlineOf }: CardListViewProps) {
   const fields = useMemo(() => pickRowCardColumns(columns), [columns]);
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const uiBeta = useUiBeta();
 
   // Пустые строки — это свободные слоты таблицы, а не заказы: в списке они
   // были бы рядом одинаковых пустых карточек.
@@ -198,6 +254,7 @@ export function CardListView({ columns, rows, canEdit, onOpenRow, onAddOrder, re
                     {phone && (
                       <span className="inline-flex items-center gap-1 tabular">
                         <Phone className="h-3 w-3" /> {phone}
+                        {uiBeta && <CopyPhoneButton phone={phone} />}
                       </span>
                     )}
                     {responsibleOption && (

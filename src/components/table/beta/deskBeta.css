@@ -431,3 +431,55 @@ html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-fa
   background-image: linear-gradient(135deg, hsl(var(--primary)), color-mix(in srgb, hsl(var(--primary)) 72%, var(--beta-c-more, hsl(22 79% 49%))));
   box-shadow: 0 10px 24px -10px color-mix(in srgb, hsl(var(--primary)) 85%, transparent);
 }
+
+/* ───────── Приветствие на своём столе (DeskBetaGreeting) ───────── */
+html[data-ui-beta] .desk-beta-greeting {
+  display: flex;
+  align-items: baseline;
+  gap: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 16px 8px;
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+html[data-ui-beta] .desk-beta-greeting-hello {
+  color: hsl(var(--foreground));
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+html[data-ui-beta] .desk-beta-greeting-sep {
+  white-space: pre;
+  flex-shrink: 0;
+}
+html[data-ui-beta] .desk-beta-greeting-news,
+html[data-ui-beta] .desk-beta-greeting-calm {
+  flex-shrink: 0;
+}
+html[data-ui-beta] .desk-beta-greeting-news[data-hot] {
+  color: hsl(var(--destructive));
+  font-weight: 500;
+}
+html[data-ui-beta] .desk-beta-greeting-calm {
+  color: hsl(var(--success, 142 60% 45%));
+}
+@media (min-width: 640px) {
+  html[data-ui-beta] .desk-beta-greeting {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+}
+/* Телефон: компактно — мельче и плотнее, имя режется многоточием первым. */
+@media (max-width: 639px) {
+  html[data-ui-beta] .desk-beta-greeting {
+    padding: 0 12px 6px;
+    font-size: 12.5px;
+  }
+}

@@ -201,6 +201,25 @@ export function findInProgressStatusOption(options: StatusOption[]): StatusOptio
 }
 
 export const NOT_DONE_STATUS_FILTER = "__not_done__";
+/**
+ * Быстрые чипы нового вида (бета) — того же уровня, что «Не готово», и
+ * взаимоисключающие с ним (живут в том же `statusFilter`):
+ * «Горит» — дедлайн визитки (`extras.deadline`) прошёл, сегодня или завтра,
+ * а заказ не готов и не отменён; «Ждём оплату» — статус по `isWaitingStatusLabel`.
+ */
+export const HOT_STATUS_FILTER = "__hot__";
+export const WAITING_STATUS_FILTER = "__waiting__";
+
+/** Особый фильтр (не конкретный вариант статуса): «Не готово», «Горит», «Ждём оплату». */
+export function isQuickStatusFilter(value: string | null | undefined): boolean {
+  return value === NOT_DONE_STATUS_FILTER || value === HOT_STATUS_FILTER || value === WAITING_STATUS_FILTER;
+}
+
+export const QUICK_STATUS_FILTER_LABELS: Record<string, string> = {
+  [NOT_DONE_STATUS_FILTER]: "Не готово",
+  [HOT_STATUS_FILTER]: "Горит",
+  [WAITING_STATUS_FILTER]: "Ждём оплату",
+};
 
 export function findDoneStatusOption(options: StatusOption[]): StatusOption | undefined {
   return options.find((o) => isDoneStatusLabel(o.label) || o.value === "done")

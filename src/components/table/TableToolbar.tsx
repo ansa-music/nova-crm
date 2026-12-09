@@ -10,10 +10,12 @@ import {
   ChevronDown,
   ClipboardList,
   UserRound,
+  Wallet,
   Columns3,
   Copy,
   Download,
   Eye,
+  Flame,
   Kanban,
   LayoutList,
   Keyboard,
@@ -44,7 +46,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/utils/cn";
-import { NOT_DONE_STATUS_FILTER } from "@/utils/columnOptions";
+import {
+  HOT_STATUS_FILTER,
+  NOT_DONE_STATUS_FILTER,
+  WAITING_STATUS_FILTER,
+  isQuickStatusFilter,
+} from "@/utils/columnOptions";
 import { PAGE_SIZES, pageSizeLabel } from "@/components/table/TablePagination";
 import { useUiStore } from "@/store/uiStore";
 import { redo, undo, useUndoState } from "@/utils/undoStore";
@@ -334,6 +341,38 @@ export function TableToolbar({
               <span className="opacity-60">{statusCounts[NOT_DONE_STATUS_FILTER]}</span>
             ) : null}
           </button>
+          {/* Новый вид: «Горит» и «Ждём оплату» — тот же statusFilter, что «Не готово»
+              (взаимоисключающие, сброс — «Все» или «Сбросить»). С нулём не рисуем,
+              кроме активного — иначе его нечем было бы снять. */}
+          {uiBeta && ((statusCounts?.[HOT_STATUS_FILTER] ?? 0) > 0 || statusFilter === HOT_STATUS_FILTER) && (
+            <button
+              type="button"
+              onClick={() => onStatusFilterChange(statusFilter === HOT_STATUS_FILTER ? null : HOT_STATUS_FILTER)}
+              className={cn(
+                CHIP_CLASS,
+                statusFilter === HOT_STATUS_FILTER ? CHIP_ACTIVE : "table-chip-hot border-destructive/40 bg-transparent text-destructive hover:bg-destructive/10"
+              )}
+              aria-pressed={statusFilter === HOT_STATUS_FILTER}
+              title="Дедлайн сегодня, завтра или уже прошёл, а заказ не сдан"
+            >
+              <Flame className="h-3.5 w-3.5" aria-hidden />
+              Горит
+              <span className="opacity-80">{statusCounts?.[HOT_STATUS_FILTER] ?? 0}</span>
+            </button>
+          )}
+          {uiBeta && ((statusCounts?.[WAITING_STATUS_FILTER] ?? 0) > 0 || statusFilter === WAITING_STATUS_FILTER) && (
+            <button
+              type="button"
+              onClick={() => onStatusFilterChange(statusFilter === WAITING_STATUS_FILTER ? null : WAITING_STATUS_FILTER)}
+              className={cn(CHIP_CLASS, statusFilter === WAITING_STATUS_FILTER ? CHIP_ACTIVE : CHIP_IDLE)}
+              aria-pressed={statusFilter === WAITING_STATUS_FILTER}
+              title="Заказы со статусом ожидания оплаты"
+            >
+              <Wallet className="h-3.5 w-3.5 opacity-70" aria-hidden />
+              Ждём оплату
+              <span className="opacity-60">{statusCounts?.[WAITING_STATUS_FILTER] ?? 0}</span>
+            </button>
+          )}
         </>
       )}
 
@@ -657,7 +696,7 @@ export function TableToolbar({
               <DropdownMenuSubTrigger>
                 <Palette className="h-3.5 w-3.5" />
                 Статус
-                {statusFilter && statusFilter !== NOT_DONE_STATUS_FILTER
+                {statusFilter && !isQuickStatusFilter(statusFilter)
                   ? ": " + (allStatusOptions.find((o) => o.value === statusFilter)?.label ?? statusFilter)
                   : ""}
               </DropdownMenuSubTrigger>

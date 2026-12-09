@@ -180,6 +180,7 @@ import type { DeskSummary, DeskTableActions } from "@/types/deskSummary";
 import { AMOUNTS_HIDDEN, formatNumber } from "@/utils/format";
 import { useUiBeta } from "@/config/uiBeta";
 import { DeskBetaMetrics } from "@/components/table/beta/DeskBetaMetrics";
+import { DeskBetaGreeting } from "@/components/table/beta/DeskBetaGreeting";
 import "@/components/table/beta/deskBeta.css";
 import { PaymentChip } from "@/components/cashbox/PaymentChip";
 import {
@@ -2624,6 +2625,10 @@ export default function DynamicTablePage() {
 
       {/* Бета: итоги «Общий · Готово · В работе · Ждём» крупными карточками
           под шапкой (без беты они строкой моно в шапке — DeskSummaryInline). */}
+      {/* Бета, только на СВОЁМ столе: «Добрый день, <ник> · 2 горят · 1 ждёт оплату». */}
+      {beta && isOwnDesk && !chromeHidden && !personalSpaceOpen ? (
+        <DeskBetaGreeting store={summaryStore} nick={myDisplayName(profile, members)} />
+      ) : null}
       {beta && !chromeHidden && !personalSpaceOpen ? (
         <DeskBetaMetrics store={summaryStore} />
       ) : null}

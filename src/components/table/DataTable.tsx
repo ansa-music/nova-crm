@@ -153,6 +153,10 @@ import {
   splitOptionsByActivity,
   DEFAULT_STATUS_OPTIONS,
   NOT_DONE_STATUS_FILTER,
+  HOT_STATUS_FILTER,
+  WAITING_STATUS_FILTER,
+  QUICK_STATUS_FILTER_LABELS,
+  isQuickStatusFilter,
   findDoneStatusOption,
   findInProgressStatusOption,
   isWaitingStatusLabel,
@@ -1069,6 +1073,14 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   );
 
   // ---- Filtering + search + sort ----
+  // «Сегодня/завтра» для чипа «Горит» (бета) — раз на смену фильтра или строк,
+  // не на строку; без чипа null.
+  const hotClock = useMemo(
+    () => (statusFilter === HOT_STATUS_FILTER ? deadlineClock() : null),
+    // rows — чтобы «сегодня» обновлялось с приходом строк, а не жило до перезагрузки.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [statusFilter, rows]
+  );
   // Everything that can hide a row; `q` is the lowercased search query.
   const rowPassesFilters = useCallback(
     (row: PageRow, q: string) => {
@@ -1097,6 +1109,12 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
           if (statusFilter === NOT_DONE_STATUS_FILTER) {
             const opt = options.find((o) => o.value === raw);
             if (opt && isDoneStatusLabel(opt.label)) return false;
+          } else if (statusFilter === WAITING_STATUS_FILTER) {
+            const opt = options.find((o) => o.value === raw);
+            if (!opt || !isWaitingStatusLabel(opt.label)) return false;
+          } else if (statusFilter === HOT_STATUS_FILTER) {
+            if (!hotClock) return false;
+            if (!deadlineToneOf(row.extras?.deadline ?? null, hotClock, isClosedStatus(raw, options))) return false;
           } else if (raw !== statusFilter) {
             return false;
           }
@@ -1109,7 +1127,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       }
       return true;
     },
-    [columns, filters, statusFilter, activeWorkspace, cellDisplayText, dateFilter, mineOnly, myResponsibleValues]
+    [columns, filters, statusFilter, hotClock, activeWorkspace, cellDisplayText, dateFilter, mineOnly, myResponsibleValues]
   );
 
   const processedRows = useMemo(() => {
@@ -1161,6 +1179,9 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     const options = getColumnOptions(statusCol, activeWorkspace);
     const counts: Record<string, number> = {};
     let notDone = 0;
+    let hot = 0;
+    let waiting = 0;
+    const clock = deadlineClock();
     for (const row of rows) {
       if (isBlankRow(row)) continue;
       if (q) {
@@ -1180,8 +1201,12 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       counts[raw] = (counts[raw] ?? 0) + 1;
       const opt = options.find((o) => o.value === raw);
       if (!opt || !isDoneStatusLabel(opt.label)) notDone += 1;
+      if (opt && isWaitingStatusLabel(opt.label)) waiting += 1;
+      if (row.extras?.deadline != null && deadlineToneOf(row.extras.deadline, clock, isClosedStatus(raw, options))) hot += 1;
     }
     counts[NOT_DONE_STATUS_FILTER] = notDone;
+    counts[HOT_STATUS_FILTER] = hot;
+    counts[WAITING_STATUS_FILTER] = waiting;
     return counts;
   }, [rows, columns, searchQuery, filters, activeWorkspace, cellDisplayText]);
 
@@ -4152,6 +4177,21 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       else if (inProgressValue !== null && raw === inProgressValue) inProgress += rowSum;
       else if (isWaitingStatusLabel(label)) waiting += rowSum;
     }
+    // Штуки для приветствия в шапке (бета): по ВСЕМ заполненным строкам
+    // вкладки, а не по отфильтрованным — «что горит» не должно зависеть от
+    // поиска. «Горит» — как чип тулбара (дедлайн визитки, не готов/не отменён).
+    let hotCount = 0;
+    let waitingCount = 0;
+    if (statusCol) {
+      const clock = deadlineClock();
+      for (const row of rows) {
+        if (isBlankRow(row)) continue;
+        const raw = String(row.cells[statusCol.key] ?? "");
+        const label = options.find((o) => o.value === raw)?.label ?? raw;
+        if (isWaitingStatusLabel(label)) waitingCount += 1;
+        if (row.extras?.deadline != null && deadlineToneOf(row.extras.deadline, clock, isClosedStatus(raw, options))) hotCount += 1;
+      }
+    }
     return {
       rowCount: filledProcessedRows.length,
       groupCount: groups ? groups.entries.length : 0,
@@ -4161,8 +4201,10 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       waiting,
       hasCurrency: currencyCols.length > 0,
       hasStatus: Boolean(statusCol),
+      hotCount,
+      waitingCount,
     };
-  }, [columns, footerStatusColumn, activeWorkspace, processedRows, filledProcessedRows.length, groups, lockedKeys]);
+  }, [columns, footerStatusColumn, activeWorkspace, processedRows, filledProcessedRows.length, groups, lockedKeys, rows]);
   // Объект собирается заново только когда изменилось хоть одно число —
   // иначе шапка стола перерисовывалась бы на каждый рендер таблицы.
   const deskSummary = useMemo<DeskSummary>(
@@ -4177,6 +4219,8 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       summaryNumbers.waiting,
       summaryNumbers.hasCurrency,
       summaryNumbers.hasStatus,
+      summaryNumbers.hotCount,
+      summaryNumbers.waitingCount,
     ]
   );
   const onSummaryChangeRef = useRef(onSummaryChange);
@@ -4226,7 +4270,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     activeFilterChips.push({
       id: "status",
       kind: "status",
-      label: statusFilter === NOT_DONE_STATUS_FILTER ? "Не готово" : (opt?.label ?? statusFilter),
+      label: isQuickStatusFilter(statusFilter) ? QUICK_STATUS_FILTER_LABELS[statusFilter] : (opt?.label ?? statusFilter),
       color: opt?.color,
       onRemove: () => setStatusFilter(null),
     });

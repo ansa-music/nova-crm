@@ -23,6 +23,14 @@ export interface DeskSummary {
   hasCurrency: boolean;
   /** Есть ли столбец-статус — без него Готово/В работе/Ждём не показываем. */
   hasStatus: boolean;
+  /**
+   * Сколько заказов «горит» (дедлайн визитки сегодня/завтра/прошёл, не готов и
+   * не отменён) — по всем заполненным строкам вкладки, не по фильтру. Для
+   * приветствия «Нового вида» на своём столе.
+   */
+  hotCount?: number;
+  /** Сколько заказов ждут оплату (isWaitingStatusLabel) — по всем строкам вкладки. */
+  waitingCount?: number;
 }
 
 export interface DeskTableActions {
