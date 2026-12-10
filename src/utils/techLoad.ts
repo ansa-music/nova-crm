@@ -521,3 +521,23 @@ export function currentBusyUids(input: {
   }
   return busy;
 }
+
+/**
+ * Сколько заказов «в работе» у каждого — по тем же правилам, что
+ * `currentBusyUids` (активные столы, счётчик текущей вкладки периода). Для
+ * подписи «в работе: N» у запросов отклика.
+ */
+export function currentBusyCounts(input: Parameters<typeof currentBusyUids>[0]): Map<string, number> {
+  const loadByPage = new Map(input.loads.map((load) => [load.pageId, load]));
+  const counts = new Map<string, number>();
+  for (const page of input.pages) {
+    if (page.isDashboard || !page.responsibleUserId) continue;
+    const load = loadByPage.get(page.id);
+    if (!load) continue;
+    const tab = input.currentTabOf(page);
+    if (!tab || load.monthKey !== input.monthKey || load.subPageId !== tab) continue;
+    const busy = summarizeDeskLoad(load, input.statusOptions, input.kinds).busy;
+    if (busy > 0) counts.set(page.responsibleUserId, (counts.get(page.responsibleUserId) ?? 0) + busy);
+  }
+  return counts;
+}

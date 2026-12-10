@@ -1,5 +1,6 @@
 import type { AssignCandidate } from "@/hooks/useOrderAssignment";
 import type { RandomModeStats } from "@/components/orders/RandomModeChooser";
+import type { ClaimRequest } from "@/services/orderClaimRequestService";
 import type { WorkOrder, WorkOrderClaimScope, WorkOrderStatus, WorkspaceMember } from "@/types";
 
 /**
@@ -73,4 +74,18 @@ export interface OrdersBetaModel {
   reissue: (order: WorkOrder) => void;
   remove: (order: WorkOrder) => void;
   take: (order: WorkOrder) => void;
+
+  // ── «Запросить отклик» (SQL 20261061; нет таблицы — всё выключено) ──
+  /** Фича работает: биржа в Supabase и таблица запросов есть. */
+  claimRequestsOn: boolean;
+  /** Мой ожидающий запрос на этот заказ (технарь). */
+  myClaimRequest: (order: WorkOrder) => ClaimRequest | null;
+  requestClaim: (order: WorkOrder) => void;
+  cancelClaimRequest: (request: ClaimRequest) => void;
+  /** Ожидающие запросы открытого заказа (руководство; без тех, у кого отклик уже есть). */
+  claimRequestsFor: (order: WorkOrder) => ClaimRequest[];
+  decideClaimRequest: (request: ClaimRequest, approve: boolean) => void;
+  claimRequestBusy: (request: ClaimRequest) => boolean;
+  /** Сколько заказов «в работе» у технаря сейчас. */
+  inWorkOf: (uid: string) => number;
 }

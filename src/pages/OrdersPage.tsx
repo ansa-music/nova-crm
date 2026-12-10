@@ -56,6 +56,15 @@ import {
 } from "@/services/orderService";
 import { feedOpenOrdersFromPage, releaseOpenOrdersPageFeed } from "@/services/openOrdersPulse";
 import { useOrdersBackend } from "@/services/orderStore";
+import {
+  cancelClaimRequest,
+  decideClaimRequest,
+  requestClaim,
+  useClaimRequests,
+  type ClaimRequest,
+} from "@/services/orderClaimRequestService";
+import { sendNotification } from "@/services/notificationService";
+import { ClaimRequestButton, ClaimRequestsList } from "@/components/orders/beta/ClaimRequestBits";
 import { copyText } from "@/services/promptService";
 import { firestoreErrorText } from "@/utils/dbError";
 import { packStudioOrderNote, parseOptionalNumber, parseStudioOrderNote } from "@/utils/quickOrder";
@@ -287,6 +296,7 @@ export default function OrdersPage() {
     deskByUid,
     scheduleByUid,
     inWorkUids,
+    inWorkCounts,
     todayKey,
     schedulesLoaded,
     schedulesFailed,
@@ -297,6 +307,13 @@ export default function OrdersPage() {
     weightFor,
     drawRandom,
   } = useOrderAssignment(permissions.isResolved);
+
+  // «Запросить отклик» (SQL 20261061): только биржа в Supabase и только тем,
+  // кто просит (технарь) или решает (руководство). Нет таблицы — `available`
+  // false, кнопки не рисуются, канал не открыт.
+  const claimRequestsState = useClaimRequests(activeWorkspaceId ?? null, sbOrders && (canClaim || fullAccess));
+  const claimRequestsOn = claimRequestsState.available === true;
+  const [claimRequestBusyId, setClaimRequestBusyId] = useState<string | null>(null);
 
   /**
    * Почему технарь не может откликнуться на ЭТОТ заказ. Заказ «в работе»
@@ -734,6 +751,101 @@ export default function OrdersPage() {
     );
   }
 
+  // ── «Запросить отклик» ──
+
+  /** Мой ожидающий запрос на этот заказ. */
+  function myClaimRequestFor(order: WorkOrder): ClaimRequest | null {
+    return claimRequestsState.requests.find((r) => r.orderId === order.id && r.techUid === uid && r.status === "pending") ?? null;
+  }
+
+  /**
+   * Ожидающие запросы ОТКРЫТОГО заказа для руководства. У выданного/закрытого
+   * они неактуальны и не показываются; у кого отклик уже есть — тоже.
+   */
+  function claimRequestsForOrder(order: WorkOrder): ClaimRequest[] {
+    if (order.status !== "open") return [];
+    return claimRequestsState.requests.filter((r) => r.orderId === order.id && r.status === "pending" && !order.claims[r.techUid]);
+  }
+
+  async function withClaimRequestBusy(key: string, fn: () => Promise<void>, fail: string) {
+    setClaimRequestBusyId(key);
+    try {
+      await fn();
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : fail);
+    } finally {
+      setClaimRequestBusyId(null);
+      claimRequestsState.refresh();
+    }
+  }
+
+  /** Технарь с заказом в работе просит руководство откликнуть его. */
+  function handleRequestClaim(order: WorkOrder) {
+    if (!activeWorkspaceId) return;
+    const workspaceId = activeWorkspaceId;
+    void withClaimRequestBusy(
+      `order:${order.id}`,
+      async () => {
+        await requestClaim(workspaceId, order.id, myName);
+        toast.success("Запрос отправлен руководству");
+        // Руководству — в колокольчик, БЕЗ href: с «/orders» сыграл бы звук нового заказа.
+        const leads = members.filter((m) => m.status === "active" && hasFullAccess(m.role) && m.uid !== uid).map((m) => m.uid);
+        await sendNotification(
+          {
+            workspaceId,
+            title: `${myName} просит отклик на заказ ${order.client}`,
+            body: "У него уже есть заказ в работе. Принять или отклонить — в панели заказа на «Заказах».",
+            priority: "normal",
+            fromUid: uid,
+            fromName: myName,
+            target: "selected",
+          },
+          leads
+        ).catch(() => {});
+      },
+      "Не удалось отправить запрос"
+    );
+  }
+
+  function handleCancelClaimRequest(request: ClaimRequest) {
+    if (!activeWorkspaceId) return;
+    const workspaceId = activeWorkspaceId;
+    void withClaimRequestBusy(request.id, () => cancelClaimRequest(workspaceId, request.id), "Не удалось отменить запрос");
+  }
+
+  /** Руководство: принять (= «Отклик за технаря») или отклонить. */
+  function handleDecideClaimRequest(request: ClaimRequest, approve: boolean) {
+    if (!activeWorkspaceId) return;
+    const workspaceId = activeWorkspaceId;
+    const order = (orders ?? []).find((o) => o.id === request.orderId);
+    const client = order?.client ?? "";
+    void withClaimRequestBusy(
+      request.id,
+      async () => {
+        await decideClaimRequest(workspaceId, request.id, approve);
+        const name = nameOf(request.techUid, request.techName);
+        toast.success(approve ? `${name}: отклик поставлен` : `${name}: запрос отклонён`);
+        await sendNotification(
+          {
+            workspaceId,
+            title: approve ? `Запрос принят: вы откликнулись на заказ ${client}` : `Запрос на отклик по заказу ${client} отклонён`,
+            body: approve ? `Отклик поставил(а) ${myName}.` : `Отклонил(а) ${myName}.`,
+            priority: "normal",
+            fromUid: uid,
+            fromName: myName,
+            target: "selected",
+          },
+          [request.techUid]
+        ).catch(() => {});
+      },
+      approve ? "Не удалось принять запрос" : "Не удалось отклонить запрос"
+    );
+  }
+
+  function claimRequestBusy(request: ClaimRequest) {
+    return claimRequestBusyId === request.id || claimRequestBusyId === `order:${request.orderId}`;
+  }
+
   function handleClaimScopeClick(order: WorkOrder, scope: WorkOrderClaimScope) {
     void withBusy(order.id, () => handleClaimScope(order, scope), "Не удалось переключить");
   }
@@ -906,6 +1018,14 @@ export default function OrdersPage() {
       reissue: (order) => void handleReissue(order),
       remove: (order) => void handleDelete(order),
       take: (order) => void handleTake(order),
+      claimRequestsOn,
+      myClaimRequest: myClaimRequestFor,
+      requestClaim: handleRequestClaim,
+      cancelClaimRequest: handleCancelClaimRequest,
+      claimRequestsFor: claimRequestsForOrder,
+      decideClaimRequest: handleDecideClaimRequest,
+      claimRequestBusy,
+      inWorkOf: (who) => inWorkCounts.get(who) ?? 0,
     };
   }
 
@@ -1336,6 +1456,17 @@ export default function OrdersPage() {
                       </DropdownMenu>
                     );
                   })()}
+                  {order.status === "open" && fullAccess && claimRequestsOn && (
+                    <ClaimRequestsList
+                      className="w-full"
+                      requests={claimRequestsForOrder(order)}
+                      members={members}
+                      nameOf={nameOf}
+                      inWorkOf={(who) => inWorkCounts.get(who) ?? 0}
+                      busy={(r) => busy || claimRequestBusy(r)}
+                      onDecide={handleDecideClaimRequest}
+                    />
+                  )}
                   {order.status === "assigned" && order.assignedName && (
                     <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                       <UserCheck className="h-3.5 w-3.5 text-amber-300" /> {nameOf(order.assignedUid, order.assignedName)}
@@ -1382,6 +1513,18 @@ export default function OrdersPage() {
                         )}
                       </span>
                     )}
+                    {order.status === "open" && canClaim && myBlockReason && !claimed && claimRequestsOn && (() => {
+                      const mine = myClaimRequestFor(order);
+                      return (
+                        <ClaimRequestButton
+                          className="min-h-8 sm:min-h-8"
+                          request={mine}
+                          busy={busy || claimRequestBusyId === `order:${order.id}` || (mine ? claimRequestBusy(mine) : false)}
+                          onRequest={() => handleRequestClaim(order)}
+                          onCancel={handleCancelClaimRequest}
+                        />
+                      );
+                    })()}
                     {order.status === "open" && canClaim && (!myBlockReason || claimed) && (
                       <Button
                         size="sm"

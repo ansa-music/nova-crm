@@ -18,6 +18,7 @@ import { orderClaimScope, WORK_ORDER_CLAIM_SCOPE_LABELS, WORK_ORDER_STATUS_LABEL
 import type { OrdersBetaModel } from "./types";
 import { ACT_BTN, DeadlineChip, UrgencyChip } from "./OrderCard";
 import { ClaimForPicker } from "./ClaimForPicker";
+import { ClaimRequestButton, ClaimRequestsList } from "./ClaimRequestBits";
 import { claimantsOf, deadlineInfo, orderMeta, orderPrice, osMemberOf, STATUS_DOT, STATUS_TEXT } from "./orderBits";
 
 interface OrderDetailsSheetProps {
@@ -83,6 +84,8 @@ function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: Orde
   const back = deskNavState({ to: "/orders?status=taken", label: sectionTitle });
   const sbEditable = canManage && model.sbOrders && order.source !== "fs" && !studio;
   const notClaimed = order.status === "open" && model.fullAccess ? model.notClaimedCandidates(order) : [];
+  // «Просят отклик» — ожидающие запросы занятых технарей (только руководству, только открытый заказ).
+  const claimRequests = order.status === "open" && model.fullAccess && model.claimRequestsOn ? model.claimRequestsFor(order) : [];
 
   /** Окна выдачи и барабан — поверх страницы, панель закрываем. */
   const thenClose = (fn: () => void) => () => {
@@ -116,6 +119,18 @@ function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: Orde
           Отклик закрыт: {myBlock}
         </span>
       );
+      if (model.claimRequestsOn) {
+        const mine = model.myClaimRequest(order);
+        actions.push(
+          <ClaimRequestButton
+            key="ask"
+            request={mine}
+            busy={busy || (mine ? model.claimRequestBusy(mine) : false)}
+            onRequest={() => model.requestClaim(order)}
+            onCancel={model.cancelClaimRequest}
+          />
+        );
+      }
     } else {
       actions.push(
         <Button key="claim" size="sm" variant={claimed ? "outline" : "default"} className={ACT_BTN} disabled={busy} onClick={() => model.toggleClaim(order, claimed)}>
@@ -353,6 +368,17 @@ function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: Orde
                 />
               )}
             </div>
+            {claimRequests.length > 0 && (
+              <ClaimRequestsList
+                className="mt-3"
+                requests={claimRequests}
+                members={members}
+                nameOf={nameOf}
+                inWorkOf={model.inWorkOf}
+                busy={(r) => busy || model.claimRequestBusy(r)}
+                onDecide={model.decideClaimRequest}
+              />
+            )}
           </Box>
         )}
 

@@ -19,7 +19,7 @@ import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { ymdInTimeZone } from "@/utils/date";
 import { displayNameOf, myDisplayName } from "@/utils/displayName";
 import { worksAsTechnician } from "@/utils/peopleDesks";
-import { currentBusyUids, currentOrderCounts, effectiveTechLoadKinds } from "@/utils/techLoad";
+import { currentBusyCounts, currentBusyUids, currentOrderCounts, effectiveTechLoadKinds } from "@/utils/techLoad";
 import {
   orderClaimScope,
   randomWeightOf,
@@ -82,6 +82,20 @@ export function useOrderAssignment(enabled: boolean) {
   const inWorkUids = useMemo(
     () =>
       currentBusyUids({
+        pages,
+        loads: loads ?? [],
+        monthKey,
+        statusOptions,
+        kinds,
+        currentTabOf: (page) => currentMonthSubPageId(page, monthKey),
+      }),
+    [pages, loads, monthKey, statusOptions, kinds]
+  );
+
+  /** Сколько «в работе» у каждого — подпись у запросов отклика. */
+  const inWorkCounts = useMemo(
+    () =>
+      currentBusyCounts({
         pages,
         loads: loads ?? [],
         monthKey,
@@ -240,6 +254,7 @@ export function useOrderAssignment(enabled: boolean) {
     deskByUid,
     scheduleByUid,
     inWorkUids,
+    inWorkCounts,
     todayKey,
     schedulesLoaded,
     schedulesFailed,

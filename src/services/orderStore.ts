@@ -449,6 +449,19 @@ export async function sbOrderWrite(workspaceId: string, id: string, op: OrderOp,
   return rowToOrder(row, workspaceId);
 }
 
+/**
+ * Заказ, который вернула чужая функция базы (например,
+ * `order_claim_request_decide` → ответ `order_claim_for`), — в ленту заказов
+ * вкладки сразу и звонок остальным, как после `sbOrderCall`.
+ */
+export function applySbOrderResult(workspaceId: string, value: unknown) {
+  const obj = (typeof value === "string" ? JSON.parse(value) : value) as (Record<string, unknown> & { rev?: number; deleted?: boolean }) | null;
+  if (!obj || typeof obj.id !== "string") return;
+  const row: OrderRow = { id: obj.id, data: obj, rev: Number(obj.rev) || 0, deleted: Boolean(obj.deleted), status: String(obj.status ?? "") };
+  applyLocal(workspaceId, row);
+  ringTopic(ordersTopic(workspaceId));
+}
+
 /** В базе ещё нет функции (SQL старее сборки) — операция недоступна, пока Owner не обновит SQL. */
 export class OrderSqlOutdated extends Error {}
 

@@ -7,6 +7,7 @@ import { cn } from "@/utils/cn";
 import { orderClaimScope, WORK_ORDER_STATUS_LABELS, WORK_ORDER_URGENCY_LABELS, type WorkOrder } from "@/types";
 import type { OrdersBetaModel } from "./types";
 import { ClaimForPicker } from "./ClaimForPicker";
+import { ClaimRequestButton, ClaimRequestsBadge } from "./ClaimRequestBits";
 import { claimantsOf, DEADLINE_TONE, deadlineInfo, orderMeta, orderPrice, osMemberOf, plural, STATUS_DOT } from "./orderBits";
 
 /** Кнопка карточки: на телефоне ≥ 44 px, на ПК компактнее. */
@@ -84,6 +85,9 @@ export function OrderCard({ order, model, onOpen, index }: OrderCardProps) {
   const myBlock = model.myClaimBlock(order);
   // «+ за технаря» прямо на карточке — у руководства (Owner / Тимлид / Тимлид+).
   const claimForList = order.status === "open" && model.fullAccess ? model.notClaimedCandidates(order) : [];
+  // «Запросить отклик»: мой запрос (технарь) и сколько просят (руководство).
+  const myRequest = order.status === "open" && model.claimRequestsOn && model.canClaim ? model.myClaimRequest(order) : null;
+  const requestCount = order.status === "open" && model.claimRequestsOn && model.fullAccess ? model.claimRequestsFor(order).length : 0;
 
   const onKey = (e: KeyboardEvent<HTMLElement>) => {
     if (e.target !== e.currentTarget) return;
@@ -140,9 +144,19 @@ export function OrderCard({ order, model, onOpen, index }: OrderCardProps) {
     } else if (model.canClaim) {
       main =
         myBlock && !claimed ? (
-          <span className="inline-flex min-h-9 items-center rounded-lg border border-warning/40 bg-warning/[0.08] px-2.5 text-[11px] text-warning">
-            Отклик закрыт: {myBlock}
-          </span>
+          <Stop className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="inline-flex min-h-9 items-center rounded-lg border border-warning/40 bg-warning/[0.08] px-2.5 text-[11px] text-warning">
+              Отклик закрыт: {myBlock}
+            </span>
+            {model.claimRequestsOn && (
+              <ClaimRequestButton
+                request={myRequest}
+                busy={busy || (myRequest ? model.claimRequestBusy(myRequest) : false)}
+                onRequest={() => model.requestClaim(order)}
+                onCancel={model.cancelClaimRequest}
+              />
+            )}
+          </Stop>
         ) : (
           <Stop>
             <Button
@@ -262,6 +276,7 @@ export function OrderCard({ order, model, onOpen, index }: OrderCardProps) {
             />
           </Stop>
         )}
+        <ClaimRequestsBadge count={requestCount} />
         {order.status === "open" && orderClaimScope(order) === "all" && !model.studio && (
           <span className="ml-auto shrink-0 rounded-md border border-sky-400/40 bg-sky-400/10 px-1.5 py-0.5 text-[10.5px] font-medium text-sky-300">все</span>
         )}
