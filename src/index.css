@@ -2355,8 +2355,11 @@ html[data-ui-beta]:not([data-site-fx])
 }
 
 /* Скелет загрузки: скругление по шкале темы и блик цветом акцента. */
-:where(html[data-ui-beta]:not([data-site-fx])) :where(.skeleton) {
+/* Только там, где вызов не задал своё скругление или фон (круглые скелеты аватаров остаются круглыми). */
+:where(html[data-ui-beta]:not([data-site-fx])) .skeleton:where(:not([class*="rounded"])) {
   border-radius: calc(var(--radius) - 2px);
+}
+:where(html[data-ui-beta]:not([data-site-fx])) .skeleton:where(:not([class*="bg-"])) {
   background: hsl(var(--muted));
 }
 html[data-ui-beta]:not([data-site-fx]) .skeleton::after {
