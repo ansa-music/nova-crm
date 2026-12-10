@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { Inbox } from "lucide-react";
+import { useUiBeta } from "@/config/uiBeta";
 import { cn } from "@/utils/cn";
 
 /**
@@ -27,6 +29,10 @@ export function EmptyState({
   bordered?: boolean;
   className?: string;
 }) {
+  // Новый вид: у пустоты всегда есть значок (по умолчанию — «ящик»), чтобы
+  // заглушка читалась как спокойное «пока пусто», а не сухая строка.
+  const beta = useUiBeta();
+  const shownIcon = icon ?? (beta ? <Inbox aria-hidden /> : null);
   return (
     <div
       className={cn(
@@ -36,7 +42,7 @@ export function EmptyState({
         className
       )}
     >
-      {icon && <div className="empty-state-icon mb-1 text-muted-foreground [&_svg]:h-5 [&_svg]:w-5">{icon}</div>}
+      {shownIcon && <div className="empty-state-icon mb-1 text-muted-foreground [&_svg]:h-5 [&_svg]:w-5">{shownIcon}</div>}
       {eyebrow && <p className="eyebrow">{eyebrow}</p>}
       <p className="empty-state-title text-[13px] font-medium leading-5 text-foreground">{title}</p>
       {description && <p className="empty-state-desc max-w-sm text-[13px] leading-5 text-muted-foreground">{description}</p>}

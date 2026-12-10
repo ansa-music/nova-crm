@@ -1937,22 +1937,25 @@ html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) {
   --secondary: 258 80% 61%;
   --secondary-foreground: 0 0% 100%;
   --muted: 32 44% 92% !important;
-  --muted-foreground: 24 9% 44%;
+  --muted-foreground: 24 10% 40%;
   --accent: 32 44% 92% !important;
   --accent-foreground: 337 69% 42% !important;
-  --destructive: 0 69% 51%;
+  --destructive: 0 70% 45%;
   --destructive-foreground: 0 0% 100%;
-  --success: 147 70% 34%;
+  --success: 147 70% 28%;
   --success-foreground: 0 0% 100%;
-  --warning: 42 100% 35%;
+  --warning: 38 100% 29%;
   --warning-foreground: 0 0% 100%;
-  --border: 31 35% 87% !important;
-  --input: 31 35% 87% !important;
+  --border: 30 30% 84% !important;
+  --input: 30 30% 80% !important;
   --ring: 339 68% 54% !important;
   --sidebar: 0 0% 100% !important;
-  --sidebar-foreground: 24 9% 44%;
-  --sidebar-border: 31 35% 87% !important;
+  --sidebar-foreground: 24 10% 40%;
+  --sidebar-border: 30 30% 84% !important;
   --sidebar-accent: 32 44% 92% !important;
+  /* Контраст (10.12.2026): текст акцента, приглушённый, «успех», «внимание» и
+     «ошибка» затемнены до WCAG AA (≥4.5:1 на фоне, карточке и мягких
+     подложках); рамки чуть плотнее — на тёплом фоне 87% они терялись. */
   /* !important: цвета «Конструктора» пишутся инлайном на <html> и иначе
      перебивали светлую «Живую» (жалоба Nurba 08.12.2026). */
   /* Прототип: карточки 18px, кнопки 13px, пункты меню 12px — шкала
@@ -1963,7 +1966,7 @@ html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) {
 
   --beta-accent-soft: hsl(340 75% 94%);
   --beta-accent-ink: hsl(337 69% 42%);
-  --beta-c-orders: hsl(339 68% 54%);
+  --beta-c-orders: hsl(339 72% 46%);
   --beta-c-desk: hsl(220 82% 55%);
   --beta-c-team: hsl(258 80% 61%);
   --beta-c-table: hsl(147 70% 34%);
@@ -2306,4 +2309,136 @@ html[data-ui-beta] nav > .nova-beta-tab:last-child {
   z-index: 1;
   background: hsl(var(--background));
   box-shadow: -8px 0 12px -8px rgb(0 0 0 / 0.35);
+}
+
+/* ======================================================================
+   Новый вид (бета) — полировка (10.12.2026). Всё под html[data-ui-beta] и
+   :not([data-site-fx]): без беты и в «Космосе» ничего не меняется. Движение —
+   только при prefers-reduced-motion: no-preference и только свойствами
+   `scale`/opacity (не `transform`: он ломал бы -translate-* у кнопок внутри
+   полей и делал бы предка containing block для fixed-оверлеев).
+   ====================================================================== */
+
+/* Фокус с клавиатуры — заметное кольцо акцента (база — 1px тени, на тёмном
+   его не видно). Только у кнопок, ссылок, вкладок и переключателей: пункты
+   меню, ячейки стола и поля ввода подсвечивают фокус по-своему. */
+html[data-ui-beta]:not([data-site-fx])
+  :is(button[data-size], a[href], [role="tab"], [role="switch"], [role="checkbox"], [aria-pressed], .chip, .ob-card):focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* Нажатие — лёгкое «вдавливание» кнопок и карточек заказов. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-beta]:not([data-site-fx]) button[data-size]:not(:disabled) {
+    transition-property: color, background-color, border-color, opacity, box-shadow, filter, scale;
+  }
+  html[data-ui-beta]:not([data-site-fx]) button[data-size]:not(:disabled):active {
+    scale: 0.97;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .ob-root .ob-card {
+    transition-property: color, background-color, border-color, box-shadow, transform, scale;
+    transition-duration: 0.16s;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .ob-root .ob-card:active {
+    scale: 0.985;
+  }
+}
+
+/* «Строгая»: карточка заказа под мышью — рамка акцента и мягкая тень. */
+@media (hover: hover) {
+  html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .ob-root .ob-card:hover {
+    border-color: hsl(var(--primary) / 0.4);
+    box-shadow: var(--beta-shadow);
+  }
+}
+
+/* Скелет загрузки: скругление по шкале темы и блик цветом акцента. */
+:where(html[data-ui-beta]:not([data-site-fx])) :where(.skeleton) {
+  border-radius: calc(var(--radius) - 2px);
+  background: hsl(var(--muted));
+}
+html[data-ui-beta]:not([data-site-fx]) .skeleton::after {
+  background: linear-gradient(90deg, transparent, hsl(var(--primary) / 0.07), transparent);
+  animation-duration: 1.4s;
+}
+
+/* Пустое состояние — значок в мягкой плашке акцента, заголовок крупнее. */
+html[data-ui-beta]:not([data-site-fx]) .empty-state {
+  gap: 6px;
+}
+html[data-ui-beta]:not([data-site-fx]) .empty-state-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 6px;
+  border-radius: 14px;
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 0.1);
+}
+html[data-ui-beta]:not([data-site-fx]) .empty-state-icon svg {
+  width: 20px;
+  height: 20px;
+}
+html[data-ui-beta]:not([data-site-fx]) .empty-state-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+html[data-ui-beta]:not([data-site-fx]) .empty-state-action {
+  margin-top: 10px;
+}
+
+/* Числа в моно и счётчики — одной ширины, столбцы не «пляшут». */
+html[data-ui-beta]:not([data-site-fx]) :is(.font-mono, .tabular, .ob-steps) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Всплывающие уведомления (тосты): в «Живой» — скругление и мягкая тень темы. */
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .toaster .toast {
+  border-radius: 1rem;
+  box-shadow: var(--beta-shadow);
+}
+
+/* Появление экрана: на ПК чуть мягче (180 мс вместо 150), тоже только opacity. */
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html[data-ui-beta]:not([data-site-fx]) .page-enter {
+    animation-duration: 180ms;
+  }
+}
+
+/* Кнопка «Наверх» на длинном списке заказов (OrdersBeta → BackToTop). */
+html[data-ui-beta] .ob-top {
+  box-shadow: var(--beta-shadow);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-beta] .ob-top {
+    transition: opacity 0.18s ease-out, translate 0.18s ease-out, visibility 0.18s;
+  }
+  html[data-ui-beta] .ob-top[data-hidden] {
+    translate: 0 8px;
+  }
+}
+
+/* Заголовки разделов — один кегль и вес с «Заказами» (ob-title 24px):
+   PageHeader рисовал 26–28px light, бета-экраны — 24px semibold. Длинное имя
+   стола/человека переносится, а не раздвигает страницу вбок на 375 px. */
+html[data-ui-beta]:not([data-site-fx]) .page-head h1,
+html[data-ui-beta]:not([data-site-fx]) .ob-title {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .page-head h1,
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .ob-title {
+  font-weight: 700;
+}
+@media (max-width: 639px) {
+  html[data-ui-beta]:not([data-site-fx]) .page-head h1,
+  html[data-ui-beta]:not([data-site-fx]) .ob-title {
+    font-size: 22px;
+    line-height: 28px;
+  }
 }

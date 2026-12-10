@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { ArrowUpRight, Contact, Lock, Search, Users } from "lucide-react";
 import { deskHref, deskNavState } from "@/utils/deskLinks";
 import { AccessDenied } from "@/components/common/AccessDenied";
+import { EmptyState } from "@/components/common/EmptyState";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
 import { TeamModeSwitch } from "@/components/layout/SignatureSwitches";
@@ -36,6 +37,7 @@ import {
   type TeamGroup,
 } from "@/utils/teamGroup";
 import { useTerms } from "@/config/siteTerms";
+import { useUiBeta } from "@/config/uiBeta";
 import { usePeople } from "@/hooks/usePeople";
 import { PeopleTeamView } from "@/components/people/PeopleTeamView";
 import { PeopleMigrationCard } from "@/components/people/PeopleMigrationCard";
@@ -102,6 +104,7 @@ function LegacyTeamPage() {
   const [group, setGroup] = useUrlState<TeamGroup>("g", "tech", { values: TEAM_GROUPS });
   const [query, setQuery] = useState("");
   const [nickDialog, setNickDialog] = useState<{ member: WorkspaceMember; kind: NickKind } | null>(null);
+  const beta = useUiBeta();
 
   // Список участников в браузере не живой: освежаем при входе и при возврате
   // на вкладку (не чаще раза в 5 минут — квота Spark). Занятость ника при
@@ -215,8 +218,28 @@ function LegacyTeamPage() {
             <CardDescription>{GROUP_TEXT[group].description}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-1.5">
-            {byGroup[group].length === 0 && <p className="text-[12px] text-muted-foreground">{GROUP_TEXT[group].empty}</p>}
-            {byGroup[group].length > 0 && rows.length === 0 && <p className="text-[12px] text-muted-foreground">Никого не нашли.</p>}
+            {byGroup[group].length === 0 &&
+              (beta ? (
+                <EmptyState className="py-8" icon={<Users />} title={GROUP_TEXT[group].empty} />
+              ) : (
+                <p className="text-[12px] text-muted-foreground">{GROUP_TEXT[group].empty}</p>
+              ))}
+            {byGroup[group].length > 0 &&
+              rows.length === 0 &&
+              (beta ? (
+                <EmptyState
+                  className="py-8"
+                  icon={<Search />}
+                  title="Никого не нашли."
+                  action={
+                    <Button variant="outline" className="min-h-11 sm:min-h-9" onClick={() => setQuery("")}>
+                      Сбросить поиск
+                    </Button>
+                  }
+                />
+              ) : (
+                <p className="text-[12px] text-muted-foreground">Никого не нашли.</p>
+              ))}
             {rows.map((m) => {
               const locked = nickLockedFor(m, meUid, viewerIsOwner, permissions.isWorkspaceOwner);
               const presence = getPresenceStatus(presenceAt(m));

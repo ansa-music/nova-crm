@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Ban, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { OrdersNotifyBanner } from "@/components/common/BrowserNotifySetting";
 import { cn } from "@/utils/cn";
 import type { WorkOrder } from "@/types";
@@ -8,6 +9,7 @@ import type { OrdersBetaModel } from "./types";
 import { OrderSteps } from "./OrderSteps";
 import { OrderCard } from "./OrderCard";
 import { OrderDetailsSheet } from "./OrderDetailsSheet";
+import { BackToTop } from "./BackToTop";
 import { CANCELLED_EMOJI } from "./orderBits";
 import "./orders-beta.css";
 
@@ -126,7 +128,18 @@ export function OrdersBeta({ model }: { model: OrdersBetaModel }) {
       ) : model.loading ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(264px,100%),1fr))] gap-2" aria-busy>
           {[0, 1, 2].map((i) => (
-            <div key={i} className="h-[168px] animate-pulse rounded-xl border border-border bg-card/60" />
+            <div key={i} className="flex h-[168px] flex-col gap-2.5 rounded-xl border border-border bg-card p-3" aria-hidden>
+              <Skeleton className="h-5 w-24 rounded-full" />
+              <Skeleton className="h-4 w-3/4" />
+              <Skeleton className="h-3 w-1/2" />
+              <span className="flex-1" />
+              <div className="flex items-center gap-2">
+                <Skeleton className="h-6 w-6 rounded-full" />
+                <Skeleton className="h-3 w-20" />
+                <span className="flex-1" />
+                <Skeleton className="h-8 w-20 rounded-lg" />
+              </div>
+            </div>
           ))}
           <span className="sr-only">Загружаем заказы…</span>
         </div>
@@ -164,6 +177,8 @@ export function OrdersBeta({ model }: { model: OrdersBetaModel }) {
           )}
         </>
       )}
+
+      <BackToTop />
 
       <OrderDetailsSheet order={openOrder} model={model} onClose={() => setOpenId(null)} />
     </div>
