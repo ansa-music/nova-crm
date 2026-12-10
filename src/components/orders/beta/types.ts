@@ -88,4 +88,26 @@ export interface OrdersBetaModel {
   claimRequestBusy: (request: ClaimRequest) => boolean;
   /** Сколько заказов «в работе» у технаря сейчас. */
   inWorkOf: (uid: string) => number;
+
+  // ── панель «Шансы» (SQL 20261062) ──
+  /**
+   * Кто видит панель: `owner` — проценты, ручные веса и правила; `lead`
+   * (Тимлид / Тимлид+) — только правила, без чисел и людей; null — никто
+   * (технари, ОС, прочие): панели нет вовсе.
+   */
+  chanceRole: "owner" | "lead" | null;
+  /** Технари (и Owner-технарь) — для списка Owner. У руководства — пусто. */
+  chancePeople: ChancePerson[];
+}
+
+export interface ChancePerson {
+  uid: string;
+  name: string;
+  member: WorkspaceMember;
+  hasDesk: boolean;
+  absentToday: boolean;
+  /** Заказов за период. */
+  count: number;
+  /** Заказов «в работе» сейчас. */
+  busy: number;
 }

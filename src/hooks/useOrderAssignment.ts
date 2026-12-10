@@ -14,7 +14,7 @@ import {
   type OrderCandidate,
   type RandomMode,
 } from "@/services/orderService";
-import { announceSpin, drawOnServer, useRandomSettings } from "@/services/randomService";
+import { announceSpin, drawOnServer, useRandomSettings, type DrawPoolEntry } from "@/services/randomService";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { ymdInTimeZone } from "@/utils/date";
 import { displayNameOf, myDisplayName } from "@/utils/displayName";
@@ -134,6 +134,17 @@ export function useOrderAssignment(enabled: boolean) {
     [randomSettings, orderCounts]
   );
 
+  /**
+   * Пул для базы: заказов за период и «в работе» у каждого — по ним база
+   * считает правила шансов (SQL 20261062). Тот же пул — в бросок и в
+   * проценты Owner (`random_chances`).
+   */
+  const drawPoolOf = useCallback(
+    (people: readonly { uid: string; name: string }[]): DrawPoolEntry[] =>
+      people.map((c) => ({ uid: c.uid, name: c.name, count: orderCounts.get(c.uid) ?? 0, busy: inWorkCounts.get(c.uid) ?? 0 })),
+    [orderCounts, inWorkCounts]
+  );
+
   /** Выходной и «отпросился» закрывают отклик на ЛЮБОЙ заказ. */
   const scheduleBlockReasonFor = useCallback(
     (technicianUid: string): string | null => {
@@ -227,7 +238,7 @@ export function useOrderAssignment(enabled: boolean) {
           ws: activeWorkspaceId,
           orderId: order.id,
           title: order.client || "Заказ",
-          pool: pool.map((c) => ({ uid: c.uid, name: c.name, count: orderCounts.get(c.uid) ?? 0 })),
+          pool: drawPoolOf(pool),
           checkTotal: order.price ?? null,
           byName: myDisplayName(profile, members),
           // «Переназначить»: заказ на экране выдан этому человеку — база
@@ -246,7 +257,7 @@ export function useOrderAssignment(enabled: boolean) {
       if (!winner) return { ok: false, reason: "Некому выдать" };
       return { ok: true, pool, winner, mode };
     },
-    [schedulesLoaded, schedulesFailed, candidatesFor, randomPoolFor, activeWorkspaceId, orderCounts, profile, members]
+    [schedulesLoaded, schedulesFailed, candidatesFor, randomPoolFor, activeWorkspaceId, drawPoolOf, profile, members]
   );
 
   return {
@@ -264,6 +275,7 @@ export function useOrderAssignment(enabled: boolean) {
     candidatesFor,
     randomPoolFor,
     weightFor,
+    drawPoolOf,
     orderCounts,
     randomSettings,
     drawRandom,

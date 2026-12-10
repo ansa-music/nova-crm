@@ -3,8 +3,9 @@
  * «подкрутка шансов и настройка коэффициента», «подкрутить шансы на большие
  * чеки», «никто другой не должен про них знать»).
  *
- * - `weights` — личный множитель технаря: ×0 — не участвует в «Рандоме»,
- *   ×1 — обычный шанс (не хранится), ×3 — втрое выше.
+ * - `weights` — личный вес технаря: ×0 — не участвует в «Рандоме»,
+ *   ×1 — обычный шанс (не хранится), дальше без потолка до ×1000 (с SQL
+ *   20261062; панель «Шансы» на «Заказах», только Owner).
  * - `checkBands` — пороги суммы чека по возрастанию (100 000, 300 000 → группы
  *   «до 100 тыс», «100–300 тыс», «от 300 тыс»); `bandWeights[uid][группа]` —
  *   множитель технаря на чеки этой группы.
@@ -25,6 +26,8 @@ export interface RandomSettings {
 
 export const RANDOM_WEIGHT_STEPS = [0, 0.5, 1, 1.5, 2, 3] as const;
 export const RANDOM_WEIGHT_MAX = 3;
+/** Личный вес Owner — без прежнего потолка ×3 (SQL `random_weight`: 0…1000). */
+export const RANDOM_PERSONAL_MAX = 1000;
 export const RANDOM_BOOST_MAX = 3;
 export const RANDOM_BANDS_MAX = 4;
 export const RANDOM_BAND_MIN = 1000;
@@ -33,13 +36,13 @@ function clamp(n: number, max: number): number {
   return Math.min(max, Math.max(0, Math.round(n * 2) / 2));
 }
 
-/** Множитель 0–3 с шагом 0,5 (единицы не храним), коэффициент 0–3. */
+/** Личный вес 0–1000 (сотые), множители групп 0–3 с шагом 0,5 (единицы не храним), коэффициент 0–3. */
 export function sanitizeRandomSettings(input: RandomSettings | null | undefined): RandomSettings {
   const out: RandomSettings = {};
   const weights: Record<string, number> = {};
   for (const [uid, raw] of Object.entries(input?.weights ?? {})) {
     if (!uid || typeof raw !== "number" || !Number.isFinite(raw)) continue;
-    const w = clamp(raw, RANDOM_WEIGHT_MAX);
+    const w = Math.round(Math.min(RANDOM_PERSONAL_MAX, Math.max(0, raw)) * 100) / 100;
     if (w !== 1) weights[uid] = w;
   }
   if (Object.keys(weights).length > 0) out.weights = weights;

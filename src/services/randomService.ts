@@ -1,10 +1,11 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { supabaseRows } from "@/lib/supabaseRows";
 import { isSbMissingError } from "@/services/sb/sbCollections";
 import { OrderAlreadyIssuedError } from "@/services/orderService";
 import { ringTopic } from "@/services/sb/topicDoorbell";
 import { updateRandomSettings } from "@/services/workspaceService";
 import { randomSettingsKey, sanitizeRandomSettings, type RandomSettings } from "@/types/randomSettings";
+import { sanitizeRandomRules, type RandomRules } from "@/types/randomRules";
 
 /**
  * «Рандом» на сервере (03.10.2026, SQL 20261044_random_server.sql).
@@ -156,6 +157,7 @@ export async function saveRandomSettings(ws: string, settings: RandomSettings): 
   if (error) throw new Error(errorText(error, "Не удалось сохранить шансы"));
   entryOf(ws).loadedAt = Date.now();
   setSnap(ws, { status: "ready", data: clean });
+  bumpChances();
   return clean;
 }
 
@@ -166,6 +168,8 @@ export interface DrawPoolEntry {
   name: string;
   /** Заказов за текущий период — для «меньше заказов — выше шанс». */
   count: number;
+  /** Заказов «в работе» сейчас — правило «меньше в работе» (SQL 20261062; старая база не читает). */
+  busy?: number;
 }
 
 export class RandomNoWinnerError extends Error {}
@@ -199,7 +203,7 @@ export async function drawOnServer(args: {
     p_workspace: args.ws,
     p_order_id: args.orderId,
     p_title: args.title,
-    p_pool: args.pool.map((p) => ({ uid: p.uid, name: p.name, count: p.count })),
+    p_pool: args.pool.map((p) => ({ uid: p.uid, name: p.name, count: p.count, busy: p.busy ?? 0 })),
     p_check: args.checkTotal && args.checkTotal > 0 ? args.checkTotal : null,
     p_by_name: args.byName,
   };
@@ -219,8 +223,14 @@ export async function drawOnServer(args: {
     if (error.code === "NV410") throw new OrderAlreadyIssuedError(error.message?.trim() || "Заказ уже выдан");
     if (error.code === "P0002") throw new Error("Заказа уже нет — обновите страницу");
     const text = `${error.message ?? ""} ${(error as { hint?: string }).hint ?? ""}`;
+    // Owner видит настоящую причину; остальным база отвечает нейтрально
+    // (hint unavailable — и «все ×0», и частые броски): по тексту не понять,
+    // что кого-то исключили.
     if (text.includes("all_zero") || text.includes("некому выпасть")) {
-      throw new RandomNoWinnerError("Выпасть некому — выдайте заказ вручную");
+      throw new RandomNoWinnerError("Выпасть некому: у всех в барабане шанс ×0 — выдайте заказ вручную");
+    }
+    if (text.includes("unavailable")) {
+      throw new RandomNoWinnerError("«Рандом» сейчас не сработал — выдайте заказ вручную или попробуйте позже");
     }
     throw new Error(errorText(error, "Не удалось крутить барабан"));
   }
@@ -276,4 +286,180 @@ export async function fetchLatestSpin(ws: string): Promise<LiveSpin | null> {
     return null;
   }
   return parseSpin(data);
+}
+
+// ---------------------------------------------------------------- правила (Owner + руководство)
+
+/**
+ * Правила-параметры шансов (SQL 20261062, `random_rules`): читают и пишут
+ * Owner, Тимлид, Тимлид+. В ответе только правила — ни людей, ни весов.
+ * `missing` — функции в базе нет (SQL не накатан): панель так и говорит.
+ */
+export interface RandomRulesSnapshot {
+  status: RandomSettingsStatus;
+  data: RandomRules;
+}
+
+const RULES_IDLE: RandomRulesSnapshot = { status: "idle", data: {} };
+const rulesEntries = new Map<string, { snap: RandomRulesSnapshot; loadedAt: number; inflight: Promise<void> | null }>();
+
+function rulesEntryOf(ws: string) {
+  let entry = rulesEntries.get(ws);
+  if (!entry) {
+    entry = { snap: RULES_IDLE, loadedAt: 0, inflight: null };
+    rulesEntries.set(ws, entry);
+  }
+  return entry;
+}
+
+function setRulesSnap(ws: string, snap: RandomRulesSnapshot) {
+  rulesEntryOf(ws).snap = snap;
+  for (const l of listeners) l();
+}
+
+function loadRules(ws: string): Promise<void> {
+  const entry = rulesEntryOf(ws);
+  if (entry.inflight) return entry.inflight;
+  if (entry.snap.status === "idle") setRulesSnap(ws, { status: "loading", data: {} });
+  entry.inflight = (async () => {
+    try {
+      const { data, error } = await supabaseRows.rpc("random_rules_get", { p_workspace: ws });
+      if (error) {
+        const missing = isSbMissingError(error);
+        if (!missing) console.warn("[random] rules read failed", error);
+        setRulesSnap(ws, { status: missing ? "missing" : "error", data: entry.snap.data });
+        return;
+      }
+      entry.loadedAt = Date.now();
+      setRulesSnap(ws, { status: "ready", data: sanitizeRandomRules((data as { data?: unknown } | null)?.data) });
+    } catch (error) {
+      console.warn("[random] rules read failed", error);
+      setRulesSnap(ws, { status: "error", data: entry.snap.data });
+    } finally {
+      entry.inflight = null;
+    }
+  })();
+  return entry.inflight;
+}
+
+/** Правила шансов — только Owner и руководство (`enabled`). */
+export function useRandomRules(ws: string | null | undefined, enabled: boolean): RandomRulesSnapshot {
+  const active = Boolean(ws && enabled);
+  useEffect(() => {
+    if (!ws || !enabled) return;
+    const entry = rulesEntryOf(ws);
+    if (entry.snap.status === "idle" || entry.snap.status === "error" || Date.now() - entry.loadedAt > STALE_MS) void loadRules(ws);
+  }, [ws, enabled]);
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => (active && ws ? rulesEntryOf(ws).snap : RULES_IDLE)
+  );
+}
+
+export async function saveRandomRules(ws: string, rules: RandomRules): Promise<RandomRules> {
+  const clean = sanitizeRandomRules(rules);
+  const { data, error } = await supabaseRows.rpc("random_rules_set", { p_workspace: ws, p_data: clean });
+  if (error) {
+    if (isSbMissingError(error)) throw new Error("Правила шансов ещё не включены в базе — обновите SQL.");
+    if (error.code === "42501") throw new Error("Правила шансов меняют Owner и руководство.");
+    throw new Error(error.message || "Не удалось сохранить правила");
+  }
+  const saved = sanitizeRandomRules((data as { data?: unknown } | null)?.data ?? clean);
+  rulesEntryOf(ws).loadedAt = Date.now();
+  setRulesSnap(ws, { status: "ready", data: saved });
+  // Проценты Owner зависят от правил — пересчитать.
+  chanceEpoch += 1;
+  for (const l of listeners) l();
+  return saved;
+}
+
+// ---------------------------------------------------------------- проценты (ТОЛЬКО Owner)
+
+export interface ServerChance {
+  uid: string;
+  /** Итоговый процент (0…100, десятые). */
+  percent: number;
+  /** Ручной вес Owner с группой чека и коэффициентом — до правил. */
+  base: number;
+  /** Какие правила сработали у этого человека. */
+  rules: string[];
+}
+
+/** Растёт при сохранении шансов или правил — хуки процентов перечитывают. */
+let chanceEpoch = 0;
+export function bumpChances() {
+  chanceEpoch += 1;
+  for (const l of listeners) l();
+}
+
+/**
+ * Настоящие проценты пула из базы (`random_chances`, только Owner) — та же
+ * формула, по которой база крутит, с правилами и суммами из выданных
+ * заказов. `null` — функции нет (SQL старее 20261062) или отказ: окно
+ * берёт прежний расчёт в браузере.
+ */
+export async function fetchServerChances(
+  ws: string,
+  pool: DrawPoolEntry[],
+  checkTotal: number | null
+): Promise<Map<string, ServerChance> | null> {
+  if (pool.length === 0) return new Map();
+  const { data, error } = await supabaseRows.rpc("random_chances", {
+    p_workspace: ws,
+    p_pool: pool.slice(0, 50).map((p) => ({ uid: p.uid, name: p.name, count: p.count, busy: p.busy ?? 0 })),
+    p_check: checkTotal && checkTotal > 0 ? checkTotal : null,
+  });
+  if (error || !Array.isArray(data)) {
+    if (error && !isSbMissingError(error) && error.code !== "42501") console.warn("[random] chances read failed", error);
+    return null;
+  }
+  const out = new Map<string, ServerChance>();
+  for (const raw of data as Record<string, unknown>[]) {
+    if (!raw || typeof raw.uid !== "string") continue;
+    out.set(raw.uid, {
+      uid: raw.uid,
+      percent: Number(raw.percent) || 0,
+      base: Number(raw.base) || 0,
+      rules: Array.isArray(raw.rules) ? raw.rules.filter((r): r is string => typeof r === "string") : [],
+    });
+  }
+  return out;
+}
+
+/**
+ * Проценты пула у Owner — из базы, с перечитыванием при смене состава,
+ * суммы чека, шансов или правил. Не Owner — всегда `null` и НИКАКОГО запроса.
+ */
+export function useServerChances(
+  ws: string | null | undefined,
+  enabled: boolean,
+  pool: DrawPoolEntry[],
+  checkTotal: number | null
+): Map<string, ServerChance> | null {
+  const epoch = useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => chanceEpoch
+  );
+  const key = enabled && ws ? JSON.stringify([ws, checkTotal ?? null, pool.map((p) => [p.uid, p.count, p.busy ?? 0])]) : "";
+  const [state, setState] = useState<{ key: string; epoch: number; data: Map<string, ServerChance> | null } | null>(null);
+  useEffect(() => {
+    if (!key || !ws) return;
+    let alive = true;
+    void fetchServerChances(ws, pool, checkTotal).then((data) => {
+      if (alive) setState({ key, epoch, data });
+    });
+    return () => {
+      alive = false;
+    };
+    // pool и checkTotal входят в key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, epoch]);
+  if (!key || !state || state.key !== key) return null;
+  return state.data;
 }

@@ -27,3 +27,4 @@ export * from "@/types/grokAppAccount";
 export * from "@/types/grokAccess";
 
 export * from "@/types/randomSettings";
+export * from "@/types/randomRules";

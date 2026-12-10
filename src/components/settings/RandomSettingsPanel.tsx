@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Banknote, Dices, Loader2, Plus, Scale, X } from "lucide-react";
+import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -78,10 +79,6 @@ export function RandomSettingsPanel() {
   // Превью: шанс, если откликнутся все со столом.
   const poolUids = sorted.filter((m) => deskByUid.has(m.uid)).map((m) => m.uid);
   const chances = chancePercents(poolUids, (uid) => randomWeightOf(uid, clean, orderCounts, poolUids, previewCheck));
-
-  function setWeight(uid: string, w: number) {
-    setDraft((prev) => ({ ...prev, weights: { ...(prev.weights ?? {}), [uid]: w } }));
-  }
 
   function setBandWeight(uid: string, band: number, w: number) {
     setDraft((prev) => {
@@ -286,8 +283,8 @@ export function RandomSettingsPanel() {
             {studio ? "Личный шанс менеджера" : "Личный шанс технаря"}
           </CardTitle>
           <CardDescription>
-            ×1 — обычный шанс, ×2 — вдвое выше, ×0 — на «Рандоме» и в «Своей рулетке» не выпадает (отдать вручную можно).
-            Справа — шанс, если на заказ откликнутся все со столом.
+            Личный вес (×0 — не выпадает, ×1 — обычный, дальше без потолка) и правила для руководства — на «Заказах», панель
+            «Шансы». Здесь — множители по сумме чека; справа — шанс, если откликнутся все со столом (без правил).
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-1.5" data-random-weights>
@@ -330,28 +327,18 @@ export function RandomSettingsPanel() {
                       {hasDesk ? `${chances.get(m.uid) ?? 0} %` : "—"}
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={`Шанс ${displayNameOf(m)}`}>
-                    {RANDOM_WEIGHT_STEPS.map((step) => (
-                      <button
-                        key={step}
-                        type="button"
-                        role="radio"
-                        aria-checked={w === step}
-                        disabled={busy}
-                        onClick={() => setWeight(m.uid, step)}
-                        className={cn(
-                          "min-h-8 min-w-10 rounded-md border px-2 font-mono text-[12px] transition-colors [@media(pointer:coarse)]:min-h-10",
-                          w === step
-                            ? step === 0
-                              ? "border-destructive/40 bg-destructive/10 text-destructive"
-                              : "border-primary/40 bg-primary/12 text-primary"
-                            : "border-border hover:bg-accent"
-                        )}
-                      >
-                        {times(step)}
-                      </button>
-                    ))}
-                  </div>
+                  {/* Личный вес правится на «Заказах» (панель «Шансы», SQL 20261062) — здесь только показ, без дублей. */}
+                  <Link
+                    to="/orders"
+                    className={cn(
+                      "inline-flex min-h-8 shrink-0 items-center rounded-md border px-2 font-mono text-[12px]",
+                      w === 0 ? "border-destructive/40 bg-destructive/10 text-destructive" : w === 1 ? "border-border text-muted-foreground" : "border-primary/40 bg-primary/12 text-primary"
+                    )}
+                    title="Личный вес — на «Заказах», панель «Шансы»"
+                    data-random-personal={w}
+                  >
+                    личный {times(w)}
+                  </Link>
                 </div>
                 {bandLabels.length > 0 ? (
                   <div className="flex flex-wrap items-end gap-2 border-t border-border/60 pt-2" data-random-bands-row>

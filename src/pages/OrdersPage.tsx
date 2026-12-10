@@ -68,7 +68,8 @@ import { ClaimRequestButton, ClaimRequestsList } from "@/components/orders/beta/
 import { copyText } from "@/services/promptService";
 import { firestoreErrorText } from "@/utils/dbError";
 import { packStudioOrderNote, parseOptionalNumber, parseStudioOrderNote } from "@/utils/quickOrder";
-import { myDisplayName, NO_NICK_LABEL } from "@/utils/displayName";
+import { displayNameOf, myDisplayName, NO_NICK_LABEL } from "@/utils/displayName";
+import { isLeadRole } from "@/types/role";
 import { usePersonName } from "@/hooks/usePersonName";
 import { formatCurrency, formatCurrencyAlways } from "@/utils/format";
 import { almatyNoonMillis, formatOrderDate, timeAgo, ymdInTimeZone } from "@/utils/date";
@@ -305,6 +306,8 @@ export default function OrdersPage() {
     candidatesFor,
     randomPoolFor,
     weightFor,
+    drawPoolOf,
+    orderCounts,
     drawRandom,
   } = useOrderAssignment(permissions.isResolved);
 
@@ -935,6 +938,31 @@ export default function OrdersPage() {
     );
   }
 
+  // Панель «Шансы» (SQL 20261062): Owner — всё, Тимлид / Тимлид+ — только
+  // правила. Людей и чисел руководству не передаём вовсе.
+  const chanceRole: "owner" | "lead" | null = !permissions.isResolved
+    ? null
+    : permissions.actsAsOwner
+      ? "owner"
+      : isLeadRole(permissions.role)
+        ? "lead"
+        : null;
+  const chancePeople = useMemo(
+    () =>
+      chanceRole !== "owner"
+        ? []
+        : technicians.map((m) => ({
+            uid: m.uid,
+            name: displayNameOf(m),
+            member: m,
+            hasDesk: deskByUid.has(m.uid),
+            absentToday: scheduleStateOf(scheduleByUid.get(m.uid), todayKey) !== "work",
+            count: orderCounts.get(m.uid) ?? 0,
+            busy: inWorkCounts.get(m.uid) ?? 0,
+          })),
+    [chanceRole, technicians, deskByUid, scheduleByUid, todayKey, orderCounts, inWorkCounts]
+  );
+
   /** Данные, права и действия для нового вида — те же, что у прежнего. */
   function betaModel(): OrdersBetaModel {
     return {
@@ -999,6 +1027,8 @@ export default function OrdersPage() {
       decideClaimRequest: handleDecideClaimRequest,
       claimRequestBusy,
       inWorkOf: (who) => inWorkCounts.get(who) ?? 0,
+      chanceRole,
+      chancePeople,
     };
   }
 
@@ -1106,6 +1136,7 @@ export default function OrdersPage() {
         candidates={assignFor ? candidatesFor(assignFor) : []}
         randomPoolFor={randomPoolFor}
         weightFor={weightFor}
+        drawPoolOf={drawPoolOf}
         startCustom={assignCustom}
         onAssign={async (c) => {
           if (!assignFor) return;

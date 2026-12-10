@@ -22,6 +22,7 @@ import { toast } from "@/components/ui/sonner";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { bigOrderRowKey, bigQueueView, isBigCheck, noteBigQueuePick, useBigOrderQueue } from "@/services/bigOrderQueueService";
 import { chancePercents, orderClaimScope, type WorkOrder, type WorkspaceMember } from "@/types";
+import { useServerChances, type DrawPoolEntry } from "@/services/randomService";
 import { useStudioMode } from "@/config/studio";
 import { useTerms } from "@/config/siteTerms";
 
@@ -36,6 +37,12 @@ interface AssignOrderDialogProps {
   randomPoolFor: (order: WorkOrder, mode?: RandomMode) => OrderCandidate[];
   /** Проценты у Owner: вес в этом пуле при этой сумме чека. */
   weightFor: (poolUids: readonly string[], checkTotal?: number | null) => RandomWeightOf;
+  /**
+   * Пул для базы (заказов за период и «в работе») — проценты Owner берутся из
+   * `random_chances` (с правилами руководства, SQL 20261062). Нет — расчёт в
+   * браузере, как раньше.
+   */
+  drawPoolOf?: (people: readonly { uid: string; name: string }[]) => DrawPoolEntry[];
   /** Открыть окно сразу в «Своей рулетке» (тост с карточки заказа). */
   startCustom?: boolean;
 }
@@ -49,6 +56,7 @@ export function AssignOrderDialog({
   onRandom,
   randomPoolFor,
   weightFor,
+  drawPoolOf,
   startCustom = false,
 }: AssignOrderDialogProps) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -113,11 +121,24 @@ export function AssignOrderDialog({
   );
   // randomPool пересчитывается на каждый рендер — шансы считаем по составу.
   const poolKey = randomPool.map((c) => c.uid).join(",");
-  const chances = useMemo(() => {
+  const chanceUids = useMemo(() => (custom ? customUids : poolKey ? poolKey.split(",") : []), [custom, customUids, poolKey]);
+  const localChances = useMemo(() => {
     if (!actsAsOwner) return null;
-    const uids = custom ? customUids : poolKey ? poolKey.split(",") : [];
-    return chancePercents(uids, weightFor(uids, order?.price ?? null));
-  }, [actsAsOwner, custom, customUids, poolKey, weightFor, order?.price]);
+    return chancePercents(chanceUids, weightFor(chanceUids, order?.price ?? null));
+  }, [actsAsOwner, chanceUids, weightFor, order?.price]);
+  // Настоящие проценты — из базы (только Owner; остальным запроса нет вовсе).
+  const serverPool = useMemo(
+    () => (actsAsOwner && drawPoolOf && order ? drawPoolOf(chanceUids.map((uid) => ({ uid, name: "" }))) : []),
+    [actsAsOwner, drawPoolOf, order, chanceUids]
+  );
+  const serverChances = useServerChances(activeWorkspaceId, Boolean(actsAsOwner && drawPoolOf && order), serverPool, order?.price ?? null);
+  const chances = useMemo(() => {
+    if (!localChances) return null;
+    if (!serverChances) return localChances;
+    const out = new Map<string, number>();
+    for (const uid of chanceUids) out.set(uid, Math.round(serverChances.get(uid)?.percent ?? 0));
+    return out;
+  }, [localChances, serverChances, chanceUids]);
 
   /** Отдать и, если заказ крупный, убрать получившего из очереди «300к+». */
   async function assign(c: OrderCandidate) {

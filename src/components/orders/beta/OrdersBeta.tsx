@@ -10,6 +10,7 @@ import { OrderSteps } from "./OrderSteps";
 import { OrderCard } from "./OrderCard";
 import { OrderDetailsSheet } from "./OrderDetailsSheet";
 import { BackToTop } from "./BackToTop";
+import { ChancesPanel } from "./ChancesPanel";
 import { CANCELLED_EMOJI } from "./orderBits";
 import "./orders-beta.css";
 
@@ -105,6 +106,9 @@ export function OrdersBeta({ model }: { model: OrdersBetaModel }) {
       </div>
 
       {model.canClaim && <OrdersNotifyBanner className="mb-4" />}
+
+      {/* Шансы «Рандома»: Owner — всё, руководство — только правила, остальным нет. */}
+      {model.chanceRole ? <ChancesPanel role={model.chanceRole} people={model.chancePeople} /> : null}
 
       {model.schedulesFailed && (
         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
