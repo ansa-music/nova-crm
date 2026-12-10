@@ -259,29 +259,7 @@ export async function setOrderClaim(workspaceId: string, order: WorkOrder, me: {
   await routeOrderWrite(workspaceId, order, "claim", { on: claim, name: me.name }, () =>
     setDoc(paths.order(workspaceId, order.id), { claims: { [me.uid]: value }, updatedAt: Date.now() }, { merge: true })
   );
-  if (claim && order.createdBy !== me.uid) {
-    await sendNotification(
-      {
-        workspaceId,
-        title: `${me.name} готов взять заказ ${order.client}`,
-        body: order.osSource
-          ? "Выберите технаря прямо на своём столе — окно откроется само."
-          : studioSavedFor(workspaceId)
-            ? "Выдайте заказ ему или выберите другого менеджера."
-            : "Выдайте заказ ему или выберите другого технаря.",
-        priority: "normal",
-        fromUid: me.uid,
-        fromName: me.name,
-        target: "selected",
-        // Заказ со стола ОС — ведём на его строку с открытым выбором
-        // технаря (`?pick=`), а не на «Заказы».
-        href: order.osSource
-          ? `${deskRowHref(order.osSource.pageId, order.osSource.tabId, order.osSource.rowId)}&pick=${encodeURIComponent(order.id)}`
-          : "/orders",
-      },
-      [order.createdBy]
-    ).catch(() => {});
-  }
+  // Уведомление об отклике убрано по просьбе Nurba (10.12.2026): отклики видны на «Заказах» сами.
 }
 
 /**
@@ -307,18 +285,7 @@ export async function setOrderClaimFor(
   } else {
     await sbOrderCall(workspaceId, order.id, "order_claim_for", { uid: target.uid, on: claim, name: target.name });
   }
-  await sendNotification(
-    {
-      workspaceId,
-      title: claim ? `За вас откликнулись на заказ ${order.client}` : `Ваш отклик на заказ ${order.client} снят`,
-      body: claim ? `Отклик поставил(а) ${by.name}.` : `Отклик снял(а) ${by.name}.`,
-      priority: "normal",
-      fromUid: by.uid,
-      fromName: by.name,
-      target: "selected",
-    },
-    [target.uid]
-  ).catch(() => {});
+  // Без уведомления технарю (просьба Nurba 10.12.2026).
 }
 
 export interface OrderCandidate {

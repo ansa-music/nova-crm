@@ -788,20 +788,7 @@ export default function OrdersPage() {
       async () => {
         await requestClaim(workspaceId, order.id, myName);
         toast.success("Запрос отправлен руководству");
-        // Руководству — в колокольчик, БЕЗ href: с «/orders» сыграл бы звук нового заказа.
-        const leads = members.filter((m) => m.status === "active" && hasFullAccess(m.role) && m.uid !== uid).map((m) => m.uid);
-        await sendNotification(
-          {
-            workspaceId,
-            title: `${myName} просит отклик на заказ ${order.client}`,
-            body: "У него уже есть заказ в работе. Принять или отклонить — в панели заказа на «Заказах».",
-            priority: "normal",
-            fromUid: uid,
-            fromName: myName,
-            target: "selected",
-          },
-          leads
-        ).catch(() => {});
+        // Без уведомления руководству (просьба Nurba 10.12.2026): запрос виден на «Заказах».
       },
       "Не удалось отправить запрос"
     );
@@ -817,26 +804,12 @@ export default function OrdersPage() {
   function handleDecideClaimRequest(request: ClaimRequest, approve: boolean) {
     if (!activeWorkspaceId) return;
     const workspaceId = activeWorkspaceId;
-    const order = (orders ?? []).find((o) => o.id === request.orderId);
-    const client = order?.client ?? "";
     void withClaimRequestBusy(
       request.id,
       async () => {
         await decideClaimRequest(workspaceId, request.id, approve);
         const name = nameOf(request.techUid, request.techName);
         toast.success(approve ? `${name}: отклик поставлен` : `${name}: запрос отклонён`);
-        await sendNotification(
-          {
-            workspaceId,
-            title: approve ? `Запрос принят: вы откликнулись на заказ ${client}` : `Запрос на отклик по заказу ${client} отклонён`,
-            body: approve ? `Отклик поставил(а) ${myName}.` : `Отклонил(а) ${myName}.`,
-            priority: "normal",
-            fromUid: uid,
-            fromName: myName,
-            target: "selected",
-          },
-          [request.techUid]
-        ).catch(() => {});
       },
       approve ? "Не удалось принять запрос" : "Не удалось отклонить запрос"
     );
