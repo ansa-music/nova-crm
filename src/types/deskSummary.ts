@@ -31,6 +31,12 @@ export interface DeskSummary {
   hotCount?: number;
   /** Сколько заказов ждут оплату (isWaitingStatusLabel) — по всем строкам вкладки. */
   waitingCount?: number;
+  /**
+   * Сколько строк подсвечено «новыми» (`row.highlight`) — по всем строкам
+   * вкладки; 0, если снимать подсветку этому человеку нельзя (нет правки).
+   * Для янтарной кнопки «N новых · снять» в шапке «Нового вида».
+   */
+  highlightCount?: number;
 }
 
 export interface DeskTableActions {
@@ -38,6 +44,8 @@ export interface DeskTableActions {
   addRow: () => void;
   /** Открыть диалог быстрого заказа (как кнопка «Заказ»). */
   quickOrder: () => void;
+  /** Снять подсветку со всех строк (как «N новых · снять» в тулбаре, с той же отменой). */
+  clearHighlights: () => void;
   canAddRow: boolean;
   canQuickOrder: boolean;
 }

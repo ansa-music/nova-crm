@@ -105,7 +105,7 @@ export function RandomModeChooser({ statsOf, onPick, disabled = false, busy = fa
             ) : (
               <Dices className="h-3.5 w-3.5 transition-transform duration-300 group-hover:-rotate-12 group-hover:scale-110" />
             )}
-            Рандом
+            Фортуна
           </motion.button>
         ) : (
           <motion.div
@@ -117,7 +117,7 @@ export function RandomModeChooser({ statsOf, onPick, disabled = false, busy = fa
             exit={reduce ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, scale: 0.92, transition: { duration: 0.1 } }}
             transition={t}
             role="group"
-            aria-label="Среди кого крутить «Рандом»"
+            aria-label="Среди кого крутить «Фортуну»"
           >
             <motion.span
               aria-hidden

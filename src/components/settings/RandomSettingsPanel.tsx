@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Banknote, Dices, Loader2, Plus, Scale, X } from "lucide-react";
-import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -9,6 +8,8 @@ import { Alert } from "@/components/ui/alert";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { toast } from "@/components/ui/sonner";
 import { useOrderAssignment } from "@/hooks/useOrderAssignment";
+import { ChanceRulesEditor } from "@/components/orders/beta/ChancesPanel";
+import { RandomOwnerChances, type ChancePerson } from "@/components/settings/RandomOwnerChances";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useStudioMode } from "@/config/studio";
 import { bigQueueView, shortMoney, useBigOrderQueue } from "@/services/bigOrderQueueService";
@@ -26,6 +27,7 @@ import {
   randomSettingsKey,
   randomWeightOf,
   sanitizeRandomSettings,
+  scheduleStateOf,
   type RandomSettings,
 } from "@/types";
 
@@ -46,7 +48,22 @@ function times(n: number): string {
  */
 export function RandomSettingsPanel() {
   const { activeWorkspaceId, activeWorkspace } = useWorkspace();
-  const { technicians, deskByUid, orderCounts } = useOrderAssignment(true);
+  const { technicians, deskByUid, orderCounts, inWorkCounts, scheduleByUid, todayKey } = useOrderAssignment(true);
+  // Все, кто работает за столом (Технарь основной или второй ролью, Owner;
+  // `useOrderAssignment.technicians`), — без стола или выходные тоже, приглушённо.
+  const chancePeople: ChancePerson[] = useMemo(
+    () =>
+      technicians.map((m) => ({
+        uid: m.uid,
+        name: displayNameOf(m),
+        member: m,
+        hasDesk: deskByUid.has(m.uid),
+        absentToday: scheduleStateOf(scheduleByUid.get(m.uid), todayKey) !== "work",
+        count: orderCounts.get(m.uid) ?? 0,
+        busy: inWorkCounts.get(m.uid) ?? 0,
+      })),
+    [technicians, deskByUid, scheduleByUid, todayKey, orderCounts, inWorkCounts]
+  );
   // «NOVA Studio»: те же люди называются менеджерами (только подписи).
   const studio = useStudioMode();
   const snap = useRandomSettings(activeWorkspaceId, true, activeWorkspace?.randomSettings);
@@ -55,9 +72,16 @@ export function RandomSettingsPanel() {
   const [draft, setDraft] = useState<RandomSettings>(saved);
   const [busy, setBusy] = useState(false);
   const [bandInput, setBandInput] = useState("");
-  const [previewBand, setPreviewBand] = useState(-1);
+  // Пришёл новый снимок настроек (например, Owner поменял ручной вес в карточке
+  // выше): черновик без правок берём целиком, а правленый (K, пороги, множители)
+  // не трогаем — сливаем только ручные веса, их черновик не правит.
+  const prevSavedKey = useRef(savedKey);
   useEffect(() => {
-    setDraft(saved);
+    const prevKey = prevSavedKey.current;
+    prevSavedKey.current = savedKey;
+    setDraft((prev) =>
+      randomSettingsKey(sanitizeRandomSettings(prev)) === prevKey ? saved : { ...prev, weights: saved.weights }
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedKey]);
 
@@ -68,17 +92,11 @@ export function RandomSettingsPanel() {
   const boost = clean.fewerOrdersBoost ?? 0;
   const bands = clean.checkBands ?? [];
   const bandLabels = checkBandLabels(bands);
-  const shownBand = previewBand < bandLabels.length ? previewBand : -1;
-  // Сумма-представитель группы — для превью (порог группы или чуть ниже первого).
-  const previewCheck = shownBand < 0 ? null : shownBand === 0 ? Math.max(1, bands[0] - 1) : bands[shownBand - 1];
 
   const sorted = useMemo(
     () => [...technicians].sort((a, b) => displayNameOf(a).localeCompare(displayNameOf(b), "ru")),
     [technicians]
   );
-  // Превью: шанс, если откликнутся все со столом.
-  const poolUids = sorted.filter((m) => deskByUid.has(m.uid)).map((m) => m.uid);
-  const chances = chancePercents(poolUids, (uid) => randomWeightOf(uid, clean, orderCounts, poolUids, previewCheck));
 
   function setBandWeight(uid: string, band: number, w: number) {
     setDraft((prev) => {
@@ -105,7 +123,6 @@ export function RandomSettingsPanel() {
       }
       return { ...prev, checkBands: nextClean, bandWeights };
     });
-    setPreviewBand(-1);
   }
 
   function addBand(value: number) {
@@ -127,7 +144,7 @@ export function RandomSettingsPanel() {
     setBusy(true);
     try {
       await saveRandomSettings(activeWorkspaceId, next);
-      toast.success("Шансы «Рандома» сохранены");
+      toast.success("Шансы «Фортуны» сохранены");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Не удалось сохранить шансы");
     } finally {
@@ -138,7 +155,7 @@ export function RandomSettingsPanel() {
   if (snap.status === "missing") {
     return (
       <Alert tone="warning">
-        Шансы «Рандома» ещё не включены в базе: обновите SQL (плашка сверху). До этого барабан крутит всех поровну.
+        Шансы «Фортуны» ещё не включены в базе: обновите SQL (плашка сверху). До этого барабан крутит всех поровну.
       </Alert>
     );
   }
@@ -270,47 +287,43 @@ export function RandomSettingsPanel() {
           {bigView && bigView.queue.length > 0 ? (
             <p className="text-xs text-muted-foreground">
               Чеки от {shortMoney(bigView.threshold)} выдаются через очередь «Заказы от {shortMoney(bigView.threshold)}+» —
-              «Рандом» там не крутится.
+              «Фортуна» там не крутится.
             </p>
           ) : null}
         </CardContent>
       </Card>
 
+      {/* Точечная подкрутка Owner: настоящие проценты и ручной вес (переехало с «Заказов»). */}
+      <RandomOwnerChances people={chancePeople} />
+
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Dices className="h-4 w-4 text-primary" />
-            {studio ? "Личный шанс менеджера" : "Личный шанс технаря"}
+            Правила для руководства
           </CardTitle>
           <CardDescription>
-            Личный вес (×0 — не выпадает, ×1 — обычный, дальше без потолка) и правила для руководства — на «Заказах», панель
-            «Шансы». Здесь — множители по сумме чека; справа — шанс, если откликнутся все со столом (без правил).
+            Их же видят и включают Тимлид и Тимлид+ (на «Заказах» — кнопка «Шансы» внизу слева), но без чисел и без ваших
+            ручных весов.
           </CardDescription>
         </CardHeader>
+        <CardContent>
+          <ChanceRulesEditor />
+        </CardContent>
+      </Card>
+
+      {bandLabels.length > 0 ? (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Banknote className="h-4 w-4 text-primary" />
+            {studio ? "Множители менеджеров по чеку" : "Множители технарей по чеку"}
+          </CardTitle>
+          <CardDescription>Множитель на каждую группу суммы чека — поверх личного веса.</CardDescription>
+        </CardHeader>
         <CardContent className="flex flex-col gap-1.5" data-random-weights>
-          {bandLabels.length > 0 ? (
-            <div className="mb-1 flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Шанс для чека">
-              <span className="text-xs text-muted-foreground">Шанс для чека:</span>
-              {[-1, ...bandLabels.map((_, i) => i)].map((i) => (
-                <button
-                  key={i}
-                  type="button"
-                  role="radio"
-                  aria-checked={shownBand === i}
-                  onClick={() => setPreviewBand(i)}
-                  className={cn(
-                    "min-h-8 rounded-md border px-2.5 text-[12px] transition-colors",
-                    shownBand === i ? "border-primary/40 bg-primary/12 text-primary" : "border-border hover:bg-accent"
-                  )}
-                >
-                  {i < 0 ? "любой" : bandLabels[i]}
-                </button>
-              ))}
-            </div>
-          ) : null}
           {sorted.length === 0 ? <p className="text-sm text-muted-foreground">{studio ? "Менеджеров пока нет." : "Технарей пока нет."}</p> : null}
           {sorted.map((m) => {
-            const w = personalRandomWeight(clean, m.uid);
             const hasDesk = deskByUid.has(m.uid);
             return (
               <div key={m.uid} className="flex flex-col gap-2 rounded-lg border border-border p-2.5" data-random-row={m.uid}>
@@ -320,25 +333,10 @@ export function RandomSettingsPanel() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{displayNameOf(m)}</p>
                       <p className="truncate text-xs text-muted-foreground">
-                        {hasDesk ? `заказов за период: ${orderCounts.get(m.uid) ?? 0}` : "стола нет — в рандом не попадает"}
+                        {hasDesk ? `заказов за период: ${orderCounts.get(m.uid) ?? 0}` : "стола нет — в «Фортуну» не попадает"}
                       </p>
                     </div>
-                    <span className="shrink-0 font-mono text-[13px] tabular-nums text-primary" title="Шанс, если откликнутся все">
-                      {hasDesk ? `${chances.get(m.uid) ?? 0} %` : "—"}
-                    </span>
                   </div>
-                  {/* Личный вес правится на «Заказах» (панель «Шансы», SQL 20261062) — здесь только показ, без дублей. */}
-                  <Link
-                    to="/orders"
-                    className={cn(
-                      "inline-flex min-h-8 shrink-0 items-center rounded-md border px-2 font-mono text-[12px]",
-                      w === 0 ? "border-destructive/40 bg-destructive/10 text-destructive" : w === 1 ? "border-border text-muted-foreground" : "border-primary/40 bg-primary/12 text-primary"
-                    )}
-                    title="Личный вес — на «Заказах», панель «Шансы»"
-                    data-random-personal={w}
-                  >
-                    личный {times(w)}
-                  </Link>
                 </div>
                 {bandLabels.length > 0 ? (
                   <div className="flex flex-wrap items-end gap-2 border-t border-border/60 pt-2" data-random-bands-row>
@@ -376,9 +374,10 @@ export function RandomSettingsPanel() {
           })}
         </CardContent>
       </Card>
+      ) : null}
 
       <div className="flex flex-wrap gap-2">
-        <Button disabled={!dirty || busy} onClick={() => void save(clean)} className="gap-2">
+        <Button disabled={!dirty || busy} onClick={() => void save({ ...clean, weights: saved.weights })} className="gap-2">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           Сохранить
         </Button>

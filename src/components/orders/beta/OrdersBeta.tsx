@@ -10,7 +10,7 @@ import { OrderSteps } from "./OrderSteps";
 import { OrderCard } from "./OrderCard";
 import { OrderDetailsSheet } from "./OrderDetailsSheet";
 import { BackToTop } from "./BackToTop";
-import { ChancesPanel } from "./ChancesPanel";
+import { ChancesCornerButton } from "./ChancesPanel";
 import { CANCELLED_EMOJI } from "./orderBits";
 import "./orders-beta.css";
 
@@ -107,12 +107,9 @@ export function OrdersBeta({ model }: { model: OrdersBetaModel }) {
 
       {model.canClaim && <OrdersNotifyBanner className="mb-4" />}
 
-      {/* Шансы «Рандома»: Owner — всё, руководство — только правила, остальным нет. */}
-      {model.chanceRole ? <ChancesPanel role={model.chanceRole} people={model.chancePeople} /> : null}
-
       {model.schedulesFailed && (
         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-          <span className="min-w-0 flex-1">График не прочитан — выходные сейчас не учитываются в «Рандоме» и в пометках при выдаче.</span>
+          <span className="min-w-0 flex-1">График не прочитан — выходные сейчас не учитываются в «Фортуне» и в пометках при выдаче.</span>
           <button type="button" onClick={model.retrySchedules} className="min-h-11 shrink-0 font-medium underline underline-offset-2 sm:min-h-0">
             Повторить
           </button>
@@ -182,6 +179,8 @@ export function OrdersBeta({ model }: { model: OrdersBetaModel }) {
         </>
       )}
 
+      {/* Шансы: маленькая кнопка слева внизу — правила; Owner тут видит то же, что руководство. */}
+      {model.chanceRole ? <ChancesCornerButton /> : null}
       <BackToTop />
 
       <OrderDetailsSheet order={openOrder} model={model} onClose={() => setOpenId(null)} />

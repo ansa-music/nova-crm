@@ -2626,8 +2626,11 @@ export default function DynamicTablePage() {
       {/* Бета: итоги «Общий · Готово · В работе · Ждём» крупными карточками
           под шапкой (без беты они строкой моно в шапке — DeskSummaryInline). */}
       {/* Бета, только на СВОЁМ столе: «Добрый день, <ник> · 2 горят · 1 ждёт оплату». */}
-      {beta && isOwnDesk && !chromeHidden && !personalSpaceOpen ? (
-        <DeskBetaGreeting store={summaryStore} nick={myDisplayName(profile, members)} />
+      {/* Янтарная «N новых · снять» — одна, в тулбаре (в шапке была дублем). */}
+      {beta && !chromeHidden && !personalSpaceOpen && isOwnDesk ? (
+        <div className="desk-beta-lead">
+          <DeskBetaGreeting store={summaryStore} nick={myDisplayName(profile, members)} />
+        </div>
       ) : null}
       {beta && !chromeHidden && !personalSpaceOpen ? (
         <DeskBetaMetrics store={summaryStore} />

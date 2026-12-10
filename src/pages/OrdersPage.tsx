@@ -305,9 +305,6 @@ export default function OrdersPage() {
     scheduleBlockReasonFor,
     candidatesFor,
     randomPoolFor,
-    weightFor,
-    drawPoolOf,
-    orderCounts,
     drawRandom,
   } = useOrderAssignment(permissions.isResolved);
 
@@ -938,8 +935,8 @@ export default function OrdersPage() {
     );
   }
 
-  // Панель «Шансы» (SQL 20261062): Owner — всё, Тимлид / Тимлид+ — только
-  // правила. Людей и чисел руководству не передаём вовсе.
+  // Кнопка «Шансы» (SQL 20261062): Owner, Тимлид, Тимлид+ — только правила.
+  // Людей и чисел с этого экрана не передаём никому (подкрутка Owner — в настройках).
   const chanceRole: "owner" | "lead" | null = !permissions.isResolved
     ? null
     : permissions.actsAsOwner
@@ -947,22 +944,6 @@ export default function OrdersPage() {
       : isLeadRole(permissions.role)
         ? "lead"
         : null;
-  const chancePeople = useMemo(
-    () =>
-      chanceRole !== "owner"
-        ? []
-        : technicians.map((m) => ({
-            uid: m.uid,
-            name: displayNameOf(m),
-            member: m,
-            hasDesk: deskByUid.has(m.uid),
-            absentToday: scheduleStateOf(scheduleByUid.get(m.uid), todayKey) !== "work",
-            count: orderCounts.get(m.uid) ?? 0,
-            busy: inWorkCounts.get(m.uid) ?? 0,
-          })),
-    [chanceRole, technicians, deskByUid, scheduleByUid, todayKey, orderCounts, inWorkCounts]
-  );
-
   /** Данные, права и действия для нового вида — те же, что у прежнего. */
   function betaModel(): OrdersBetaModel {
     return {
@@ -1028,7 +1009,6 @@ export default function OrdersPage() {
       claimRequestBusy,
       inWorkOf: (who) => inWorkCounts.get(who) ?? 0,
       chanceRole,
-      chancePeople,
     };
   }
 
@@ -1135,8 +1115,6 @@ export default function OrdersPage() {
         }}
         candidates={assignFor ? candidatesFor(assignFor) : []}
         randomPoolFor={randomPoolFor}
-        weightFor={weightFor}
-        drawPoolOf={drawPoolOf}
         startCustom={assignCustom}
         onAssign={async (c) => {
           if (!assignFor) return;
@@ -1205,7 +1183,7 @@ export default function OrdersPage() {
       {schedulesFailed && (
         <div className="mb-4">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-            <span className="min-w-0 flex-1">График не прочитан — выходные сейчас не учитываются в «Рандоме» и в пометках при выдаче.</span>
+            <span className="min-w-0 flex-1">График не прочитан — выходные сейчас не учитываются в «Фортуне» и в пометках при выдаче.</span>
             <button
               type="button"
               onClick={retrySchedules}

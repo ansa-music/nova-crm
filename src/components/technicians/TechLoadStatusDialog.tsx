@@ -12,7 +12,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "@/components/ui/sonner";
 import { saveTechLoadStatusKinds, updateWorkspace } from "@/services/workspaceService";
-import { autoTechLoadKind, TECH_LOAD_KIND_LABELS, techLoadKindForOption } from "@/utils/techLoad";
+import { autoTechLoadKind, isPaymentStatusOption, TECH_LOAD_KIND_LABELS, techLoadKindForOption } from "@/utils/techLoad";
 import type { StatusOption, TechLoadKind } from "@/types";
 
 const KINDS: TechLoadKind[] = ["busy", "free", "payment", "rework", "freeze"];
@@ -41,7 +41,7 @@ export function TechLoadStatusDialog({
       // keep following their names when those rules improve.
       const overrides = Object.fromEntries(
         statusOptions
-          .filter((o) => draft[o.value] && draft[o.value] !== autoTechLoadKind(o.label, o.value))
+          .filter((o) => !isPaymentStatusOption(o) && draft[o.value] && draft[o.value] !== autoTechLoadKind(o.label, o.value))
           .map((o) => [o.value, draft[o.value]])
       );
       await saveTechLoadStatusKinds(workspaceId, overrides);
@@ -77,7 +77,7 @@ export function TechLoadStatusDialog({
           <DialogTitle>Статусы на «Технари»</DialogTitle>
           <DialogDescription>
             Технарь «Занят», если в этом месяце у него есть хоть один заказ в статусе «Занят». «Свободен» — заказ
-            закрыт. «Ждём оплату», «Переделка» и «Заморозка» не занимают, их число видно отдельно. Заказ без статуса
+            закрыт. «Ждём оплату» (всегда), «Переделка» и «Заморозка» не занимают, их число видно отдельно. Заказ без статуса
             не занимает.
           </DialogDescription>
         </DialogHeader>
@@ -86,6 +86,16 @@ export function TechLoadStatusDialog({
             <div key={option.value} className="flex min-w-0 items-center gap-3">
               <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: `hsl(${option.color})` }} />
               <span className="min-w-0 flex-1 truncate text-sm">{option.label}</span>
+              {isPaymentStatusOption(option) ? (
+                // «Ждём оплату» — всегда «Ждём оплату»: занятым не делает никогда.
+                <span
+                  className="flex h-8 w-36 shrink-0 items-center rounded-md border border-dashed border-border px-3 text-sm text-muted-foreground"
+                  title="Ждём оплату никогда не занимает технаря — заказ сделан, ждут только деньги"
+                  data-payment-fixed
+                >
+                  {TECH_LOAD_KIND_LABELS.payment} · всегда
+                </span>
+              ) : (
               <Select
                 value={draft[option.value]}
                 onValueChange={(value) => setDraft((prev) => ({ ...prev, [option.value]: value as TechLoadKind }))}
@@ -101,6 +111,7 @@ export function TechLoadStatusDialog({
                   ))}
                 </SelectContent>
               </Select>
+              )}
             </div>
           ))}
         </div>

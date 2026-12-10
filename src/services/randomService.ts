@@ -67,7 +67,7 @@ function setSnap(ws: string, snap: RandomSettingsSnapshot) {
 function errorText(error: { code?: string; message?: string } | null | undefined, fallback: string): string {
   if (!error) return fallback;
   if (isSbMissingError(error)) return "Шансы ещё не включены в базе — обновите SQL.";
-  if (error.code === "42501") return "Шансы «Рандома» видит и правит только Owner.";
+  if (error.code === "42501") return "Шансы «Фортуны» видит и правит только Owner.";
   return error.message || fallback;
 }
 
@@ -230,7 +230,7 @@ export async function drawOnServer(args: {
       throw new RandomNoWinnerError("Выпасть некому: у всех в барабане шанс ×0 — выдайте заказ вручную");
     }
     if (text.includes("unavailable")) {
-      throw new RandomNoWinnerError("«Рандом» сейчас не сработал — выдайте заказ вручную или попробуйте позже");
+      throw new RandomNoWinnerError("«Фортуна» сейчас не сработала — выдайте заказ вручную или попробуйте позже");
     }
     throw new Error(errorText(error, "Не удалось крутить барабан"));
   }

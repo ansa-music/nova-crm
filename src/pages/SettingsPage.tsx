@@ -170,7 +170,7 @@ const SETTINGS_NAV = [
   { value: "backup", label: "Бэкап", icon: Download, owner: true },
   { value: "rows", label: "Строки таблиц", icon: Database, owner: true },
   { value: "cashbox", label: "Касса", icon: Wallet, owner: true },
-  { value: "random", label: "Рандом", icon: Dices, owner: true },
+  { value: "random", label: "Фортуна", icon: Dices, owner: true },
   { value: "clientcard", label: "Визитка", icon: IdCard, owner: true },
   { value: "periods", label: "Периоды", icon: CalendarRange, owner: true },
   { value: "sound", label: "Звук заказа", icon: Music, owner: true },

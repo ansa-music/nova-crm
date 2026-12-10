@@ -325,7 +325,18 @@ export function autoTechLoadKind(label: string, value: string): TechLoadKind {
   return "busy";
 }
 
+/**
+ * Статус вида «Ждём оплату» (по названию): заказ сделан, ждут только деньги.
+ * Он ВСЕГДА `payment` — карта статусов Owner его не переопределяет (просьба
+ * владельца 10.12.2026: «Ждём оплату» не делает занятым и не снижает шанс
+ * «Фортуны»). Одно место для всех: «Технари», дашборд, «Заказы», перенос.
+ */
+export function isPaymentStatusOption(option: Pick<StatusOption, "label" | "value">): boolean {
+  return autoTechLoadKind(option.label, option.value) === "payment";
+}
+
 export function techLoadKindForOption(option: StatusOption, kinds: Record<string, TechLoadKind> | undefined): TechLoadKind {
+  if (isPaymentStatusOption(option)) return "payment";
   return kinds?.[option.value] ?? autoTechLoadKind(option.label, option.value);
 }
 
@@ -339,10 +350,12 @@ export function effectiveTechLoadKinds(
   workspace: Pick<Workspace, "techLoadStatusKinds" | "techLoadStatusKindsVersion" | "statusOptions"> | null | undefined
 ): Record<string, TechLoadKind> | undefined {
   const kinds = workspace?.techLoadStatusKinds;
-  if (!kinds || (workspace?.techLoadStatusKindsVersion ?? 0) >= 2) return kinds;
+  if (!kinds) return kinds;
+  // Статус вида «Ждём оплату» — всегда `payment`, какой бы ни была карта
+  // (и старая, и версии 2): его запись из карты выкидываем.
   const next = { ...kinds };
   for (const option of workspace?.statusOptions ?? []) {
-    if (next[option.value] === "busy" && autoTechLoadKind(option.label, option.value) === "payment") delete next[option.value];
+    if (isPaymentStatusOption(option)) delete next[option.value];
   }
   return next;
 }
@@ -393,6 +406,7 @@ export function summarizeDeskLoad(
       summary.approval += count;
       continue;
     }
+    // «Ждём оплату» — всегда `payment` (`techLoadKindForOption`), занятым не делает.
     const kind = option ? techLoadKindForOption(option, kinds) : autoTechLoadKind(raw, raw);
     summary[kind] += count;
     if (kind === "free" && !isCancelledStatus(option?.label ?? raw, option?.value ?? raw)) summary.done += count;

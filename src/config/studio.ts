@@ -195,7 +195,7 @@ export const STUDIO_SITE: SiteConfig = {
   },
   roles: { manager: "Менеджер" },
   nav: {
-    labels: { orders: "Рандом", dashboard: "Дашборд" },
+    labels: { orders: "Фортуна", dashboard: "Дашборд" },
     hidden: ["leads", "big-orders", "desk-editing", "team"],
     // Owner своего стола не держит («Рандом» не отдаёт заказы отошедшему Owner) — дом на «Столах».
     home: { owner: "/desks" },

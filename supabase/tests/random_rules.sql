@@ -196,6 +196,14 @@ select tst.expect('«ровно всем» (без правил) — 50 / 50',
   tst.jval('RO', $q$select string_agg(x ->> 'percent', ',' order by o) from jsonb_array_elements(random_chances('RW', '[{"uid":"RT1","count":0},{"uid":"RT2","count":9}]', null)) with ordinality t(x, o)$q$),
   '50.0,50.0');
 
+-- Owner и Тимлид-технарь в пуле не отбрасываются (база роли не проверяет).
+select tst.expect('Owner и Тимлид в пуле процентов — оба на месте',
+  tst.jval('RO', $q$select string_agg((x ->> 'uid') || '=' || (x ->> 'percent'), ',' order by o) from jsonb_array_elements(random_chances('RW', '[{"uid":"RO"},{"uid":"RLP"}]', null)) with ordinality t(x, o)$q$),
+  'RO=50.0,RLP=50.0');
+select tst.expect('Owner может выпасть в броске',
+  ((select count(*) from generate_series(1, 40) g
+    where tst.jval('RO', $q$select random_draw('RW', null, 'x', '[{"uid":"RO"},{"uid":"RLP"}]', null, 'O') ->> 'winner'$q$) = 'RO') > 0)::text, 'true');
+
 -- Спин зрителям — без весов.
 select tst.expect('спин для зрителей без весов',
   tst.jval('RT1', $q$select (random_spin_latest('RW')::text ~ '(weight|percent|base|"w")')::text$q$), 'false');

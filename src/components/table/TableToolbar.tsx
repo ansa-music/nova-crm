@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowDownUp,
   ArrowDownNarrowWide,
   ArrowUpNarrowWide,
+  BellRing,
   Bookmark,
   CalendarDays,
   GripVertical,
@@ -61,6 +62,10 @@ import { DEFAULT_ROW_ORDER_MODE, ROW_ORDER_MODE_LABELS, type RowOrderMode } from
 import type { SavedTableView } from "@/utils/savedTableViews";
 import { DATE_PRESET_LABELS, DATE_PRESET_ORDER, type DatePreset } from "@/utils/dateRanges";
 import { useUiBeta } from "@/config/uiBeta";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { PopoverArrow } from "@radix-ui/react-popover";
+import { useAuthStore } from "@/store/authStore";
+import { pluralRu } from "@/utils/format";
 
 interface TableToolbarProps {
   columns: PageColumn[];
@@ -155,7 +160,35 @@ const CHIP_IDLE = "border-border bg-transparent text-foreground/80 hover:text-fo
 const CHIP_ACTIVE = "border-primary/30 bg-primary/12 text-primary";
 // Активная кнопка сегмента видов: тот же тон, что у активного чипа, без рамки
 // (рамку даёт сам сегмент). hover тоже акцентный — ghost иначе гасил бы её в серый.
-const SEGMENT_ACTIVE = "bg-primary/12 text-primary hover:bg-primary/12 hover:text-primary";
+const SEGMENT_ACTIVE = "bg-primary text-primary-foreground shadow-sm hover:bg-primary hover:text-primary-foreground";
+
+const VIEW_MODE_ICONS: Record<TableViewMode, typeof Table2> = {
+  table: Table2,
+  cards: LayoutList,
+  kanban: Kanban,
+};
+
+/**
+ * Подсказка «Можно смотреть таблицей, карточками или канбаном» — один раз на
+ * человека (ключ с uid, localStorage). Закрыл крестиком, кликнул мимо или
+ * сам переключил вид — больше не показываем.
+ */
+const VIEW_HINT_KEY = "nova:view-switch-hint-seen:";
+function viewHintSeen(uid: string): boolean {
+  try {
+    return window.localStorage.getItem(VIEW_HINT_KEY + uid) === "1";
+  } catch {
+    // Приватный режим / запрет хранилища — не надоедаем подсказкой.
+    return true;
+  }
+}
+function markViewHintSeen(uid: string) {
+  try {
+    window.localStorage.setItem(VIEW_HINT_KEY + uid, "1");
+  } catch {
+    // ничего: подсказка просто покажется ещё раз
+  }
+}
 
 export function TableToolbar({
   columns,
@@ -251,6 +284,54 @@ export function TableToolbar({
     return () => window.clearTimeout(t);
   }, [focusSearchToken]);
 
+  // Подсказка про виды — один раз на человека, с задержкой, чтобы не
+  // выскакивать поверх загрузки стола.
+  const hintUid = useAuthStore((s) => s.profile?.uid ?? s.firebaseUser?.uid ?? "");
+  const [viewHintOpen, setViewHintOpen] = useState(false);
+  useEffect(() => {
+    if (!hintUid || viewHintSeen(hintUid)) return;
+    const t = window.setTimeout(() => setViewHintOpen(true), 1500);
+    return () => window.clearTimeout(t);
+  }, [hintUid]);
+  const dismissViewHint = useCallback(() => {
+    setViewHintOpen(false);
+    if (hintUid) markViewHintSeen(hintUid);
+  }, [hintUid]);
+  const pickView = (mode: TableViewMode) => {
+    if (viewHintOpen || (hintUid && !viewHintSeen(hintUid))) dismissViewHint();
+    onViewModeChange(mode);
+  };
+  const viewModes = (["table", "cards", "kanban"] as TableViewMode[]).filter(
+    (mode) => mode !== "kanban" || hasStatusColumn
+  );
+
+  // «N новых · снять» — янтарная кнопка (цвет подсветки новых заказов).
+  // Рисуется дважды: на телефоне сразу после поиска (иначе уезжала за край
+  // строки), на десктопе — справа, перед «Строкой». Видна только одна.
+  const newWord = pluralRu(highlightCount, ["новый", "новых", "новых"]);
+  const renderNewChip = (placement: string) =>
+    highlightCount > 0 && onClearHighlights ? (
+      <button
+        type="button"
+        onClick={onClearHighlights}
+        className={cn(
+          "table-new-chip h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-warning bg-warning px-3.5 text-[13px] font-semibold leading-none text-warning-foreground shadow-sm transition-[filter] hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:h-8 sm:px-3",
+          placement
+        )}
+        title="Снять подсветку со всех строк. По одной — «⋯» у строки или Alt+клик по номеру"
+        aria-label={`${highlightCount} ${newWord} — снять подсветку со всех`}
+      >
+        <BellRing className="table-new-chip-ico h-4 w-4 shrink-0" aria-hidden />
+        <span>
+          {highlightCount} {newWord}
+        </span>
+        <span aria-hidden className="opacity-70">
+          ·
+        </span>
+        <span>снять</span>
+      </button>
+    ) : null;
+
   const countLabel =
     typeof visibleCount === "number" && typeof totalCount === "number"
       ? visibleCount === totalCount
@@ -313,6 +394,8 @@ export function TableToolbar({
           )}
         </div>
       </div>
+
+      {renderNewChip("inline-flex sm:hidden")}
 
       {/* «Все N» и «Не готово N» — единственные чипы статусов на виду; чипы по
           отдельным статусам уехали в «⋯ → Статус», иначе на столе с шестью
@@ -562,47 +645,67 @@ export function TableToolbar({
         </button>
       )}
 
-      {/* Канбану нужен столбец-статус, таблице и карточкам — нет. На телефоне
-          сегмент видов нужен под пальцем (кнопки 40×36, были 34×28), на десктопе
-          он в «⋯». Активный вид — акцентной подложкой, а не variant="secondary":
-          тот теперь bg-muted и на чёрном почти не отличим от ghost. */}
-      <div className={cn("table-view-seg flex shrink-0 items-center gap-0.5 rounded-md border border-border p-0.5", !uiBeta && "sm:hidden")}>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-pressed={viewMode === "table"}
-          className={cn("h-9 min-w-10 gap-1.5 rounded-sm px-2.5", viewMode === "table" && SEGMENT_ACTIVE)}
-          onClick={() => onViewModeChange("table")}
-          title="Таблица"
-        >
-          <Table2 className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Таблица</span>
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-pressed={viewMode === "cards"}
-          className={cn("h-9 min-w-10 gap-1.5 rounded-sm px-2.5", viewMode === "cards" && SEGMENT_ACTIVE)}
-          onClick={() => onViewModeChange("cards")}
-          title="Карточки"
-        >
-          <LayoutList className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Карточки</span>
-        </Button>
-        {hasStatusColumn && (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-pressed={viewMode === "kanban"}
-            className={cn("h-9 min-w-10 gap-1.5 rounded-sm px-2.5", viewMode === "kanban" && SEGMENT_ACTIVE)}
-            onClick={() => onViewModeChange("kanban")}
-            title="Канбан"
+      {/* Переключатель видов — на виду у всех ролей и на любом экране (просьба
+          владельца: «чтобы бросался в глаза»). Активный вид залит акцентом;
+          на телефоне у неактивных только иконки, у активного — и подпись.
+          Канбану нужен столбец-статус, таблице и карточкам — нет. */}
+      <Popover
+        open={viewHintOpen}
+        onOpenChange={(open) => {
+          if (!open) dismissViewHint();
+        }}
+      >
+        <PopoverAnchor asChild>
+          <div
+            role="group"
+            aria-label="Вид стола"
+            className="table-view-seg flex shrink-0 items-center gap-0.5 rounded-lg border border-primary/35 bg-primary/[0.08] p-0.5"
           >
-            <Kanban className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Канбан</span>
-          </Button>
-        )}
-      </div>
+            {viewModes.map((mode) => {
+              const active = viewMode === mode;
+              const Icon = VIEW_MODE_ICONS[mode];
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => pickView(mode)}
+                  title={VIEW_MODE_LABELS[mode]}
+                  className={cn(
+                    "table-view-seg-btn inline-flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8",
+                    active ? SEGMENT_ACTIVE : "text-foreground/85 hover:bg-primary/15 hover:text-foreground"
+                  )}
+                >
+                  <Icon className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" aria-hidden />
+                  <span className={active ? "inline" : "sr-only sm:not-sr-only sm:inline"}>{VIEW_MODE_LABELS[mode]}</span>
+                </button>
+              );
+            })}
+          </div>
+        </PopoverAnchor>
+        <PopoverContent
+          side="bottom"
+          align="start"
+          className="table-view-hint flex w-auto max-w-[min(18rem,calc(100vw-1rem))] items-start gap-2 p-3 pr-2 text-[13px] leading-snug"
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => e.preventDefault()}
+        >
+          <PopoverArrow className="fill-popover" width={12} height={6} />
+          <span className="min-w-0 flex-1 pt-0.5">
+            {hasStatusColumn
+              ? "Можно смотреть таблицей, карточками или канбаном"
+              : "Можно смотреть таблицей или карточками"}
+          </span>
+          <button
+            type="button"
+            onClick={dismissViewHint}
+            className="-my-2 -mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground sm:my-[-4px] sm:h-7 sm:w-7"
+            aria-label="Закрыть подсказку"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </PopoverContent>
+      </Popover>
 
       {hasActiveFilters && onResetFilters && (
         <Button
@@ -619,21 +722,12 @@ export function TableToolbar({
 
       <div className="hidden flex-1 sm:block" />
 
-      {/* Подсветку новых заказов снимает только сам технарь — до этого чип
-          висит и показывает, сколько строк подсвечено (приехали с «Заказов»
-          или технарь зажёг сам). Чип гасит ВСЕ разом; по одной строке — «⋯»,
-          правый клик или Alt+клик по номеру. Янтарный текст без заливки:
-          один акцент на экране — бирюзовый. */}
-      {highlightCount > 0 && onClearHighlights && (
-        <button
-          type="button"
-          onClick={onClearHighlights}
-          className="inline-flex h-9 shrink-0 items-center whitespace-nowrap px-1 text-[12px] text-warning hover:underline sm:h-8"
-          title="Снять подсветку со всех строк. По одной — «⋯» у строки или Alt+клик по номеру"
-        >
-          {highlightCount} {highlightCount === 1 ? "новый" : "новых"} · снять
-        </button>
-      )}
+      {/* Подсветку новых заказов снимает только сам технарь — до этого
+          кнопка висит и показывает, сколько строк подсвечено (приехали с
+          «Заказов» или технарь зажёг сам). Гасит ВСЕ разом; по одной строке —
+          «⋯», правый клик или Alt+клик по номеру. Янтарная, с иконкой и мягким
+          свечением (deskBeta.css) — прежнюю ссылку-текст не замечали. */}
+      {renderNewChip("hidden sm:inline-flex")}
 
       {canEdit && onQuickOrder && quickOrderButton && (
         <button
@@ -677,7 +771,7 @@ export function TableToolbar({
           {(["table", "cards", "kanban"] as TableViewMode[])
             .filter((mode) => mode !== "kanban" || hasStatusColumn)
             .map((mode) => (
-              <DropdownMenuItem key={mode} onClick={() => onViewModeChange(mode)} className="hidden sm:flex">
+              <DropdownMenuItem key={mode} onClick={() => pickView(mode)} className="hidden sm:flex">
                 {mode === "table" ? (
                   <Table2 className="h-3.5 w-3.5" />
                 ) : mode === "cards" ? (

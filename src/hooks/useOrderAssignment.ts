@@ -3,7 +3,6 @@ import { useCurrentMonthKey } from "@/hooks/useCurrentMonthKey";
 import { useCurrentPeriodKey } from "@/hooks/useCurrentPeriodKey";
 import { useDeskLoads, useTechSchedules } from "@/hooks/useDeskLoads";
 import { useAuth } from "@/hooks/useAuth";
-import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { currentMonthSubPageId } from "@/services/monthTabService";
 import {
@@ -14,7 +13,7 @@ import {
   type OrderCandidate,
   type RandomMode,
 } from "@/services/orderService";
-import { announceSpin, drawOnServer, useRandomSettings, type DrawPoolEntry } from "@/services/randomService";
+import { announceSpin, drawOnServer, type DrawPoolEntry } from "@/services/randomService";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { ymdInTimeZone } from "@/utils/date";
 import { displayNameOf, myDisplayName } from "@/utils/displayName";
@@ -22,7 +21,6 @@ import { worksAsTechnician } from "@/utils/peopleDesks";
 import { currentBusyCounts, currentBusyUids, currentOrderCounts, effectiveTechLoadKinds } from "@/utils/techLoad";
 import {
   orderClaimScope,
-  randomWeightOf,
   scheduleDayKey,
   scheduleStateOf,
   type TechSchedule,
@@ -53,7 +51,6 @@ export type RandomRequest = { mode: RandomMode } | { uids: readonly string[] };
 export function useOrderAssignment(enabled: boolean) {
   const { activeWorkspace, activeWorkspaceId, members, pages } = useWorkspace();
   const { profile } = useAuth();
-  const { actsAsOwner } = usePermissions();
   // График — по календарному месяцу, счётчики столов — по периоду.
   const scheduleMonthKey = useCurrentMonthKey();
   const monthKey = useCurrentPeriodKey();
@@ -118,23 +115,6 @@ export function useOrderAssignment(enabled: boolean) {
     [pages, loads, monthKey]
   );
   /**
-   * Шансы читает ТОЛЬКО Owner (Supabase `random_settings`): остальным они
-   * неизвестны, и окно у них процентов не рисует. Бросок делает база.
-   */
-  const { data: randomSettings } = useRandomSettings(activeWorkspaceId, enabled && actsAsOwner, activeWorkspace?.randomSettings);
-
-  /**
-   * Вес технаря в конкретном пуле (проценты у Owner): личный множитель,
-   * множитель группы чека и «меньше заказов — выше шанс» относительно
-   * остальных в ЭТОМ пуле. Та же формула — в SQL `random_draw`.
-   */
-  const weightFor = useCallback(
-    (poolUids: readonly string[], checkTotal?: number | null) => (uid: string) =>
-      randomWeightOf(uid, randomSettings, orderCounts, poolUids, checkTotal),
-    [randomSettings, orderCounts]
-  );
-
-  /**
    * Пул для базы: заказов за период и «в работе» у каждого — по ним база
    * считает правила шансов (SQL 20261062). Тот же пул — в бросок и в
    * проценты Owner (`random_chances`).
@@ -166,8 +146,13 @@ export function useOrderAssignment(enabled: boolean) {
   const technicians = useMemo(
     // Owner работает за столом как технарь (`worksAsTechnician`) — он тоже в
     // «Кому отдать», в «Рандоме» (если откликнулся) и в шансах.
-    () => members.filter((m) => m.status === "active" && Boolean(m.uid) && worksAsTechnician(m)),
-    [members]
+    // Владелец по документу workspace — тоже (его запись участника могла
+    // остаться с другой ролью; без этого Owner пропадал из шансов).
+    () =>
+      members.filter(
+        (m) => m.status === "active" && Boolean(m.uid) && (worksAsTechnician(m) || m.uid === activeWorkspace?.ownerId)
+      ),
+    [members, activeWorkspace?.ownerId]
   );
   const deskByUid = useMemo(() => {
     const map = new Map<string, string>();
@@ -274,10 +259,8 @@ export function useOrderAssignment(enabled: boolean) {
     blockReasonFor,
     candidatesFor,
     randomPoolFor,
-    weightFor,
     drawPoolOf,
     orderCounts,
-    randomSettings,
     drawRandom,
   };
 }

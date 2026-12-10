@@ -14,15 +14,12 @@ import {
   rememberRandomMode,
   type OrderCandidate,
   type RandomMode,
-  type RandomWeightOf,
 } from "@/services/orderService";
 import type { RandomRequest } from "@/hooks/useOrderAssignment";
-import { usePermissions } from "@/hooks/usePermissions";
 import { toast } from "@/components/ui/sonner";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { bigOrderRowKey, bigQueueView, isBigCheck, noteBigQueuePick, useBigOrderQueue } from "@/services/bigOrderQueueService";
-import { chancePercents, orderClaimScope, type WorkOrder, type WorkspaceMember } from "@/types";
-import { useServerChances, type DrawPoolEntry } from "@/services/randomService";
+import { orderClaimScope, type WorkOrder, type WorkspaceMember } from "@/types";
 import { useStudioMode } from "@/config/studio";
 import { useTerms } from "@/config/siteTerms";
 
@@ -33,16 +30,8 @@ interface AssignOrderDialogProps {
   onAssign: (candidate: OrderCandidate) => Promise<void>;
   /** `{ mode }` — «Рандом» среди откликнувшихся или свободных, `{ uids }` — «Своя рулетка». */
   onRandom: (request: RandomRequest) => Promise<void>;
-  /** Пул «Рандома» и веса — из `useOrderAssignment`, чтобы кнопка и бросок считали одинаково. */
+  /** Пул «Рандома» — из `useOrderAssignment`, чтобы кнопка и бросок считали одинаково. */
   randomPoolFor: (order: WorkOrder, mode?: RandomMode) => OrderCandidate[];
-  /** Проценты у Owner: вес в этом пуле при этой сумме чека. */
-  weightFor: (poolUids: readonly string[], checkTotal?: number | null) => RandomWeightOf;
-  /**
-   * Пул для базы (заказов за период и «в работе») — проценты Owner берутся из
-   * `random_chances` (с правилами руководства, SQL 20261062). Нет — расчёт в
-   * браузере, как раньше.
-   */
-  drawPoolOf?: (people: readonly { uid: string; name: string }[]) => DrawPoolEntry[];
   /** Открыть окно сразу в «Своей рулетке» (тост с карточки заказа). */
   startCustom?: boolean;
 }
@@ -55,8 +44,6 @@ export function AssignOrderDialog({
   onAssign,
   onRandom,
   randomPoolFor,
-  weightFor,
-  drawPoolOf,
   startCustom = false,
 }: AssignOrderDialogProps) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -64,8 +51,8 @@ export function AssignOrderDialog({
   // «Своя рулетка»: кого выдающий отметил крутить. null — обычный список.
   const [custom, setCustom] = useState<Set<string> | null>(null);
   const { activeWorkspaceId } = useWorkspace();
-  // Шансы «Рандома» видит только Owner (ответ Nurba 03.10.2026).
-  const { actsAsOwner } = usePermissions();
+  // Процентов здесь нет ни у кого, и у Owner тоже (просьба владельца 10.12.2026:
+  // «на экране заказа — то же, что у тимлидов»); шансы Owner — «Настройки → Рандом».
   // «Заказ от 300к+»: только очередь ответственного, без «Рандома» и списка.
   const bigView = bigQueueView(useBigOrderQueue(activeWorkspaceId, Boolean(order)));
   const bigOrder = Boolean(order && bigView && bigView.queue.length > 0 && isBigCheck(order.price, bigView.threshold));
@@ -119,26 +106,6 @@ export function AssignOrderDialog({
     () => (custom ? candidates.filter((c) => custom.has(c.uid) && eligibleCustom(c)).map((c) => c.uid) : []),
     [custom, candidates]
   );
-  // randomPool пересчитывается на каждый рендер — шансы считаем по составу.
-  const poolKey = randomPool.map((c) => c.uid).join(",");
-  const chanceUids = useMemo(() => (custom ? customUids : poolKey ? poolKey.split(",") : []), [custom, customUids, poolKey]);
-  const localChances = useMemo(() => {
-    if (!actsAsOwner) return null;
-    return chancePercents(chanceUids, weightFor(chanceUids, order?.price ?? null));
-  }, [actsAsOwner, chanceUids, weightFor, order?.price]);
-  // Настоящие проценты — из базы (только Owner; остальным запроса нет вовсе).
-  const serverPool = useMemo(
-    () => (actsAsOwner && drawPoolOf && order ? drawPoolOf(chanceUids.map((uid) => ({ uid, name: "" }))) : []),
-    [actsAsOwner, drawPoolOf, order, chanceUids]
-  );
-  const serverChances = useServerChances(activeWorkspaceId, Boolean(actsAsOwner && drawPoolOf && order), serverPool, order?.price ?? null);
-  const chances = useMemo(() => {
-    if (!localChances) return null;
-    if (!serverChances) return localChances;
-    const out = new Map<string, number>();
-    for (const uid of chanceUids) out.set(uid, Math.round(serverChances.get(uid)?.percent ?? 0));
-    return out;
-  }, [localChances, serverChances, chanceUids]);
 
   /** Отдать и, если заказ крупный, убрать получившего из очереди «300к+». */
   async function assign(c: OrderCandidate) {
@@ -194,11 +161,6 @@ export function AssignOrderDialog({
             {c.claimedAt != null ? ` · откликнулся ${timeAgo(c.claimedAt)}` : ""}
           </p>
         </div>
-        {chances?.has(c.uid) ? (
-          <span className="shrink-0 rounded-md border border-primary/30 bg-primary/10 px-1.5 font-mono text-[10.5px] leading-5 text-primary" title="Шанс в «Рандоме» — видит только Owner">
-            {chances.get(c.uid)} %
-          </span>
-        ) : null}
         {busy === c.uid ? (
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
         ) : c.claimedAt != null ? (
@@ -327,11 +289,6 @@ export function AssignOrderDialog({
                         {c.claimedAt != null ? " · откликнулся" : ""}
                       </p>
                     </div>
-                    {on && chances?.has(c.uid) ? (
-                      <span className="shrink-0 rounded-md border border-primary/30 bg-primary/10 px-1.5 font-mono text-[10.5px] leading-5 text-primary" title="Шанс — видит только Owner">
-                        {chances.get(c.uid)} %
-                      </span>
-                    ) : null}
                   </button>
                 );
               })}
@@ -463,8 +420,8 @@ function RandomModeCards({
   const modes: RandomMode[] = ["claimed", "free"];
   return (
     <div className="flex flex-col gap-1.5" data-random-modes>
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Рандом — среди кого крутить</p>
-      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Среди кого крутить «Рандом»">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Фортуна — среди кого крутить</p>
+      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Среди кого крутить «Фортуну»">
         {modes.map((m) => {
           const pool = pools[m];
           const on = m === mode;

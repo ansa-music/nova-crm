@@ -190,16 +190,84 @@ html[data-ui-beta]:not([data-site-fx]) .desk-beta .table-chip {
 html[data-ui-beta]:not([data-site-fx]) .desk-beta .table-search-input {
   border-radius: 8px;
 }
-html[data-ui-beta]:not([data-site-fx]) .desk-beta .table-view-seg {
+/* Сегмент видов «Таблица · Карточки · Канбан» (10.12.2026, просьба владельца
+   «показать всем, чтобы бросался в глаза»): акцентная рамка и лёгкая
+   подложка, активный вид залит акцентом. Без .desk-beta — сегмент один на
+   всё приложение. Контраст активного: «Строгая» тёмный текст на бирюзе 11.4,
+   «Живая» белый на тёмно-розовом (--beta-accent-ink) 6.3 — розовый акцент
+   --primary с белым дал бы 4.4, ниже AA. */
+html[data-ui-beta] .table-view-seg {
   border-radius: 10px;
-  background: hsl(var(--muted));
+  border-color: hsl(var(--primary) / 0.4);
+  background: hsl(var(--primary) / 0.08);
 }
-html[data-ui-beta]:not([data-site-fx]) .desk-beta .table-view-seg > button {
+html[data-ui-beta] .table-view-seg > button {
   border-radius: 7px;
 }
-html[data-ui-beta]:not([data-site-fx]) .desk-beta .table-view-seg > button[aria-pressed="true"] {
-  background: hsl(var(--card));
-  box-shadow: 0 0 0 1px hsl(var(--border));
+html[data-ui-beta] .table-view-seg > button[aria-pressed="true"],
+html[data-ui-beta] .table-view-seg > button[aria-pressed="true"]:hover {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25), 0 4px 12px -6px hsl(var(--primary) / 0.8);
+}
+
+/* Подсказка-пузырёк у сегмента видов (один раз на человека). */
+html[data-ui-beta] .table-view-hint {
+  border-color: hsl(var(--primary) / 0.5);
+  box-shadow: 0 10px 28px -12px hsl(var(--primary) / 0.55), 0 2px 6px -2px rgb(0 0 0 / 0.3);
+}
+
+/* «N новых · снять» — янтарь подсветки новых заказов (--warning), сплошная
+   заливка, иконка-колокольчик и мягкое свечение. Текст --warning-foreground:
+   «Строгая» тёмный на янтаре 11.0, «Живая» белый на тёмном янтаре 5.4 — AA в
+   обеих. Класс стоит и на кнопке тулбара (там размеры — утилитами), и на
+   кнопке в шапке (.desk-beta-newchip, размеры ниже). */
+html[data-ui-beta] .table-new-chip {
+  cursor: pointer;
+  border-color: hsl(var(--warning));
+  background: hsl(var(--warning));
+  color: hsl(var(--warning-foreground));
+  box-shadow: 0 0 0 1px hsl(var(--warning) / 0.3), 0 0 14px -3px hsl(var(--warning) / 0.65);
+}
+html[data-ui-beta] .table-new-chip:hover {
+  filter: brightness(1.08);
+}
+html[data-ui-beta] .table-new-chip .table-new-chip-ico {
+  transform-origin: 50% 15%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-beta] .table-new-chip {
+    animation: table-new-glow 2.4s ease-in-out infinite;
+  }
+  html[data-ui-beta] .table-new-chip .table-new-chip-ico {
+    animation: table-new-bell 4.8s ease-in-out infinite;
+  }
+}
+@keyframes table-new-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 hsl(var(--warning) / 0.5), 0 0 10px -4px hsl(var(--warning) / 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 4px hsl(var(--warning) / 0), 0 0 18px -2px hsl(var(--warning) / 0.75);
+  }
+}
+@keyframes table-new-bell {
+  0%,
+  16%,
+  100% {
+    transform: rotate(0deg);
+  }
+  3% {
+    transform: rotate(14deg);
+  }
+  7% {
+    transform: rotate(-12deg);
+  }
+  11% {
+    transform: rotate(7deg);
+  }
 }
 
 /* ───────── Статус в ячейке: мягкая пилюля вместо «● Слово» ───────── */
@@ -368,14 +436,20 @@ html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-s
 }
 html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-view-seg {
   border-radius: 14px;
-  padding: 3px;
+  padding: 2px;
 }
 html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-view-seg > button {
   border-radius: 11px;
 }
-html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .table-view-seg > button[aria-pressed="true"] {
-  color: hsl(var(--primary));
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+/* «Живая»: активный вид — тёмно-розовым (белый текст 6.3, см. выше). */
+html[data-ui-beta][data-ui-theme="live"] .table-view-seg {
+  background: var(--beta-accent-soft, hsl(var(--primary) / 0.08));
+}
+html[data-ui-beta][data-ui-theme="live"] .table-view-seg > button[aria-pressed="true"],
+html[data-ui-beta][data-ui-theme="live"] .table-view-seg > button[aria-pressed="true"]:hover {
+  background: var(--beta-accent-ink, hsl(337 69% 42%));
+  color: #fff;
+  box-shadow: 0 1px 2px rgb(80 40 20 / 0.2), 0 6px 14px -8px var(--beta-accent-ink, hsl(337 69% 42%));
 }
 
 /* Полоса итогов «Живой»: числа — гротеском, жирнее (высоту не трогаем). */
@@ -481,5 +555,56 @@ html[data-ui-beta] .desk-beta-greeting-calm {
   html[data-ui-beta] .desk-beta-greeting {
     padding: 0 12px 6px;
     font-size: 12.5px;
+  }
+}
+
+/* Строка над итогами: приветствие (свой стол) + «N новых · снять». */
+html[data-ui-beta] .desk-beta-lead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+html[data-ui-beta] .desk-beta-lead:empty {
+  display: none;
+}
+html[data-ui-beta] .desk-beta-lead > .desk-beta-greeting {
+  flex: 0 1 auto;
+}
+html[data-ui-beta] .desk-beta-newchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: 34px;
+  margin: 0 16px 8px 0;
+  padding: 0 14px;
+  border: 1px solid;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+html[data-ui-beta] .desk-beta-newchip:first-child {
+  margin-left: 24px;
+}
+html[data-ui-beta] .desk-beta-newchip .table-new-chip-ico {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+html[data-ui-beta] .desk-beta-newchip-dot {
+  opacity: 0.7;
+}
+html[data-ui-beta] .desk-beta-newchip:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+/* Телефон: та же кнопка стоит в строке тулбара — здесь не дублируем. */
+@media (max-width: 639px) {
+  html[data-ui-beta] .desk-beta-newchip {
+    display: none;
   }
 }

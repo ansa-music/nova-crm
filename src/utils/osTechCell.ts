@@ -274,7 +274,7 @@ export function osTechCellState(input: OsTechCellInput): OsTechCellState | null 
         kind: "claims",
         left: { type: "text", text: `отклики: ${ex.claims}`, tone: "primary", icon: "hand" },
         chip: { label: "Выбрать", tone: "action", icon: null },
-        title: `Откликнулись: ${ex.claims}. Нажмите — выбрать технаря (или «Рандом»)`,
+        title: `Откликнулись: ${ex.claims}. Нажмите — выбрать технаря (или «Фортуна»)`,
         chipAction: "exchange-picker",
         bodyAction: "exchange-picker",
       };

@@ -61,8 +61,6 @@ export function OsExchangePicker({ order, onClose }: { order: WorkOrder | null; 
           if (order) await assign(order, candidate);
         }}
         randomPoolFor={assignment.randomPoolFor}
-        weightFor={assignment.weightFor}
-        drawPoolOf={assignment.drawPoolOf}
         onRandom={async (request) => {
           if (!order) return;
           const draw = await assignment.drawRandom(order, request);

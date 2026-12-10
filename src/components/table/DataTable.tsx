@@ -3393,9 +3393,10 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   // ---- Действия для шапки стола (DeskTableActions) ----
   // Обработчики живут в ref: наружу уходят стабильные обёртки, и шапка
   // получает новый объект только когда меняются флаги can*.
-  const deskActionsRef = useRef({ addRow: () => {}, quickOrder: () => {} });
+  const deskActionsRef = useRef({ addRow: () => {}, quickOrder: () => {}, clearHighlights: () => {} });
   deskActionsRef.current = {
     addRow: () => void handleAddRow(),
+    clearHighlights: () => handleClearHighlights(),
     quickOrder: () => {
       setQuickOrderStatus(null);
       setQuickOrderOpen(true);
@@ -3414,6 +3415,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     onActionsChangeRef.current?.({
       addRow: () => deskActionsRef.current.addRow(),
       quickOrder: () => deskActionsRef.current.quickOrder(),
+      clearHighlights: () => deskActionsRef.current.clearHighlights(),
       canAddRow: canAddRowAction,
       canQuickOrder: canQuickOrderAction,
     });
@@ -4203,8 +4205,10 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       hasStatus: Boolean(statusCol),
       hotCount,
       waitingCount,
+      // Как у чипа тулбара: снимать может только тот, кто правит стол.
+      highlightCount: canEdit ? highlightedRowIds.length : 0,
     };
-  }, [columns, footerStatusColumn, activeWorkspace, processedRows, filledProcessedRows.length, groups, lockedKeys, rows]);
+  }, [columns, footerStatusColumn, activeWorkspace, processedRows, filledProcessedRows.length, groups, lockedKeys, rows, canEdit, highlightedRowIds.length]);
   // Объект собирается заново только когда изменилось хоть одно число —
   // иначе шапка стола перерисовывалась бы на каждый рендер таблицы.
   const deskSummary = useMemo<DeskSummary>(
@@ -4221,6 +4225,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       summaryNumbers.hasStatus,
       summaryNumbers.hotCount,
       summaryNumbers.waitingCount,
+      summaryNumbers.highlightCount,
     ]
   );
   const onSummaryChangeRef = useRef(onSummaryChange);

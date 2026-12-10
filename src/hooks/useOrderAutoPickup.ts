@@ -156,9 +156,9 @@ export function useOrderAutoPickup() {
               handledRef.current.delete(order.id);
               console.error("Не удалось положить заказ в стол:", error);
               toast.error(`Заказ «${order.client}» не доехал в стол`, {
-                // NOVA Studio: раздел в меню зовётся «Рандом» (подпись пункта).
+                // NOVA Studio: раздел в меню зовётся «Фортуна» (подпись пункта).
                 description: studioMode()
-                  ? `Откройте «${currentSiteConfig().nav?.labels?.orders ?? "Рандом"}» и нажмите «Забрать в стол».`
+                  ? `Откройте «${currentSiteConfig().nav?.labels?.orders ?? "Фортуна"}» и нажмите «Забрать в стол».`
                   : "Откройте «Заказы» и нажмите «Забрать в стол».",
               });
             });

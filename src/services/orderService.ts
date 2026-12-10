@@ -175,7 +175,7 @@ function newOrderBody(order: WorkOrder, studio = false): string {
   if (order.osLabel) parts.push(`ОС: ${order.osLabel}`);
   const head = parts.join(" · ");
   // В студии раздел называется «Рандом» (подпись пункта меню).
-  if (studio) return head ? `${head} — откликнитесь на «Рандоме»` : "Откликнитесь на «Рандоме», если готовы взять.";
+  if (studio) return head ? `${head} — откликнитесь на «Фортуне»` : "Откликнитесь на «Фортуне», если готовы взять.";
   return head ? `${head} — откликнитесь на «Заказах»` : "Откликнитесь на «Заказах», если готовы взять.";
 }
 
