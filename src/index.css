@@ -1881,46 +1881,58 @@ html[data-ui="signature"]:not([data-site-fx]) .nav-link-active:hover {
   (ThemeProvider в бете атрибут Signature и не ставит).
 */
 
-/* ---- «Строгая»: тёмная плоская, один бирюзовый акцент ---- */
+/* ---- «Строгая»: глубокая тёмная с сине-фиолетовым оттенком (10.12.2026) ----
+   Просьба владельца «сделай тёмную интереснее»: фон не чистый серый, а
+   глубокий индиго; акцент ярче (бирюза 178°) и второй цвет — фиолет 258° для
+   градиентов. Контраст проверен расчётом WCAG (фон #0b0c13, карточка #12131c):
+   текст 16.7 / 15.8, приглушённый 7.8 / 7.4 (на muted 6.8), текст на кнопке
+   акцента 11.4 (на фиолете 7.1), «ошибка» 6.9, «успех» 9.4, «внимание» 10.9,
+   выделенная строка стола 13.6, зебра 15.9. */
 html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) {
-  --background: 220 12% 5%;
-  --foreground: 216 11% 91%;
-  --card: 216 13% 8%;
-  --card-foreground: 216 11% 91%;
-  --popover: 220 12% 10%;
-  --popover-foreground: 216 11% 91%;
-  --primary: 189 67% 70%;
-  --primary-foreground: 220 12% 5%;
-  --secondary: 257 58% 71%;
-  --secondary-foreground: 220 12% 5%;
-  --muted: 220 12% 10%;
-  --muted-foreground: 216 7% 57%;
-  --accent: 220 12% 10%;
-  --accent-foreground: 189 67% 70%;
-  --destructive: 0 62% 68%;
-  --destructive-foreground: 220 12% 5%;
-  --success: 147 38% 56%;
-  --success-foreground: 220 12% 5%;
-  --warning: 40 63% 56%;
-  --warning-foreground: 220 12% 5%;
-  --border: 218 10% 15%;
-  --input: 218 10% 15%;
-  --ring: 189 67% 70%;
-  --sidebar: 216 13% 8%;
-  --sidebar-foreground: 216 7% 57%;
-  --sidebar-border: 218 10% 15%;
-  --sidebar-accent: 220 12% 10%;
+  --background: 232 26% 6%;
+  --foreground: 225 30% 94%;
+  --card: 232 22% 9%;
+  --card-foreground: 225 30% 94%;
+  --popover: 232 22% 11%;
+  --popover-foreground: 225 30% 94%;
+  --primary: 178 70% 55%;
+  --primary-foreground: 222 47% 7%;
+  --secondary: 258 90% 76%;
+  --secondary-foreground: 222 47% 7%;
+  --muted: 232 18% 13%;
+  --muted-foreground: 228 14% 67%;
+  --accent: 232 18% 14%;
+  --accent-foreground: 178 70% 62%;
+  --destructive: 0 85% 70%;
+  --destructive-foreground: 232 26% 6%;
+  --success: 150 55% 54%;
+  --success-foreground: 232 26% 6%;
+  --warning: 40 90% 60%;
+  --warning-foreground: 232 26% 6%;
+  --border: 232 16% 19%;
+  --input: 232 16% 18%;
+  --ring: 178 70% 55%;
+  --sidebar: 232 24% 7.5%;
+  --sidebar-foreground: 228 14% 67%;
+  --sidebar-border: 232 16% 15%;
+  --sidebar-accent: 232 18% 13%;
   --radius: 0.5rem;
   --os-radius: 8px;
-  --desk-accent: 189 67% 70%;
+  --desk-accent: 178 70% 55%;
 
+  /* Второй цвет и градиент акцента: бирюза → фиолет. */
+  --beta-violet: 258 90% 76%;
+  --beta-grad: linear-gradient(135deg, hsl(178 70% 55%), hsl(258 90% 76%));
   /* Цвета разделов меню и статусов (прототип, D1). */
-  --beta-c-orders: hsl(189 67% 70%);
-  --beta-c-desk: hsl(217 73% 67%);
-  --beta-c-team: hsl(257 58% 71%);
-  --beta-c-table: hsl(147 38% 56%);
-  --beta-c-more: hsl(24 63% 59%);
-  --beta-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.6);
+  --beta-c-orders: hsl(178 70% 55%);
+  --beta-c-desk: hsl(217 85% 70%);
+  --beta-c-team: hsl(258 90% 76%);
+  --beta-c-table: hsl(150 55% 54%);
+  --beta-c-more: hsl(24 85% 64%);
+  --beta-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.75), 0 2px 6px -2px rgb(0 0 0 / 0.5);
+  --beta-shadow-soft: 0 1px 2px rgb(0 0 0 / 0.35), 0 10px 24px -18px rgb(0 0 0 / 0.8);
+  /* Тонкая светлая верхняя грань «приподнятых» поверхностей. */
+  --beta-edge: inset 0 1px 0 hsl(225 60% 92% / 0.06);
   color-scheme: dark;
 }
 
@@ -2059,12 +2071,17 @@ html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .page-head h1 {
 }
 
 /* ---- Активный пункт меню ---- */
-/* «Строгая»: спокойная подложка, акцентом — только значок (прототип). */
+/* «Строгая»: подложка градиентом бирюза → фиолет, тонкая градиентная обводка
+   (кольцо inset) и мягкое свечение акцента; значок — акцентом. */
 html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .nav-link-active,
 html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .nav-link-active:hover {
   color: hsl(var(--foreground));
-  background-color: hsl(var(--muted));
-  box-shadow: none;
+  background-color: transparent;
+  background-image: linear-gradient(100deg, hsl(var(--primary) / 0.18), hsl(var(--beta-violet) / 0.12));
+  box-shadow:
+    inset 0 0 0 1px hsl(var(--primary) / 0.28),
+    inset 2px 0 0 hsl(var(--primary)),
+    0 6px 18px -10px hsl(var(--primary) / 0.55);
 }
 html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .nav-link-active svg {
   color: hsl(var(--primary));
@@ -2443,5 +2460,97 @@ html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .ob-title {
   html[data-ui-beta]:not([data-site-fx]) .ob-title {
     font-size: 22px;
     line-height: 28px;
+  }
+}
+
+/* ======================================================================
+   «Строгая» — глубина и свечение (10.12.2026, «сделай тёмную интереснее»).
+   Всё под html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]).
+   Тяжёлого нет: свечение фона — два радиальных градиента на неподвижном
+   каркасе (.page-surface высотой в экран, прокручивается содержимое внутри),
+   без background-attachment: fixed и без анимации; backdrop-filter — только
+   у выпадашек/поповеров и шапки, и только на экранах от 768 px; у карточек
+   и строк стола — лишь тени и градиент фона, без размытия.
+   ====================================================================== */
+
+/* Фон страницы: едва заметное свечение бирюзы справа сверху и фиолета слева снизу. */
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .page-surface {
+  background-image:
+    radial-gradient(60rem 34rem at 100% -8%, hsl(var(--primary) / 0.085), transparent 62%),
+    radial-gradient(46rem 30rem at -8% 108%, hsl(var(--beta-violet) / 0.075), transparent 60%);
+}
+/* Стол — на сплошном фоне: свечение не должно просвечивать сквозь ячейки
+   (липкие столбцы непрозрачны, обычные — нет), зебра и выделение читаются. */
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .table-instrument {
+  background-color: hsl(var(--background));
+}
+
+/* Боковая панель: лёгкий отлив акцента сверху и фиолета снизу. */
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .bg-sidebar {
+  background-image: linear-gradient(
+    180deg,
+    hsl(var(--primary) / 0.045),
+    transparent 28%,
+    transparent 72%,
+    hsl(var(--beta-violet) / 0.05)
+  );
+}
+
+/* Карточки — «приподнятые»: светлая верхняя грань, лёгкий градиент, мягкая тень.
+   Карточки с кольцом (ring-*) не трогаем — иначе тень затёрла бы кольцо. */
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .bg-card.rounded-xl:not([class*="ring-"]),
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .bg-card.rounded-2xl:not([class*="ring-"]),
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .surface-card,
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .desk-cluster {
+  background-image: linear-gradient(180deg, hsl(225 60% 92% / 0.035), transparent 42%);
+  box-shadow: var(--beta-edge), var(--beta-shadow-soft);
+}
+
+/* Всплывающее (меню, поповеры, диалоги): грань сверху и глубокая тень. */
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .bg-popover {
+  box-shadow: var(--beta-edge), var(--beta-shadow);
+}
+/* Стекло — только у шапки, на экранах ≥768 px. У всплывающих меню его нет: backdrop-filter делает их опорой для fixed-подменю Radix, и подменю обрезались. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  @media (min-width: 768px) {
+    html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) header.sticky.bg-background {
+      background-color: hsl(var(--background) / 0.72);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+    }
+  }
+}
+
+/* Главная кнопка — градиент бирюза → фиолет, светлая грань и цветная тень.
+   Тёмный текст на градиенте: 11.4:1 у бирюзы, 7.1:1 у фиолета. */
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) [data-size].bg-primary:not(:disabled) {
+  background-image: var(--beta-grad);
+  box-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.28), 0 8px 20px -10px hsl(var(--primary) / 0.7);
+}
+@media (hover: hover) {
+  html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) [data-size].bg-primary:not(:disabled):hover {
+    filter: brightness(1.07);
+    box-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.28), 0 10px 26px -10px hsl(var(--beta-violet) / 0.75);
+  }
+}
+
+/* Нижняя панель телефона: активная вкладка — «пилюля» с градиентной подложкой. */
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) .nova-beta-tab.text-primary .nova-beta-ni {
+  padding: 3px 14px;
+  border-radius: 999px;
+  background: linear-gradient(100deg, hsl(var(--primary) / 0.18), hsl(var(--beta-violet) / 0.14));
+  box-shadow: inset 0 0 0 1px hsl(var(--primary) / 0.3);
+}
+
+/* Поле в фокусе (примитивы Input/Textarea) — мягкий ореол акцента поверх
+   кольца; редакторы ячеек стола этих классов не носят и не задеты. */
+html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) :is(input, textarea).focus-visible\:ring-primary:focus-visible {
+  box-shadow: 0 0 0 1px hsl(var(--primary)), 0 0 0 4px hsl(var(--primary) / 0.16);
+}
+
+/* Движение — только по желанию системы: плавная смена подсветки пунктов и кнопок. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) :is(.nav-link-active, .nova-beta-tab .nova-beta-ni) {
+    transition: background-color 0.2s ease-out, box-shadow 0.25s ease-out, color 0.2s ease-out;
   }
 }

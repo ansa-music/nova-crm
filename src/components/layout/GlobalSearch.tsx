@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { ClipboardList, Eye, Moon, Palette, Pin, Search, Sparkles, Sun, Users } from "lucide-react";
+import { ClipboardList, Eye, Moon, Pin, Search, Sun, Users } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -142,12 +142,6 @@ function PaletteBody({ onClose, onCreatePage }: { onClose: () => void; onCreateP
 
   const q = query.trim().toLowerCase();
 
-  const isDark =
-    account.theme === "dark" ||
-    (account.theme === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
-
   const actionItems: CommandItem[] = useMemo(() => {
     const list: CommandItem[] = [];
     const createPage = account.actions.find((a) => a.key === "create-page");
@@ -159,28 +153,10 @@ function PaletteBody({ onClose, onCreatePage }: { onClose: () => void; onCreateP
     if (nav.canIssueOrders) {
       list.push({ id: "act-new-order", kind: "action", label: "Новый заказ", hint: "Заказы", icon: ClipboardList, href: "/orders#new" });
     }
-    list.push({
-      id: "act-theme",
-      kind: "action",
-      label: isDark ? "Светлая тема" : "Тёмная тема",
-      hint: "тема",
-      icon: isDark ? Sun : Moon,
-      run: account.toggleTheme,
-    });
-    // «Новый вид (бета)» и, при нём, тема «Строгая / Живая».
-    list.push({
-      id: "act-ui-beta",
-      kind: "action",
-      label: account.uiBeta.on ? "Выключить новый вид (бета)" : "Новый вид (бета)",
-      hint: "вид",
-      icon: Sparkles,
-      run: account.uiBeta.toggle,
-    });
-    if (account.uiBeta.on) {
-      for (const t of account.uiBeta.themes) {
-        if (t.active) continue;
-        list.push({ id: `act-ui-theme-${t.value}`, kind: "action", label: `Тема «${t.label}»`, hint: "вид", icon: Palette, run: t.select });
-      }
+    // Тема — только «Строгая / Живая»: пункт на ту, что сейчас не выбрана.
+    for (const t of account.uiBeta.themes) {
+      if (t.active) continue;
+      list.push({ id: `act-ui-theme-${t.value}`, kind: "action", label: `Тема «${t.label}»`, hint: "тема", icon: t.value === "live" ? Sun : Moon, run: t.select });
     }
     list.push({ id: "act-keys", kind: "action", label: "Горячие клавиши", hint: "?", icon: account.shortcuts.icon, run: () => void account.shortcuts.run() });
     if (account.showRoleSwitcher) {
@@ -199,7 +175,7 @@ function PaletteBody({ onClose, onCreatePage }: { onClose: () => void; onCreateP
       list.push({ id: `act-${a.key}`, kind: "action", label: a.label, icon: a.icon, run: () => void a.run() });
     }
     return list;
-  }, [account, isDark, nav.canIssueOrders]);
+  }, [account, nav.canIssueOrders]);
 
   const roleItems: CommandItem[] = useMemo(
     () =>

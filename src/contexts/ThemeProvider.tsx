@@ -1,27 +1,17 @@
 import { useEffect } from "react";
-import { useUiStore } from "@/store/uiStore";
-import { useUiBeta } from "@/config/uiBeta";
 
-/** Always navy. Light/cream is not a site look — chrome stays dark. */
+/**
+ * Темы — только «Строгая» (тёмная) и «Живая» (светлая), с 10.12.2026.
+ * Класс `.dark`, `color-scheme` и атрибуты `data-ui-beta`/`data-ui-theme`
+ * ставит `config/uiBeta.ts` (и скрипт в index.html до первой отрисовки).
+ * Здесь только снимаем атрибут прежнего вида NOVA Signature: его CSS больше
+ * включаться не должен (`uiStore.uiSkin` остаётся в памяти устройства, но не
+ * читается).
+ */
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const uiSkin = useUiStore((s) => s.uiSkin);
-  // «Новый вид (бета)» сильнее Signature: при нём атрибута Signature нет, и
-  // её правила (скрытые дубли кнопок, свои заголовки) бете не мешают.
-  const beta = useUiBeta();
-
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.add("dark");
-    root.style.colorScheme = "dark";
+    delete document.documentElement.dataset.ui;
   }, []);
-
-  // NOVA Signature — личный выбор: атрибут на <html>, токены под ним в index.css.
-  // У «классики» атрибута нет вовсе — страница байт в байт прежняя.
-  useEffect(() => {
-    const root = document.documentElement;
-    if (uiSkin === "signature" && !beta) root.dataset.ui = "signature";
-    else delete root.dataset.ui;
-  }, [uiSkin, beta]);
 
   return <>{children}</>;
 }

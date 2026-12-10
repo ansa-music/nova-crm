@@ -17,19 +17,16 @@ import { myDisplayName } from "@/utils/displayName";
 import { useStudioMode } from "@/config/studio";
 import type { Role } from "@/types";
 
-/** Dropdown switcher for the topbar — renders nothing for Manager/Viewer, who have nothing to switch. */
-export function RoleSwitcher({ embedded = false }: { embedded?: boolean } = {}) {
+/**
+ * Смена режима доступа (Owner «смотрит как…»): запись `activeRole`, тост и
+ * строка в журнале. Один обработчик на RoleSwitcher и подменю «Режим» в меню
+ * аккаунта (Sidebar).
+ */
+export function useRoleSwitchAction(): (target: Role) => Promise<void> {
   const permissions = usePermissions();
   const { profile } = useAuth();
   const { activeWorkspaceId, members } = useWorkspace();
-  // «NOVA Studio»: ролей две, смотреть «как кто-то» незачем — переключателя нет.
-  // Уже включённый режим всё равно можно вернуть: иначе из него не выйти.
-  const studio = useStudioMode();
-
-  if (permissions.allowedSimulatedRoles.length === 0) return null;
-  if (studio && !permissions.isSimulating) return null;
-
-  async function handleSelect(target: Role) {
+  return async function handleSelect(target: Role) {
     if (!activeWorkspaceId || !profile) return;
     const from = permissions.role;
     try {
@@ -49,7 +46,19 @@ export function RoleSwitcher({ embedded = false }: { embedded?: boolean } = {}) 
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Не удалось переключить режим");
     }
-  }
+  };
+}
+
+/** Dropdown switcher for the topbar — renders nothing for Manager/Viewer, who have nothing to switch. */
+export function RoleSwitcher({ embedded = false }: { embedded?: boolean } = {}) {
+  const permissions = usePermissions();
+  const handleSelect = useRoleSwitchAction();
+  // «NOVA Studio»: ролей две, смотреть «как кто-то» незачем — переключателя нет.
+  // Уже включённый режим всё равно можно вернуть: иначе из него не выйти.
+  const studio = useStudioMode();
+
+  if (permissions.allowedSimulatedRoles.length === 0) return null;
+  if (studio && !permissions.isSimulating) return null;
 
   const panel = (
     <div className={cn(!embedded && "contents")}>

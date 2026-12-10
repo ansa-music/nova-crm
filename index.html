@@ -9,11 +9,24 @@
           location.replace(location.href.replace(".web.app", ".firebaseapp.com"));
         }
       })();
+      // Тема до первой отрисовки (Строгая — тёмная с .dark, Живая — светлая):
+      // без этого «Живая» мигала бы тёмным, пока грузится JS. Дальше атрибуты
+      // ведёт src/config/uiBeta.ts.
+      (function () {
+        var t = "strict";
+        try {
+          if (localStorage.getItem("nova:ui-theme") === "live") t = "live";
+        } catch (e) {}
+        var r = document.documentElement;
+        r.setAttribute("data-ui-beta", "");
+        r.setAttribute("data-ui-theme", t);
+        if (t === "live") r.classList.remove("dark");
+      })();
     </script>
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#0b0c0e" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#090a12" />
     <!-- Приложение без магазинов (PWA): «Установить» в Chrome/Edge/Android,
          «Поделиться → На экран «Домой»» на iPhone. -->
     <link rel="manifest" href="/manifest.webmanifest" />

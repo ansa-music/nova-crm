@@ -1,12 +1,17 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type PointerEvent } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import {
+  Building2,
+  Check,
   ChevronDown,
+  Eye,
+  Moon,
+  MoreHorizontal,
   MoreVertical,
+  RotateCcw,
   PanelLeft,
   PanelLeftClose,
   PanelLeftDashed,
-  Palette,
   Plus,
   Search,
   Settings,
@@ -23,11 +28,15 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
-import { RoleSwitcher } from "@/components/common/RoleSwitcher";
+import { useRoleSwitchAction } from "@/components/common/RoleSwitcher";
+import { roleLabel, type Role } from "@/types";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { ThemeToggleButton } from "@/components/layout/ThemeToggleButton";
 import { CreatePageDialog } from "@/components/pagesnav/CreatePageDialogLazy";
@@ -38,8 +47,7 @@ import { cn } from "@/utils/cn";
 import { useUiStore, type SidebarMode } from "@/store/uiStore";
 import { useCanHover } from "@/hooks/useMediaQuery";
 import { useAccountMenu, useNavModel } from "@/hooks/useNavModel";
-import { MORE_SECTION_KEY, NAV_SECTIONS_KEY, isNavItemActive, pathMatches, type NavChild, type NavSection } from "@/config/nav";
-import { signatureSections, signatureTopKeys, useSignatureSkin } from "@/config/signatureNav";
+import { NAV_SECTIONS_KEY, isNavItemActive, pathMatches, type NavChild, type NavSection } from "@/config/nav";
 import { BETA_NAV_COLORS, buildBetaNav } from "@/config/betaNav";
 import { osDeskId } from "@/services/osDeskService";
 import { useStudioMode } from "@/config/studio";
@@ -470,24 +478,24 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
     openCreatePage: () => setCreatePageOpen(true),
     openCreateWorkspace: () => setCreateWsOpen(true),
   });
-  // NOVA Signature: те же пункты модели, но по смысловым группам (и без
-  // страницы «Ещё» — её разделы стоят в группах). Классика — как была.
-  const setUiSkin = useUiStore((s) => s.setUiSkin);
-  const signature = useSignatureSkin();
-  // «Новый вид (бета)»: пять пунктов из той же модели (Заказы · Мой стол ·
-  // Команда · Таблица · Ещё), остальное — на странице «Ещё». Без беты — как было.
-  const beta = account.uiBeta.on;
+  // Новый вид — единственный (10.12.2026): пять пунктов из модели (Заказы ·
+  // Мой стол · Команда · Таблица · Ещё), остальное — на странице «Ещё».
   const uid = profile?.uid;
   const studio = useStudioMode();
+  const switchRole = useRoleSwitchAction();
   const sections: NavSection[] = useMemo(
-    () =>
-      beta
-        ? [{ key: "beta-main", items: buildBetaNav(nav, { osDeskPath: uid ? `/page/${osDeskId(uid)}` : null, studio }).main }]
-        : signature
-          ? signatureSections(nav.sections, signatureTopKeys(nav))
-          : nav.sections.filter((s) => s.key !== MORE_SECTION_KEY),
-    [beta, signature, nav, uid, studio]
+    () => [{ key: "beta-main", items: buildBetaNav(nav, { osDeskPath: uid ? `/page/${osDeskId(uid)}` : null, studio }).main }],
+    [nav, uid, studio]
   );
+  // Меню аккаунта (10.12.2026, «перегружено»): редкое и админское — в
+  // подменю «Ещё», workspace и режим доступа — одной строкой с подменю.
+  const activeWs = account.workspaces.find((w) => w.active);
+  const wsSwitchable = account.workspaces.length > 1 || account.canCreateWorkspace;
+  const createWsAction = account.actions.find((a) => a.key === "create-workspace");
+  const createPageAction = mobile ? undefined : account.actions.find((a) => a.key === "create-page");
+  // Бэкап — на вкладке настроек и в палитре; «Новый стол» — отдельной строкой
+  // (частое), «Создать workspace» — в подменю workspace.
+  const moreActions = account.actions.filter((a) => a.key !== "backup" && a.key !== "create-page" && a.key !== "create-workspace");
   function goHome() {
     navigate(nav.home.to);
     onNavigate?.();
@@ -698,7 +706,7 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
                 {!collapsed && <MoreVertical className="h-4 w-4 shrink-0 text-muted-foreground" />}
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="z-[330] w-56">
+            <DropdownMenuContent align="start" className="z-[330] w-60">
               {/* Настройки — первыми: за ними и идут в меню профиля (просьба Nurba 25.09.2026). */}
               <DropdownMenuItem
                 onClick={() => {
@@ -716,94 +724,113 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
               >
                 <Settings className="h-4 w-4" /> Настройки
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              {account.workspaces.map((ws) => (
-                <DropdownMenuItem key={ws.id} onClick={ws.select}>
-                  {ws.name}
-                  {ws.active ? " ·" : ""}
-                </DropdownMenuItem>
-              ))}
-              {/* У drawer'а «Новый стол» стоит в списке разделов, в меню не
-                  дублируется; бэкап живёт на вкладке настроек и в палитре. */}
-              {account.actions
-                .filter((a) => a.key !== "backup" && !(mobile && a.key === "create-page"))
-                .map((a) => (
-                  <DropdownMenuItem key={a.key} onClick={() => void a.run()}>
-                    <a.icon className="h-4 w-4" /> {a.label}
+              {/* Тема — один сегмент «Строгая | Живая»; меню не закрывается, смена видна сразу. */}
+              <div className="flex items-center gap-1 px-1 py-1" role="group" aria-label="Тема">
+                {account.uiBeta.themes.map((t) => (
+                  <DropdownMenuItem
+                    key={t.value}
+                    role="menuitemradio"
+                    aria-checked={t.active}
+                    onSelect={(e) => {
+                      e.preventDefault();
+                      t.select();
+                    }}
+                    className={cn(
+                      "flex-1 justify-center gap-1.5 text-[13px] font-medium",
+                      t.active ? "bg-primary/12 text-primary focus:bg-primary/15 focus:text-primary" : "text-muted-foreground"
+                    )}
+                  >
+                    {t.value === "strict" ? <Moon className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
+                    {t.label}
                   </DropdownMenuItem>
                 ))}
-              {/* «Режим доступа» есть только у Owner — у остальных RoleSwitcher
-                  рисует null, и без этого гейта в меню оставались две
-                  разделительные линии подряд с пустотой между ними. */}
-              {account.showRoleSwitcher && (
-                <>
-                  <DropdownMenuSeparator />
-                  <div
-                    className="px-1 py-1"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <RoleSwitcher embedded />
-                  </div>
-                </>
-              )}
+                {account.uiBeta.hint && <span className="nova-th-dot" data-inline aria-hidden />}
+              </div>
               <DropdownMenuSeparator />
-              {account.themes.map((opt) => (
-                <DropdownMenuItem key={opt.value} onClick={opt.select}>
-                  <opt.icon className="h-4 w-4" />
-                  {opt.label}
-                  {opt.active ? " ·" : ""}
-                </DropdownMenuItem>
-              ))}
-              {!beta && (
-                <DropdownMenuItem onClick={() => setUiSkin(signature ? "classic" : "signature")}>
-                  <Sparkles className="h-4 w-4" />
-                  {signature ? "Вернуть прежний вид" : "Новый вид: NOVA Signature"}
-                </DropdownMenuItem>
-              )}
-              {/* «Новый вид (бета)» — переключатель; при нём — выбор темы. */}
-              <DropdownMenuItem
-                onSelect={(e) => e.preventDefault()}
-                onClick={account.uiBeta.toggle}
-                role="menuitemcheckbox"
-                aria-checked={beta}
-              >
-                <Sparkles className="h-4 w-4" />
-                <span className="flex-1">Новый вид (бета)</span>
-                <span
-                  aria-hidden
-                  className={cn(
-                    "relative h-4 w-7 shrink-0 rounded-full transition-colors",
-                    beta ? "bg-primary" : "bg-muted-foreground/40"
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "absolute top-0.5 h-3 w-3 rounded-full bg-background transition-[left]",
-                      beta ? "left-3.5" : "left-0.5"
+              {wsSwitchable ? (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="gap-2">
+                    <Building2 className="h-4 w-4" />
+                    <span className="min-w-0 flex-1 truncate">{activeWs?.name ?? "Workspace"}</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="z-[331] w-56">
+                    {account.workspaces.map((ws) => (
+                      <DropdownMenuItem key={ws.id} onClick={ws.select}>
+                        <span className="min-w-0 flex-1 truncate">{ws.name}</span>
+                        {ws.active && <Check className="h-3.5 w-3.5 text-primary" />}
+                      </DropdownMenuItem>
+                    ))}
+                    {createWsAction && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={() => void createWsAction.run()}>
+                          <createWsAction.icon className="h-4 w-4" /> {createWsAction.label}
+                        </DropdownMenuItem>
+                      </>
                     )}
-                  />
-                </span>
-              </DropdownMenuItem>
-              {beta && (
-                <DropdownMenuRadioGroup
-                  value={account.uiBeta.theme}
-                  onValueChange={(v) => account.uiBeta.themes.find((t) => t.value === v)?.select()}
-                >
-                  <DropdownMenuLabel className="flex items-center gap-2 text-[11px] font-normal text-muted-foreground">
-                    <Palette className="h-3.5 w-3.5" /> Тема
-                    {account.uiBeta.hint && <span className="nova-th-dot" data-inline aria-hidden />}
-                  </DropdownMenuLabel>
-                  {account.uiBeta.themes.map((t) => (
-                    <DropdownMenuRadioItem key={t.value} value={t.value} onSelect={(e) => e.preventDefault()}>
-                      {t.label}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              ) : activeWs ? (
+                <DropdownMenuLabel className="flex items-center gap-2 text-[13px] font-normal text-muted-foreground">
+                  <Building2 className="h-4 w-4" />
+                  <span className="min-w-0 flex-1 truncate">{activeWs.name}</span>
+                </DropdownMenuLabel>
+              ) : null}
+              {/* «Режим доступа» — только у Owner (как и раньше, по showRoleSwitcher). */}
+              {account.showRoleSwitcher && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className={cn("gap-2", account.simulating && "text-warning")}>
+                    <Eye className="h-4 w-4" />
+                    <span className="min-w-0 flex-1 truncate">Режим: {roleLabel(account.currentRole)}</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="z-[331] w-56">
+                    <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">Смотреть как…</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup value={account.currentRole} onValueChange={(v) => void switchRole(v as Role)}>
+                      {account.simulatedRoles.map((r) => (
+                        <DropdownMenuRadioItem key={r} value={r}>
+                          <span className="min-w-0 flex-1">{roleLabel(r)}</span>
+                          {r === account.realRole && <span className="text-[10px] text-muted-foreground">реальная</span>}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                    {account.simulating && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={() => void switchRole(account.realRole)}>
+                          <RotateCcw className="h-4 w-4" /> Вернуть реальный режим
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
               )}
-              <DropdownMenuItem onClick={() => void account.shortcuts.run()}>
-                <account.shortcuts.icon className="h-4 w-4" /> {account.shortcuts.label}
-              </DropdownMenuItem>
+              {createPageAction && (
+                <DropdownMenuItem onClick={() => void createPageAction.run()}>
+                  <createPageAction.icon className="h-4 w-4" /> {createPageAction.label}
+                </DropdownMenuItem>
+              )}
+              {moreActions.length > 0 ? (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="gap-2">
+                    <MoreHorizontal className="h-4 w-4" />
+                    <span className="flex-1">Ещё</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="z-[331] w-64">
+                    {moreActions.map((a) => (
+                      <DropdownMenuItem key={a.key} onClick={() => void a.run()}>
+                        <a.icon className="h-4 w-4" /> {a.label}
+                      </DropdownMenuItem>
+                    ))}
+                    <DropdownMenuItem onClick={() => void account.shortcuts.run()}>
+                      <account.shortcuts.icon className="h-4 w-4" /> {account.shortcuts.label}
+                    </DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              ) : (
+                <DropdownMenuItem onClick={() => void account.shortcuts.run()}>
+                  <account.shortcuts.icon className="h-4 w-4" /> {account.shortcuts.label}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => void account.signOut.run()} className="text-destructive focus:text-destructive">
                 <account.signOut.icon className="h-4 w-4" /> {account.signOut.label}

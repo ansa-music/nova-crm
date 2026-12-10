@@ -89,6 +89,9 @@ const CUSTOM_TYPE_PREFIX = "custom:";
 const CUSTOM_FIELD_ID_RE = /^[a-zA-Z0-9_-]{1,60}$/;
 const NO_FIELDS: CustomFieldDef[] = [];
 
+/** Раздел «Цвета» Конструктора — выключен: темы только «Строгая» и «Живая». */
+const SHOW_SITE_COLORS = false;
+
 function withColumnType(col: TemplateColumn, value: string): TemplateColumn {
   if (value.startsWith(CUSTOM_TYPE_PREFIX)) return { ...col, type: "custom", customFieldId: value.slice(CUSTOM_TYPE_PREFIX.length) };
   return { ...col, type: value as ColumnType };
@@ -411,84 +414,89 @@ export function SiteBuilderPanel() {
         </div>
       </Section>
 
-      <Section
-        title="Цвета"
-        description="Главный цвет — кнопки, ссылки, активный пункт меню. Фон — оттенок всех поверхностей."
-        onReset={
-          studioSaved
-            ? // В студии «Как у Nova» сбрасывает цвета, а космос оставляет —
-              // он выключается своим переключателем ниже.
-              clean.theme?.primary || clean.theme?.background
-              ? () => patch((prev) => ({ ...prev, theme: prev.theme?.fx ? { fx: prev.theme.fx } : undefined }))
-              : undefined
-            : clean.theme
-              ? () => patch((prev) => ({ ...prev, theme: undefined }))
-              : undefined
-        }
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          {PRIMARY_PRESETS.map((p) => (
-            <button
-              key={p.hsl}
-              type="button"
-              title={p.title}
-              aria-label={p.title}
-              aria-pressed={primary === p.hsl}
-              onClick={() => patch((prev) => ({ ...prev, theme: { ...prev.theme, primary: p.hsl === PRIMARY_PRESETS[0].hsl ? undefined : p.hsl } }))}
-              className={cn(
-                "h-9 w-9 rounded-full border-2 transition",
-                primary === p.hsl ? "border-foreground" : "border-transparent hover:border-border"
-              )}
-              style={{ background: `hsl(${p.hsl})` }}
-            />
-          ))}
-          <label className="flex items-center gap-2 text-[13px] text-muted-foreground">
-            свой
-            <input
-              type="color"
-              value={hslToHex(primary)}
-              onChange={(e) => {
-                const hsl = hexToHsl(e.target.value);
-                if (hsl) patch((prev) => ({ ...prev, theme: { ...prev.theme, primary: hsl } }));
-              }}
-              className="h-9 w-12 cursor-pointer rounded border border-border bg-transparent"
-            />
-          </label>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {SITE_BACKGROUNDS.map((bg) => {
-            const active = (clean.theme?.background ?? "graphite") === bg.key;
-            return (
+      {/* «Цвета» и «Космос-эффекты» скрыты с 10.12.2026: темы сайта — только
+          «Строгая» и «Живая» (меню аккаунта), цвета Конструктора на страницу
+          не пишутся (useSiteConfigBridge). Сохранённое поле theme не стирается. */}
+      {SHOW_SITE_COLORS ? (
+        <Section
+          title="Цвета"
+          description="Главный цвет — кнопки, ссылки, активный пункт меню. Фон — оттенок всех поверхностей."
+          onReset={
+            studioSaved
+              ? // В студии «Как у Nova» сбрасывает цвета, а космос оставляет —
+                // он выключается своим переключателем ниже.
+                clean.theme?.primary || clean.theme?.background
+                ? () => patch((prev) => ({ ...prev, theme: prev.theme?.fx ? { fx: prev.theme.fx } : undefined }))
+                : undefined
+              : clean.theme
+                ? () => patch((prev) => ({ ...prev, theme: undefined }))
+                : undefined
+          }
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            {PRIMARY_PRESETS.map((p) => (
               <button
-                key={bg.key}
+                key={p.hsl}
                 type="button"
-                aria-pressed={active}
-                onClick={() => patch((prev) => ({ ...prev, theme: { ...prev.theme, background: bg.key === "graphite" ? undefined : bg.key } }))}
+                title={p.title}
+                aria-label={p.title}
+                aria-pressed={primary === p.hsl}
+                onClick={() => patch((prev) => ({ ...prev, theme: { ...prev.theme, primary: p.hsl === PRIMARY_PRESETS[0].hsl ? undefined : p.hsl } }))}
                 className={cn(
-                  "rounded-md border px-3 py-1.5 text-[13px]",
-                  active ? "border-primary/40 bg-primary/12 text-primary" : "border-border hover:bg-accent"
+                  "h-9 w-9 rounded-full border-2 transition",
+                  primary === p.hsl ? "border-foreground" : "border-transparent hover:border-border"
                 )}
-              >
-                {bg.title}
-              </button>
-            );
-          })}
-        </div>
-        {studioSaved ? (
-          <label className="flex cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2.5 hover:bg-accent/40">
-            <Switch
-              checked={clean.theme?.fx === "cosmos"}
-              onCheckedChange={(next) => patch((prev) => ({ ...prev, theme: { ...prev.theme, fx: next ? "cosmos" : undefined } }))}
-            />
-            <span className="min-w-0">
-              <span className="block text-[13px] font-medium">Космос-эффекты</span>
-              <span className="block text-[11px] text-muted-foreground">
-                Звёздный фон, туманность и мягкие переходы. Выключено — обычный вид с выбранными цветами.
+                style={{ background: `hsl(${p.hsl})` }}
+              />
+            ))}
+            <label className="flex items-center gap-2 text-[13px] text-muted-foreground">
+              свой
+              <input
+                type="color"
+                value={hslToHex(primary)}
+                onChange={(e) => {
+                  const hsl = hexToHsl(e.target.value);
+                  if (hsl) patch((prev) => ({ ...prev, theme: { ...prev.theme, primary: hsl } }));
+                }}
+                className="h-9 w-12 cursor-pointer rounded border border-border bg-transparent"
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {SITE_BACKGROUNDS.map((bg) => {
+              const active = (clean.theme?.background ?? "graphite") === bg.key;
+              return (
+                <button
+                  key={bg.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => patch((prev) => ({ ...prev, theme: { ...prev.theme, background: bg.key === "graphite" ? undefined : bg.key } }))}
+                  className={cn(
+                    "rounded-md border px-3 py-1.5 text-[13px]",
+                    active ? "border-primary/40 bg-primary/12 text-primary" : "border-border hover:bg-accent"
+                  )}
+                >
+                  {bg.title}
+                </button>
+              );
+            })}
+          </div>
+          {studioSaved ? (
+            <label className="flex cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2.5 hover:bg-accent/40">
+              <Switch
+                checked={clean.theme?.fx === "cosmos"}
+                onCheckedChange={(next) => patch((prev) => ({ ...prev, theme: { ...prev.theme, fx: next ? "cosmos" : undefined } }))}
+              />
+              <span className="min-w-0">
+                <span className="block text-[13px] font-medium">Космос-эффекты</span>
+                <span className="block text-[11px] text-muted-foreground">
+                  Звёздный фон, туманность и мягкие переходы. Выключено — обычный вид с выбранными цветами.
+                </span>
               </span>
-            </span>
-          </label>
-        ) : null}
-      </Section>
+            </label>
+          ) : null}
+        </Section>
+      ) : null}
 
       <Section
         title="Слова"

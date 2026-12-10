@@ -102,7 +102,23 @@ export function backgroundVars(key: SiteBackground | undefined): Record<string, 
   };
 }
 
-export function applySiteTheme(config: SiteConfig) {
+/**
+ * С 10.12.2026 цвета и особый вид Конструктора НА СТРАНИЦУ НЕ ПИШУТСЯ (просьба
+ * владельца: «оставь только новые темы» — «Строгая» и «Живая»). Поле
+ * `workspace.site.theme` в базе не трогаем: оно хранится, переносится JSON'ом
+ * и может вернуться. Логотип, название, слова, меню и модули Конструктора
+ * работают как раньше. Функция снимает всё, что могла оставить прежняя
+ * версия (инлайн-переменные, `data-site-fx`, шрифты «космоса»).
+ */
+export function applySiteTheme(_config: SiteConfig) {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  for (const name of [...PRIMARY_VARS, ...SURFACE_VARS, ...FX_VARS]) root.style.removeProperty(name);
+  applySiteFx(root, null);
+}
+
+/** Прежнее применение цветов Конструктора — оставлено на случай возврата, не вызывается. */
+export function applySiteThemeLegacy(config: SiteConfig) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   const cosmos = config.theme?.fx === "cosmos";
@@ -157,8 +173,7 @@ const COSMOS_FX_VARS: Record<(typeof FX_VARS)[number], string> = {
   "--destructive": "352 72% 52%",
 };
 
-/** Цвет полосы браузера/PWA: прежний из index.html и фон «космоса» (hsl 250 30% 6%). */
-const DEFAULT_THEME_COLOR = "#0b0c0e";
+/** Цвет полосы браузера/PWA у фона «космоса» (hsl 250 30% 6%). */
 const COSMOS_THEME_COLOR = "#0c0b14";
 
 /**
@@ -183,9 +198,11 @@ function applySiteFx(root: HTMLElement, fx: SiteFx | null) {
   } else if (root.dataset.siteFx !== undefined) {
     delete root.dataset.siteFx;
   }
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  const color = fx === "cosmos" ? COSMOS_THEME_COLOR : DEFAULT_THEME_COLOR;
-  if (meta && meta.getAttribute("content") !== color) meta.setAttribute("content", color);
+  // Цвет полосы браузера без «космоса» ведёт тема (config/uiBeta.ts).
+  if (fx === "cosmos") {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta && meta.getAttribute("content") !== COSMOS_THEME_COLOR) meta.setAttribute("content", COSMOS_THEME_COLOR);
+  }
   toggleCosmosFonts(fx === "cosmos");
 }
 

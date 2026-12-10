@@ -1,10 +1,7 @@
 import { NavLink, useLocation } from "react-router";
-import { Building2, Check, ChevronDown, Gamepad2, Search, Sparkles } from "lucide-react";
-import { useUiStore } from "@/store/uiStore";
-import { TOP_NAV_KEYS, signatureSections, useSignatureSkin } from "@/config/signatureNav";
+import { Building2, Check, ChevronDown, Search } from "lucide-react";
 import { buildBetaNav } from "@/config/betaNav";
 import { useStudioMode } from "@/config/studio";
-import { openMiniGame } from "@/components/common/MiniGameHost";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import {
   DropdownMenu,
@@ -112,7 +109,6 @@ function MoreSheetBody({
   const { pathname } = useLocation();
   const { profile } = useAuth();
   const nav = useNavModel();
-  const setUiSkin = useUiStore((s) => s.setUiSkin);
   const account = useAccountMenu({
     openCreatePage: () => {
       close();
@@ -130,32 +126,10 @@ function MoreSheetBody({
   const hiddenKeys = new Set([...BOTTOM_BAR_KEYS, MORE_ITEM_KEY]);
   const slot = bottomBarSlot(nav);
   if (slot.key !== DESKS_ITEM_KEY) hiddenKeys.add(slot.key);
-  // NOVA Signature: те же группы, что в боковой панели на ПК, а частое из
-  // верхней панели (ABS, график, промты, Грок) — первой группой: на телефоне
-  // верхней панели нет, и лист «Ещё» — единственный вход в эти разделы.
-  // «Настройки» в группах нет (на ПК они в меню аккаунта) — здесь своей плиткой.
-  const signature = useSignatureSkin();
-  // «Новый вид (бета)»: в нижней панели пять кнопок, здесь — всё остальное
-  // из модели (секциями «Частое» / «Остальное»).
-  const beta = account.uiBeta.on;
+  // Новый вид — единственный (10.12.2026): в нижней панели пять кнопок,
+  // здесь — всё остальное из модели (секциями «Частое» / «Остальное»).
   const studio = useStudioMode();
-  const byKey = new Map(nav.items.map((i) => [i.key, i]));
-  const settingsItem = byKey.get("settings");
-  const sections = (
-    beta
-      ? buildBetaNav(nav, { studio }).rest
-      : signature
-      ? [
-          {
-            key: "sig-top",
-            title: "Частое",
-            items: TOP_NAV_KEYS.map((k) => byKey.get(k)).filter((i): i is NavItem => Boolean(i) && !hiddenKeys.has(i!.key)),
-          },
-          ...signatureSections(nav.sections, new Set([...hiddenKeys, ...TOP_NAV_KEYS])),
-          { key: "sig-settings", title: "Настройки", items: settingsItem ? [settingsItem] : [] },
-        ]
-      : nav.sections.map((s) => ({ ...s, items: s.items.filter((i) => !hiddenKeys.has(i.key)) }))
-  ).filter((s) => s.items.length > 0);
+  const sections = buildBetaNav(nav, { studio }).rest.filter((s) => s.items.length > 0);
   const activeWs = account.workspaces.find((w) => w.active);
 
   function runAndClose(run: () => void | Promise<void>) {
@@ -263,43 +237,13 @@ function MoreSheetBody({
                 </button>
               ))}
 
-            {/* Вид интерфейса — тот же личный выбор, что в меню аккаунта на десктопе. */}
-            {!beta && (
-              <button
-                type="button"
-                onClick={() => setUiSkin(signature ? "classic" : "signature")}
-                className="flex min-h-11 items-center gap-2.5 rounded-lg px-2 text-left text-[14px] text-foreground hover:bg-foreground/5"
-              >
-                <Sparkles className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
-                {signature ? "Вернуть прежний вид" : "Новая версия дизайна"}
-              </button>
-            )}
-            {/* «Новый вид (бета)» — переключатель, при нём — тема «Строгая / Живая». */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={beta}
-              onClick={account.uiBeta.toggle}
-              className="flex min-h-11 items-center gap-2.5 rounded-lg px-2 text-left text-[14px] text-foreground hover:bg-foreground/5"
-            >
-              <Sparkles className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
-              <span className="flex-1">Новый вид (бета)</span>
-              <span
-                aria-hidden
-                className={cn("relative h-5 w-9 shrink-0 rounded-full transition-colors", beta ? "bg-primary" : "bg-muted-foreground/40")}
-              >
-                <span
-                  className={cn("absolute top-0.5 h-4 w-4 rounded-full bg-background transition-[left]", beta ? "left-[18px]" : "left-0.5")}
-                />
-              </span>
-            </button>
-            {beta && (
-              <div className="flex min-h-11 items-center gap-2.5 px-2 text-[14px]">
+            {/* Тема — только «Строгая / Живая» (с 10.12.2026 других нет). */}
+            <div className="flex min-h-11 items-center gap-2.5 px-2 text-[14px]">
                 <span className="flex flex-1 items-center gap-2">
                   Тема
                   {account.uiBeta.hint && <span className="nova-th-dot" data-inline aria-hidden />}
                 </span>
-                <div className="flex rounded-lg border border-border p-0.5" role="radiogroup" aria-label="Тема нового вида">
+                <div className="flex rounded-lg border border-border p-0.5" role="radiogroup" aria-label="Тема">
                   {account.uiBeta.themes.map((t) => (
                     <button
                       key={t.value}
@@ -317,42 +261,6 @@ function MoreSheetBody({
                   ))}
                 </div>
               </div>
-            )}
-            {/* Игра для перерыва — на ПК это значок в верхней панели. */}
-            {signature && (
-              <button
-                type="button"
-                onClick={() => runAndClose(openMiniGame)}
-                className="flex min-h-11 items-center gap-2.5 rounded-lg px-2 text-left text-[14px] text-foreground hover:bg-foreground/5"
-              >
-                <Gamepad2 className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
-                Игра для перерыва
-              </button>
-            )}
-
-            {/* Тема — сегментом, все три варианта видны сразу. */}
-            <div className="flex min-h-11 items-center gap-2.5 px-2 text-[14px]">
-              <span className="flex-1">Тема</span>
-              <div className="flex rounded-lg border border-border p-0.5">
-                {account.themes.map((t) => (
-                  <button
-                    key={t.value}
-                    type="button"
-                    onClick={t.select}
-                    aria-pressed={t.active}
-                    aria-label={t.label}
-                    title={t.label}
-                    className={cn(
-                      "flex h-9 w-11 items-center justify-center rounded-md transition-colors duration-200",
-                      t.active ? "bg-primary/15 text-primary" : "text-muted-foreground"
-                    )}
-                  >
-                    <t.icon className="h-4 w-4" />
-                  </button>
-                ))}
-              </div>
-            </div>
-
             <button
               type="button"
               onClick={() => runAndClose(account.shortcuts.run)}

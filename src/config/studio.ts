@@ -57,8 +57,14 @@ export function studioSavedFor(workspaceId: string | null | undefined): boolean 
   return isStudioSite(useWorkspaceStore.getState().workspaces.find((w) => w.id === workspaceId)?.site);
 }
 
-export function isCosmosSite(site: SiteConfig | null | undefined): boolean {
-  return site?.theme?.fx === "cosmos";
+/**
+ * Вид «космос» выключен с 10.12.2026 (остались только темы «Строгая» и
+ * «Живая»): фон-туманность, колесо и конфетти «космоса» не рисуются. Флаг
+ * `theme.fx` в документе workspace остаётся как есть — поведение студии
+ * (`profile === "studio"`) от него не зависит.
+ */
+export function isCosmosSite(_site: SiteConfig | null | undefined): boolean {
+  return false;
 }
 
 /** Какие роли можно выдавать в студии (Owner остаётся как есть). */

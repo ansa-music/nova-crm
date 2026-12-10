@@ -43,7 +43,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { usePeopleDesks } from "@/hooks/usePeopleDesks";
 import { useInboxSummary } from "@/hooks/useInboxSummary";
 import { useUserPageNav } from "@/hooks/useUserPageNav";
-import { useUiStore, type ThemeMode } from "@/store/uiStore";
+import { useUiStore } from "@/store/uiStore";
 import { hasFullAccess } from "@/utils/permissions";
 import { isWorkspaceAdmin } from "@/utils/adminAccess";
 import { displayNameOf, myDisplayName } from "@/utils/displayName";
@@ -51,14 +51,13 @@ import { PAGE_ICON_MAP } from "@/utils/pageIcons";
 import { confirmDialog } from "@/utils/appDialog";
 import { toast } from "@/components/ui/sonner";
 import { firestoreErrorText } from "@/utils/dbError";
-import { THEME_OPTIONS } from "@/components/layout/ThemeToggle";
 import { osDispatchLogState, subscribeOsDispatchLogState } from "@/services/osDispatchLogService";
 import { openOrdersState, subscribeOpenOrdersState } from "@/services/openOrdersPulse";
 import { useGrokPoolSignal } from "@/hooks/useGrokPoolSignal";
 import { brandName, term, useSiteConfig } from "@/config/siteTerms";
 import { HOME_TARGETS, isModuleEnabled, moduleOfPath, type SiteConfig } from "@/types/siteConfig";
 import { applySiteNav } from "@/config/siteNav";
-import { dismissThemeHint, setUiBeta, setUiTheme, useUiBeta, useUiTheme, type UiTheme } from "@/config/uiBeta";
+import { dismissThemeHint, setUiTheme, toggleUiTheme, useUiTheme, type UiTheme } from "@/config/uiBeta";
 import { isStudioSite, useStudioMode } from "@/config/studio";
 import { useOsPendingOrderRequests } from "@/hooks/useOsPendingOrderRequests";
 import { useTelegramAccess, useTelegramRevokeGuard } from "@/services/telegram/telegramAccess";
@@ -879,22 +878,18 @@ export interface AccountMenu {
   realRole: Role;
   currentRole: Role;
   setSimulatedRole: (role: Role) => Promise<void>;
-  theme: ThemeMode;
-  themes: Array<{ value: ThemeMode; label: string; icon: LucideIcon; active: boolean; select: () => void }>;
-  /** Тёмная ↔ светлая одним нажатием (палитра, плитка в «Ещё»). */
+  /** «Строгая» ↔ «Живая» одним нажатием (палитра). Выбор темы — `uiBeta.themes`. */
   toggleTheme: () => void;
   shortcuts: AccountMenuItem;
   signOut: AccountMenuItem;
   /** Есть ли что скачать — сервис бэкапа только у Owner. */
   canDownloadBackup: boolean;
   /**
-   * «Новый вид (бета)» — личный выключатель на устройство (`config/uiBeta`).
-   * Пока бета включена — выбор темы «Строгая / Живая»; `hint` — тему ещё ни
-   * разу не выбирали: пульсирующая точка на переключателе и плашка-намёк.
+   * Тема — только «Строгая» / «Живая» (`config/uiBeta`, с 10.12.2026 других
+   * тем нет). `hint` — тему ещё ни разу не выбирали: пульсирующая точка на
+   * переключателе и плашка-намёк.
    */
   uiBeta: {
-    on: boolean;
-    toggle: () => void;
     theme: UiTheme;
     themes: Array<{ value: UiTheme; label: string; active: boolean; select: () => void }>;
     hint: boolean;
@@ -909,18 +904,15 @@ export const UI_BETA_THEMES: Array<{ value: UiTheme; label: string }> = [
 ];
 
 /**
- * Выключатель «Нового вида (бета)» и его темы — отдельно от `useAccountMenu`,
+ * Тема «Строгая / Живая» — отдельно от `useAccountMenu`,
  * чтобы намёк и точку могли показать и места без меню аккаунта.
  */
 export function useUiBetaMenu(): AccountMenu["uiBeta"] {
-  const on = useUiBeta();
   const { theme, chosen } = useUiTheme();
   return {
-    on,
-    toggle: () => setUiBeta(!on),
     theme,
     themes: UI_BETA_THEMES.map((t) => ({ ...t, active: theme === t.value, select: () => setUiTheme(t.value) })),
-    hint: on && !chosen,
+    hint: !chosen,
     dismissHint: dismissThemeHint,
   };
 }
@@ -939,8 +931,6 @@ export function useAccountMenu(opts: { openCreatePage?: () => void; openCreateWo
   // Непрочитанные — из общей модели: свой useInboxSummary здесь был ещё одним
   // набором setState на каждое сообщение в каждом меню.
   const unread = useNavModel().inboxUnread;
-  const theme = useUiStore((s) => s.theme);
-  const setTheme = useUiStore((s) => s.setTheme);
   const canCreateWorkspace = isWorkspaceAdmin(profile?.email);
   const installMode = useInstallMode();
   const myMembership = members.find((m) => m.uid === profile?.uid);
@@ -1052,13 +1042,6 @@ export function useAccountMenu(opts: { openCreatePage?: () => void; openCreateWo
     }
   };
 
-  // Из «системной» переключаем по тому, что реально на экране.
-  const toggleTheme = () => {
-    const dark =
-      theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    setTheme(dark ? "light" : "dark");
-  };
-
   return {
     name: profile ? myDisplayName(profile, members) : "",
     caption,
@@ -1077,15 +1060,7 @@ export function useAccountMenu(opts: { openCreatePage?: () => void; openCreateWo
     realRole: permissions.realRole,
     currentRole: permissions.role,
     setSimulatedRole,
-    theme,
-    themes: THEME_OPTIONS.map((opt) => ({
-      value: opt.value,
-      label: opt.label,
-      icon: opt.icon,
-      active: theme === opt.value,
-      select: () => setTheme(opt.value),
-    })),
-    toggleTheme,
+    toggleTheme: toggleUiTheme,
     shortcuts: {
       key: "shortcuts",
       label: "Клавиши",

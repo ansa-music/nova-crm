@@ -154,8 +154,8 @@ export const BottomNav = memo(function BottomNav({
   const osDeskPath = profile?.uid ? `/page/${osDeskId(profile.uid)}` : null;
   const studio = useStudioMode();
   const betaMain = useMemo(
-    () => (uiBeta.on ? buildBetaNav(nav, { osDeskPath, studio }).main : null),
-    [uiBeta.on, nav, osDeskPath, studio]
+    () => buildBetaNav(nav, { osDeskPath, studio }).main,
+    [nav, osDeskPath, studio]
   );
   if (betaMain) {
     return (

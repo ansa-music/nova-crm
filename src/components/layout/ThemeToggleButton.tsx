@@ -1,16 +1,14 @@
 import { Moon, Sparkles } from "lucide-react";
 import { cn } from "@/utils/cn";
-import { setUiTheme, useUiBeta, useUiTheme } from "@/config/uiBeta";
+import { setUiTheme, useUiTheme } from "@/config/uiBeta";
 
 /**
  * Смена темы «Строгая ↔ Живая» одной кнопкой прямо на экране (просьба Nurba:
- * «чтобы смена темы была где-то на экране»). Только в «Новом виде (бета)».
- * Значок показывает ТУ тему, на которую переключит.
+ * «чтобы смена темы была где-то на экране»). Значок показывает ТУ тему, на
+ * которую переключит.
  */
 export function ThemeToggleButton({ className }: { className?: string }) {
-  const beta = useUiBeta();
   const { theme } = useUiTheme();
-  if (!beta) return null;
   const next = theme === "live" ? "strict" : "live";
   const label = next === "live" ? "Тема: включить «Живую»" : "Тема: включить «Строгую»";
   const Icon = next === "live" ? Sparkles : Moon;
