@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Archive, Banknote, BookOpen, CalendarDays, Clock3, Link2, Loader2, Phone, Shapes, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -91,11 +91,15 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
   const [form, setForm] = useState<IssueOrderForm>(EMPTY);
   const [saving, setSaving] = useState(false);
   const clientRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  /** Нажали «Выдать» с пустым обязательным полем — подсветить, что не так. */
+  const [attempted, setAttempted] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setForm(edit ? { ...EMPTY, ...edit.initial } : { ...EMPTY, osValue: myOs?.value ?? "" });
     setShowInactiveOs(false);
+    setAttempted(false);
     const t = window.setTimeout(() => clientRef.current?.focus(), 40);
     return () => window.clearTimeout(t);
     // `edit` в зависимостях нет намеренно: это новый объект на каждый рендер
@@ -130,7 +134,26 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
   const canSave = Boolean(form.client.trim()) && !personsBad && !minutesBad && !priceBad && !upsellBad && (!needsOs || Boolean(form.osValue)) && !saving;
 
   async function handleSubmit() {
-    if (!canSave) return;
+    if (saving) return;
+    if (!canSave) {
+      // Enter / Ctrl+Enter при неполной форме: показываем у полей, чего не хватает, и ставим курсор туда.
+      setAttempted(true);
+      const firstBad = !form.client.trim()
+        ? "io-client"
+        : needsOs && !form.osValue
+          ? "io-os"
+          : priceBad
+            ? "io-price"
+            : upsellBad
+              ? "io-upsell"
+              : personsBad
+                ? "io-persons"
+                : minutesBad
+                  ? "io-minutes"
+                  : null;
+      if (firstBad) formRef.current?.querySelector<HTMLElement>(`#${firstBad}`)?.focus();
+      return;
+    }
     setSaving(true);
     try {
       await onSubmit(form);
@@ -140,15 +163,114 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
     }
   }
 
+  const clientMissing = attempted && !form.client.trim();
+  const osMissing = attempted && needsOs && !form.osValue;
+
+  /**
+   * Enter в однострочном поле — к следующему полю формы (по порядку на экране),
+   * в последнем — «Выдать». Ctrl/⌘+Enter — выдать из любого места, и из
+   * «Пожеланий». Поля и то, что уходит в базу, не меняются.
+   */
+  function onFormKeyDown(e: KeyboardEvent<HTMLFormElement>) {
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    const target = e.target as HTMLElement;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      void handleSubmit();
+      return;
+    }
+    if (!(target instanceof HTMLInputElement) || !target.matches("[data-io-field]")) return;
+    e.preventDefault();
+    const fields = Array.from(formRef.current?.querySelectorAll<HTMLElement>("[data-io-field]:not([disabled])") ?? []);
+    const next = fields[fields.indexOf(target) + 1];
+    if (next) next.focus();
+    else void handleSubmit();
+  }
+
   const chip = (active: boolean) =>
     cn(
-      "h-8 min-w-8 rounded-full border px-2.5 text-xs font-medium transition-colors",
-      active ? "border-primary/50 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground"
+      "h-11 min-w-11 rounded-full border px-3 text-sm font-medium tabular-nums transition-colors sm:h-9 sm:min-w-9",
+      active ? "border-primary/50 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:border-foreground/30 hover:text-foreground"
     );
+  const fieldError = (text: string, id: string) => (
+    <p id={id} role="alert" className="text-[11.5px] text-destructive">
+      {text}
+    </p>
+  );
+
+  const nameField = (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor="io-client">
+        {studio ? "Имя клиента" : "Имя"} <span className="text-destructive" aria-hidden>*</span>
+      </Label>
+      <Input
+        id="io-client"
+        ref={clientRef}
+        data-io-field=""
+        enterKeyHint="next"
+        value={form.client}
+        onChange={(e) => set("client", e.target.value)}
+        placeholder="Айгерим"
+        autoComplete="off"
+        aria-invalid={clientMissing || undefined}
+        aria-describedby={clientMissing ? "io-client-err" : undefined}
+        className={cn(clientMissing && "border-destructive")}
+      />
+      {clientMissing && fieldError("Впишите имя клиента", "io-client-err")}
+    </div>
+  );
+
+  const osField = (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <Label htmlFor="io-os">
+        ОС {needsOs && <span className="text-destructive" aria-hidden>*</span>}
+      </Label>
+      {edit ? (
+        <Input id="io-os" value={edit.osLabel || "—"} disabled />
+      ) : fromDesk ? (
+        <Input id="io-os" value={myOs ? `${myOs.label} · вы` : "вы"} disabled />
+      ) : orderedOs.length > 0 ? (
+        <Select value={form.osValue || undefined} onValueChange={(v) => set("osValue", v)}>
+          <SelectTrigger id="io-os" aria-invalid={osMissing || undefined} className={cn(osMissing && "border-destructive")}>
+            <SelectValue placeholder="Кто ведёт клиента" />
+          </SelectTrigger>
+          <SelectContent>
+            {(showInactiveOs ? [...activeOs, ...inactiveOs] : activeOs).map((o) => (
+              <SelectItem key={o.value} value={o.value} className={o.inactive ? "opacity-70" : undefined}>
+                {o.label}
+                {o.value === myOs?.value ? " · вы" : ""}
+                {o.inactive ? " · неактуальный" : ""}
+              </SelectItem>
+            ))}
+            {inactiveOs.length > 0 && !showInactiveOs && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setShowInactiveOs(true);
+                }}
+                className="mt-1 flex w-full items-center gap-1.5 rounded-sm border-t border-border/60 px-2 pb-1 pt-2 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <Archive className="h-3 w-3 shrink-0" /> Неактуальные ОС · {inactiveOs.length}
+              </button>
+            )}
+          </SelectContent>
+        </Select>
+      ) : (
+        <Input id="io-os" value="—" disabled />
+      )}
+      {osMissing && fieldError("Выберите ОС", "io-os-err")}
+    </div>
+  );
+
+  const missing = [!form.client.trim() && "имя", needsOs && !form.osValue && "ОС"].filter(Boolean) as string[];
+  const badCount = [priceBad, upsellBad, personsBad, minutesBad, linkBad].filter(Boolean).length;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="io-sheet max-w-md overflow-x-hidden">
         <DialogHeader>
           <DialogTitle>{edit ? "Изменить заказ" : fromDesk ? "Новый заказ" : "Выдать заказ"}</DialogTitle>
           <DialogDescription>
@@ -162,24 +284,25 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
           </DialogDescription>
         </DialogHeader>
         <form
-          className="flex flex-col gap-4"
+          ref={formRef}
+          noValidate
+          className="flex min-w-0 flex-col gap-4"
+          onKeyDown={onFormKeyDown}
           onSubmit={(e) => {
             e.preventDefault();
             void handleSubmit();
           }}
         >
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="io-client">{studio ? "Имя клиента" : "Имя"}</Label>
-            <Input id="io-client" ref={clientRef} value={form.client} onChange={(e) => set("client", e.target.value)} placeholder="Айгерим" autoComplete="off" />
-          </div>
+          {/* Порядок: кто клиент → сколько стоит → что делать → когда → ссылка → пожелания. */}
           {studio ? (
             <>
+              {nameField}
               {/* Студия: ОС нет; телефон или @username — тот же столбец стола. */}
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="io-phone" className="flex items-center gap-1.5">
                   <Phone className="h-3.5 w-3.5 text-muted-foreground" /> Телефон / Telegram
                 </Label>
-                <Input id="io-phone" value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+7 701 000 00 00 или @username" autoComplete="off" />
+                <Input id="io-phone" data-io-field="" enterKeyHint="next" value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+7 701 000 00 00 или @username" autoComplete="off" />
               </div>
               {workTypeOptions.length > 0 && (
                 <div className="flex flex-col gap-1.5">
@@ -210,98 +333,44 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
                 <Label htmlFor="io-topic" className="flex items-center gap-1.5">
                   <BookOpen className="h-3.5 w-3.5 text-muted-foreground" /> Тема
                 </Label>
-                <Input id="io-topic" value={form.topic} onChange={(e) => set("topic", e.target.value)} placeholder="Инфляция в Казахстане" autoComplete="off" />
+                <Input id="io-topic" data-io-field="" enterKeyHint="next" value={form.topic} onChange={(e) => set("topic", e.target.value)} placeholder="Инфляция в Казахстане" autoComplete="off" />
               </div>
             </>
           ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="io-phone" className="flex items-center gap-1.5">
-                <Phone className="h-3.5 w-3.5 text-muted-foreground" /> Номер
-              </Label>
-              <Input id="io-phone" value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+7 701 000 00 00" inputMode="tel" autoComplete="off" />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="io-os">ОС</Label>
-              {edit ? (
-                <Input id="io-os" value={edit.osLabel || "—"} disabled />
-              ) : fromDesk ? (
-                <Input id="io-os" value={myOs ? `${myOs.label} · вы` : "вы"} disabled />
-              ) : orderedOs.length > 0 ? (
-                <Select value={form.osValue || undefined} onValueChange={(v) => set("osValue", v)}>
-                  <SelectTrigger id="io-os">
-                    <SelectValue placeholder="Кто ведёт клиента" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(showInactiveOs ? [...activeOs, ...inactiveOs] : activeOs).map((o) => (
-                      <SelectItem key={o.value} value={o.value} className={o.inactive ? "opacity-70" : undefined}>
-                        {o.label}
-                        {o.value === myOs?.value ? " · вы" : ""}
-                        {o.inactive ? " · неактуальный" : ""}
-                      </SelectItem>
-                    ))}
-                    {inactiveOs.length > 0 && !showInactiveOs && (
-                      <button
-                        type="button"
-                        onPointerDown={(e) => e.preventDefault()}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setShowInactiveOs(true);
-                        }}
-                        className="mt-1 flex w-full items-center gap-1.5 rounded-sm border-t border-border/60 px-2 pb-1 pt-2 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-                      >
-                        <Archive className="h-3 w-3 shrink-0" /> Неактуальные ОС · {inactiveOs.length}
-                      </button>
-                    )}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <Input id="io-os" value="—" disabled />
-              )}
-            </div>
-          </div>
+            <>
+              <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                {nameField}
+                {osField}
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="io-phone" className="flex items-center gap-1.5">
+                  <Phone className="h-3.5 w-3.5 text-muted-foreground" /> Номер
+                </Label>
+                <Input id="io-phone" data-io-field="" enterKeyHint="next" value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+7 701 000 00 00" inputMode="tel" autoComplete="off" />
+              </div>
+            </>
           )}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="io-link" className="flex items-center gap-1.5">
-                <Link2 className="h-3.5 w-3.5 text-muted-foreground" /> {studio ? "Ссылка на клиента" : "AmoCRM ссылка"}
-              </Label>
-              <Input
-                id="io-link"
-                value={form.link}
-                onChange={(e) => set("link", e.target.value)}
-                className={cn(linkBad && "border-destructive")}
-                placeholder="https://…"
-                inputMode="url"
-                autoComplete="off"
-              />
-              {linkBad && <p className="text-[11px] text-muted-foreground">Нужен полный адрес с https://</p>}
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="io-deadline" className="flex items-center gap-1.5">
-                <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" /> Дедлайн сдачи
-              </Label>
-              <Input id="io-deadline" type="date" value={form.deadline} onChange={(e) => set("deadline", e.target.value)} />
-            </div>
-          </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="io-price" className="flex items-center gap-1.5">
               <Banknote className="h-3.5 w-3.5 text-muted-foreground" /> {studio ? "Сумма" : "Цена"}
             </Label>
             <Input
               id="io-price"
+              data-io-field=""
+              enterKeyHint="next"
               value={form.price}
               onChange={(e) => set("price", e.target.value)}
               className={cn(priceBad && "border-destructive")}
+              aria-invalid={priceBad || undefined}
               inputMode="numeric"
               placeholder="60 000"
               autoComplete="off"
             />
+            {priceBad && fieldError("Только число, например 60 000", "io-price-err")}
           </div>
           {/* Заказ со своего стола ОС: те же поля продажи, что в форме стола (`OsDeskOrderDialog`). */}
           {fromDesk && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5 sm:col-span-2">
               <Label>Оплата цены</Label>
               <Select value={form.pricePayId || "__none"} onValueChange={(v) => set("pricePayId", v === "__none" ? "" : v)}>
@@ -315,12 +384,16 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
               <Label htmlFor="io-upsell">Апсейл</Label>
               <Input
                 id="io-upsell"
+                data-io-field=""
+                enterKeyHint="next"
                 value={form.upsell ?? ""}
                 onChange={(e) => set("upsell", e.target.value)}
                 className={cn(upsellBad && "border-destructive")}
+                aria-invalid={upsellBad || undefined}
                 inputMode="numeric"
                 autoComplete="off"
               />
+              {upsellBad && fieldError("Только число", "io-upsell-err")}
             </div>
             <div className="flex flex-col gap-1.5">
               <Label>Оплата апсейла</Label>
@@ -333,58 +406,108 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
             </div>
           </div>
           )}
-          {/* Персонажи и минуты — мультфильмы Nova; у студии их нет. */}
+          {/* Персонажи и минуты — мультфильмы Nova; у студии их нет. Чипы крупные — под палец. */}
           {!studio && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex min-w-0 flex-col gap-1.5">
               <Label htmlFor="io-persons" className="flex items-center gap-1.5">
                 <Users className="h-3.5 w-3.5 text-muted-foreground" /> Персонажи
               </Label>
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {PERSON_CHIPS.map((n) => (
-                  <button key={n} type="button" className={chip(personsNum === n)} onClick={() => set("persons", personsNum === n ? "" : String(n))}>
+                  <button key={n} type="button" aria-pressed={personsNum === n} className={chip(personsNum === n)} onClick={() => set("persons", personsNum === n ? "" : String(n))}>
                     {n}
                   </button>
                 ))}
-                <Input id="io-persons" value={form.persons} onChange={(e) => set("persons", e.target.value)} className={cn("h-8 w-16 text-sm", personsBad && "border-destructive")} inputMode="numeric" placeholder="—" />
+                <Input
+                  id="io-persons"
+                  data-io-field=""
+                  enterKeyHint="next"
+                  value={form.persons}
+                  onChange={(e) => set("persons", e.target.value)}
+                  className={cn("h-11 w-20 text-sm sm:h-9", personsBad && "border-destructive")}
+                  aria-invalid={personsBad || undefined}
+                  inputMode="numeric"
+                  placeholder="другое"
+                />
               </div>
+              {personsBad && fieldError("Только число", "io-persons-err")}
             </div>
-            <div className="flex flex-col gap-1.5">
+            <div className="flex min-w-0 flex-col gap-1.5">
               <Label htmlFor="io-minutes" className="flex items-center gap-1.5">
                 <Clock3 className="h-3.5 w-3.5 text-muted-foreground" /> Минуты
               </Label>
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {MINUTE_CHIPS.map((n) => (
-                  <button key={n} type="button" className={chip(minutesNum === n)} onClick={() => set("minutes", minutesNum === n ? "" : String(n))}>
+                  <button key={n} type="button" aria-pressed={minutesNum === n} className={chip(minutesNum === n)} onClick={() => set("minutes", minutesNum === n ? "" : String(n))}>
                     {n}
                   </button>
                 ))}
-                <Input id="io-minutes" value={form.minutes} onChange={(e) => set("minutes", e.target.value)} className={cn("h-8 w-16 text-sm", minutesBad && "border-destructive")} inputMode="numeric" placeholder="—" />
+                <Input
+                  id="io-minutes"
+                  data-io-field=""
+                  enterKeyHint="next"
+                  value={form.minutes}
+                  onChange={(e) => set("minutes", e.target.value)}
+                  className={cn("h-11 w-20 text-sm sm:h-9", minutesBad && "border-destructive")}
+                  aria-invalid={minutesBad || undefined}
+                  inputMode="numeric"
+                  placeholder="другое"
+                />
               </div>
+              {minutesBad && fieldError("Только число", "io-minutes-err")}
             </div>
           </div>
           )}
-          <div className="flex flex-col gap-1.5">
-            <Label>Срочность</Label>
-            <div className="flex flex-wrap gap-1.5">
-              {URGENCY_PICKS.map((pick) => {
-                const active = form.urgency === pick.value;
-                return (
-                  <button
-                    key={pick.value}
-                    type="button"
-                    onClick={() => setForm((prev) => ({ ...prev, urgency: pick.value }))}
-                    className={cn(
-                      "h-8 rounded-full border px-3 text-xs font-medium transition-colors",
-                      active ? pick.tone : "border-border text-muted-foreground hover:text-foreground",
-                      active && pick.value === "normal" && "border-primary/50 bg-primary/12 text-primary"
-                    )}
-                  >
-                    {WORK_ORDER_URGENCY_LABELS[pick.value]}
-                  </button>
-                );
-              })}
+          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label>Срочность</Label>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Срочность">
+                {URGENCY_PICKS.map((pick) => {
+                  const active = form.urgency === pick.value;
+                  return (
+                    <button
+                      key={pick.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setForm((prev) => ({ ...prev, urgency: pick.value }))}
+                      className={cn(
+                        "h-11 rounded-full border px-3.5 text-sm font-medium transition-colors sm:h-9",
+                        active ? pick.tone : "border-border text-muted-foreground hover:border-foreground/30 hover:text-foreground",
+                        active && pick.value === "normal" && "border-primary/50 bg-primary/12 text-primary"
+                      )}
+                    >
+                      {WORK_ORDER_URGENCY_LABELS[pick.value]}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label htmlFor="io-deadline" className="flex items-center gap-1.5">
+                <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" /> Дедлайн сдачи
+              </Label>
+              <Input id="io-deadline" data-io-field="" enterKeyHint="next" type="date" value={form.deadline} onChange={(e) => set("deadline", e.target.value)} className="h-11 sm:h-10" />
+            </div>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="io-link" className="flex items-center gap-1.5">
+              <Link2 className="h-3.5 w-3.5 text-muted-foreground" /> {studio ? "Ссылка на клиента" : "AmoCRM ссылка"}
+            </Label>
+            <Input
+              id="io-link"
+              data-io-field=""
+              enterKeyHint="done"
+              value={form.link}
+              onChange={(e) => set("link", e.target.value)}
+              className={cn(linkBad && "border-destructive")}
+              aria-invalid={linkBad || undefined}
+              placeholder="https://…"
+              inputMode="url"
+              autoComplete="off"
+            />
+            {linkBad && fieldError("Нужен полный адрес с https://", "io-link-err")}
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -397,11 +520,20 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
               placeholder={studio ? "Объём, оформление, оригинальность — попадут в визитку клиента" : "Попадут в визитку клиента — их увидит технарь"}
             />
           </div>
-          <DialogFooter>
-            <Button type="submit" disabled={!canSave}>
+          <DialogFooter className="flex-col gap-1.5 sm:flex-col sm:items-stretch sm:justify-start">
+            <Button type="submit" className="min-h-11 w-full sm:min-h-10" disabled={!canSave}>
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
               {edit ? "Сохранить" : fromDesk ? "Выдать с моего стола" : "Выдать заказ"}
             </Button>
+            {missing.length > 0 || badCount > 0 ? (
+              <p className="text-center text-[11px] text-muted-foreground" aria-live="polite">
+                {missing.length > 0 ? `Осталось заполнить: ${missing.join(", ")}` : "Поправьте поля, подсвеченные красным"}
+              </p>
+            ) : (
+              <p className="hidden text-center text-[11px] text-muted-foreground sm:block">
+                Enter — следующее поле · Ctrl+Enter — {edit ? "сохранить" : "выдать"}
+              </p>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

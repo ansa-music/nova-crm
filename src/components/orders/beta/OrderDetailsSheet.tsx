@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { Copy, ExternalLink, Hand, Inbox, Link2, Pencil, Phone, Plus, Trash2, Undo2, UserCheck, X, XCircle } from "lucide-react";
+import { Copy, ExternalLink, Hand, Inbox, Link2, Pencil, Phone, Trash2, Undo2, UserCheck, X, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { RandomModeChooser } from "@/components/orders/RandomModeChooser";
 import { toast } from "@/components/ui/sonner";
@@ -18,6 +17,7 @@ import { deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
 import { orderClaimScope, WORK_ORDER_CLAIM_SCOPE_LABELS, WORK_ORDER_STATUS_LABELS, type WorkOrder } from "@/types";
 import type { OrdersBetaModel } from "./types";
 import { ACT_BTN, DeadlineChip, UrgencyChip } from "./OrderCard";
+import { ClaimForPicker } from "./ClaimForPicker";
 import { claimantsOf, deadlineInfo, orderMeta, orderPrice, osMemberOf, STATUS_DOT, STATUS_TEXT } from "./orderBits";
 
 interface OrderDetailsSheetProps {
@@ -305,6 +305,57 @@ function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: Orde
           </div>
         )}
 
+        {order.status === "open" && (
+          <Box title={`Откликнувшиеся${claimants.length ? ` · ${claimants.length}` : ""}`}>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-claimants>
+              {claimants.length === 0 && notClaimed.length === 0 && (
+                <p className="py-1 text-xs text-muted-foreground">Откликов пока нет</p>
+              )}
+              {claimants.map((c) => {
+                const m = members.find((x) => x.uid === c.uid);
+                const name = nameOf(c.uid, c.name);
+                // Руководство (Owner, Тимлид, Тимлид+) снимает чужой отклик — с тем же подтверждением.
+                const removable = model.fullAccess && c.uid !== uid;
+                return (
+                  <span
+                    key={c.uid}
+                    title={`${name} · откликнулся ${timeAgo(c.at)}`}
+                    className={cn(
+                      "inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border bg-background/40 py-0.5 pl-0.5 text-[12.5px] sm:min-h-8",
+                      c.uid === uid ? "border-primary/50" : "border-border",
+                      removable ? "pr-0.5" : "pr-3"
+                    )}
+                  >
+                    <MemberAvatar id={c.uid} name={m?.name ?? c.name} photoURL={m?.photoURL} className="h-7 w-7 shrink-0" />
+                    <span className="min-w-0 truncate font-medium">{c.uid === uid ? `${name} (вы)` : name}</span>
+                    <span className="shrink-0 text-[10.5px] text-muted-foreground">{timeAgo(c.at)}</span>
+                    {removable && (
+                      <button
+                        type="button"
+                        title={`Снять отклик: ${name}`}
+                        aria-label={`Снять отклик: ${name}`}
+                        disabled={busy}
+                        onClick={() => model.unclaimFor(order, { uid: c.uid, name })}
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive disabled:opacity-50 sm:h-7 sm:w-7"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </span>
+                );
+              })}
+              {notClaimed.length > 0 && (
+                <ClaimForPicker
+                  candidates={notClaimed}
+                  disabled={busy}
+                  studio={studio}
+                  onPick={(who) => model.claimFor(order, who)}
+                />
+              )}
+            </div>
+          </Box>
+        )}
+
         {(order.phone || order.link || (order.status === "taken" && order.takenPageId && model.canOpenTakenDesk(order.takenPageId))) && (
           <Box>
             {order.phone && (
@@ -416,57 +467,6 @@ function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: Orde
                 </span>
               </span>
             </div>
-          )}
-          {order.status === "open" &&
-            (claimants.length === 0 ? (
-              <p className="py-1.5 text-xs text-muted-foreground">Откликов пока нет</p>
-            ) : (
-              claimants.map((c) => {
-                const m = members.find((x) => x.uid === c.uid);
-                const name = nameOf(c.uid, c.name);
-                return (
-                  <div key={c.uid} className="flex min-h-11 items-center gap-2.5">
-                    <MemberAvatar id={c.uid} name={m?.name ?? c.name} photoURL={m?.photoURL} className="h-8 w-8 shrink-0" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{name}</span>
-                      <span className="block text-xs text-muted-foreground">откликнулся · {timeAgo(c.at)}</span>
-                    </span>
-                    {/* Руководство (Owner, Тимлид, Тимлид+) снимает чужой отклик. */}
-                    {model.fullAccess && c.uid !== uid && (
-                      <button
-                        type="button"
-                        title={`Снять отклик: ${name}`}
-                        aria-label={`Снять отклик: ${name}`}
-                        disabled={busy}
-                        onClick={() => model.unclaimFor(order, { uid: c.uid, name })}
-                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive disabled:opacity-50 sm:h-9 sm:w-9"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })
-            ))}
-          {notClaimed.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="sm" variant="ghost" className={cn(ACT_BTN, "mt-1 text-muted-foreground")} disabled={busy}>
-                  <Plus className="h-3.5 w-3.5" /> Отклик за {studio ? "менеджера" : "технаря"}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-2rem)]">
-                {notClaimed.map((c) => (
-                  <DropdownMenuItem key={c.uid} disabled={!c.hasDesk} className="min-h-11" onSelect={() => model.claimFor(order, { uid: c.uid, name: c.name })}>
-                    <MemberAvatar id={c.uid} name={c.member.name} nickname={c.member.nickname} photoURL={c.member.photoURL} className="h-6 w-6 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                    {(!c.hasDesk || c.blockedReason) && (
-                      <span className="shrink-0 text-[10px] text-muted-foreground">{!c.hasDesk ? "нет стола" : c.blockedReason}</span>
-                    )}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
           )}
         </Box>
 

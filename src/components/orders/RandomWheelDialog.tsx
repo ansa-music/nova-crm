@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import confetti from "canvas-confetti";
-import { Loader2, Trophy } from "lucide-react";
+import { Loader2, RotateCcw, Trophy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
@@ -37,7 +37,23 @@ interface RandomWheelDialogProps {
 
 const SIZE = 260;
 const R = SIZE / 2;
-const SPIN_MS = 4200;
+const SPIN_MS = 4600;
+/**
+ * Плавный выкат: быстрый разгон и долгое мягкое замедление в самом конце, без
+ * перелёта (перелёт на миг поставил бы под стрелку соседа).
+ */
+const SPIN_EASE = "cubic-bezier(0.14, 0.8, 0.18, 1)";
+
+/** Угол поворота элемента по его вычисленному transform (во время перехода — текущий кадр). */
+function currentAngle(el: Element): number | null {
+  const t = getComputedStyle(el).transform;
+  if (!t || t === "none") return 0;
+  const m = /matrix\(([^)]+)\)/.exec(t);
+  if (!m) return null;
+  const [a, b] = m[1].split(",").map((v) => parseFloat(v));
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return (Math.atan2(b, a) * 180) / Math.PI;
+}
 /** Сколько полных оборотов накручиваем сверх посадки на сектор. */
 const TURNS = 5;
 
@@ -89,6 +105,11 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const wheelRef = useRef<HTMLDivElement | null>(null);
+  const rotorRef = useRef<HTMLDivElement | null>(null);
+  const pointerRef = useRef<HTMLDivElement | null>(null);
+  /** Повтор показа: колесо мгновенно в ноль (без перехода), потом тот же выкат к тому же победителю. */
+  const [instant, setInstant] = useState(false);
+  const replayTimers = useRef<{ frame: number; timer: number } | null>(null);
   // Только вид (с черновиком Конструктора), механику барабана не трогает.
   const cosmos = isCosmosSite(useSiteConfig());
 
@@ -108,6 +129,12 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
 
   useEffect(() => {
     if (!open) {
+      if (replayTimers.current) {
+        cancelAnimationFrame(replayTimers.current.frame);
+        window.clearTimeout(replayTimers.current.timer);
+        replayTimers.current = null;
+      }
+      setInstant(false);
       setLanded(false);
       setError(null);
       setSaved(false);
@@ -152,6 +179,72 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
     });
   }, [landed, error, saved]);
 
+  // «Щелчок» стрелки: пока колесо крутится, каждый проход границы сектора под
+  // стрелкой коротко качает её. Только вид — угол читаем у самого колеса
+  // (вычисленный transform перехода), на посадку и победителя не влияет.
+  useEffect(() => {
+    if (!open || landed || instant || reduceMotion || pool.length < 2) return;
+    const rotor = rotorRef.current;
+    const pointer = pointerRef.current;
+    if (!rotor || !pointer || typeof pointer.animate !== "function") return;
+    let raf = 0;
+    let last = -1;
+    let lastTick = 0;
+    const loop = (now: number) => {
+      const a = currentAngle(rotor);
+      if (a != null) {
+        // Под стрелкой (0° — наверху) стоит точка колеса с углом −a.
+        const under = (((-a % 360) + 360) % 360) / seg;
+        const idx = Math.floor(under) % pool.length;
+        if (last !== -1 && idx !== last && now - lastTick > 45) {
+          lastTick = now;
+          pointer.animate(
+            [{ transform: "rotate(0deg)" }, { transform: "rotate(-16deg)", offset: 0.35 }, { transform: "rotate(0deg)" }],
+            { duration: 150, easing: "ease-out" }
+          );
+        }
+        last = idx;
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [open, landed, instant, reduceMotion, pool.length, seg, angle]);
+
+  /**
+   * «Ещё раз»: показать вращение снова. НЕ новый бросок — победитель и пул те
+   * же, запись не повторяется (заказ уже выдан).
+   */
+  function replay() {
+    if (reduceMotion || !landed) return;
+    if (replayTimers.current) {
+      cancelAnimationFrame(replayTimers.current.frame);
+      window.clearTimeout(replayTimers.current.timer);
+    }
+    setLanded(false);
+    setInstant(true);
+    setAngle(0);
+    const frame = requestAnimationFrame(() => {
+      const inner = requestAnimationFrame(() => {
+        setInstant(false);
+        setAngle(rotation);
+      });
+      if (replayTimers.current) replayTimers.current.frame = inner;
+    });
+    const timer = window.setTimeout(() => setLanded(true), SPIN_MS + 40);
+    replayTimers.current = { frame, timer };
+  }
+
+  useEffect(
+    () => () => {
+      if (replayTimers.current) {
+        cancelAnimationFrame(replayTimers.current.frame);
+        window.clearTimeout(replayTimers.current.timer);
+      }
+    },
+    []
+  );
+
   const done = landed && (saved || error);
   // Зритель закрывает когда угодно: заказ пишет не он.
   const closable = Boolean(done || watch);
@@ -168,7 +261,7 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
         data-wheel-watch={watch ? "" : undefined}
       >
         <DialogHeader>
-          <DialogTitle>{landed && winner ? `Выпал: ${winner.name}` : "Крутим барабан"}</DialogTitle>
+          <DialogTitle>{landed && winner ? `Выпал: ${winner.name}` : "Крутим барабан…"}</DialogTitle>
           <DialogDescription>
             {watch && !landed
               ? `${watch.byName || "Выдающий"} крутит барабан · ${orderClient} · в барабане ${pool.length} чел.`
@@ -185,16 +278,19 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
             {/* Стрелка сверху — вне вращающегося слоя. */}
             <div className={cn("absolute left-1/2 top-[-6px] z-10 -translate-x-1/2", cosmos && "nova-cosmos-wheel-pointer")}>
               <div
-                className="h-0 w-0 border-l-[9px] border-r-[9px] border-t-[16px] border-l-transparent border-r-transparent"
+                ref={pointerRef}
+                data-wheel-pointer=""
+                className="h-0 w-0 origin-top drop-shadow-[0_2px_2px_rgb(0_0_0/0.35)] border-l-[9px] border-r-[9px] border-t-[16px] border-l-transparent border-r-transparent"
                 style={{ borderTopColor: cosmos ? "hsl(var(--primary))" : "hsl(var(--foreground))" }}
               />
             </div>
             <div
+              ref={rotorRef}
               className="h-full w-full rounded-full"
               style={{
                 transform: `rotate(${angle}deg)`,
-                // Ease-out «как настоящее колесо»: резкий старт, долгий выкат.
-                transition: reduceMotion ? "none" : `transform ${SPIN_MS}ms cubic-bezier(0.12, 0.72, 0.1, 1)`,
+                // Ease-out «как настоящее колесо»: быстрый разгон, долгое мягкое замедление.
+                transition: reduceMotion || instant ? "none" : `transform ${SPIN_MS}ms ${SPIN_EASE}`,
                 boxShadow: cosmos ? COSMOS_WHEEL_SHADOW : "0 0 0 3px hsl(var(--border)), 0 12px 40px -12px hsl(var(--primary) / 0.5)",
               }}
             >
@@ -232,7 +328,9 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
                   return (
                     <g
                       key={c.uid}
-                      style={{ opacity: landed && !isWinner ? 0.45 : 1, transition: "opacity 320ms ease" }}
+                      className={landed && isWinner ? "nova-wheel-winner" : undefined}
+                      data-wheel-winner={landed && isWinner ? "" : undefined}
+                      style={{ opacity: landed && !isWinner ? 0.35 : 1, transition: "opacity 420ms ease" }}
                     >
                       {/* Один участник — это круг целиком: дуга от 0° до 360°
                           вырождается в точку и не рисуется вовсе. */}
@@ -259,7 +357,7 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
                         y={ty}
                         fill={text}
                         fontSize={pool.length > 7 ? 10 : 12}
-                        fontWeight={600}
+                        fontWeight={landed && isWinner ? 700 : 600}
                         textAnchor="middle"
                         dominantBaseline="middle"
                         transform={`rotate(${mid} ${tx} ${ty})`}
@@ -291,7 +389,7 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
           {landed && winner ? (
             <div
               className={cn(
-                "flex w-full items-center gap-3 rounded-xl border p-3",
+                "nova-wheel-result flex w-full items-center gap-3 rounded-xl border p-3",
                 error ? "border-destructive/40 bg-destructive/10" : "border-primary/40 bg-primary/[0.08]"
               )}
             >
@@ -315,13 +413,33 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
               )}
             </div>
           ) : (
-            <p className="text-xs text-muted-foreground">Победителя уже выбрал случай — колесо просто его показывает.</p>
+            <p className="min-h-[3.75rem] text-center text-xs leading-relaxed text-muted-foreground">
+              {watch ? "Победитель уже определён — колесо докручивается к нему." : "Победитель уже выбран честным броском — колесо докручивается к нему."}
+              <br />
+              Пока крутится, окно не закрыть.
+            </p>
           )}
         </div>
 
-        <Button className="w-full" disabled={!closable} onClick={onClose}>
-          {done ? "Готово" : watch ? "Закрыть" : "Крутится…"}
-        </Button>
+        <div className="flex w-full gap-2">
+          {landed && winner && !reduceMotion && (
+            <Button
+              variant="outline"
+              className="min-h-11 shrink-0 gap-1.5 sm:min-h-10"
+              onClick={replay}
+              title="Показать вращение ещё раз — победитель тот же, заказ не перевыдаётся"
+            >
+              <RotateCcw className="h-4 w-4" /> Ещё раз
+            </Button>
+          )}
+          <Button className="min-h-11 flex-1 sm:min-h-10" disabled={!closable} onClick={onClose}>
+            {done ? "Готово" : watch ? "Закрыть" : (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" /> Крутится…
+              </>
+            )}
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );
