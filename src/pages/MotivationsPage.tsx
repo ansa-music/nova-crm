@@ -150,15 +150,28 @@ export default function MotivationsPage() {
     return [...sums.values()].sort((a, b) => b.sum - a.sum || b.n - a.n).slice(0, 3);
   }, [data]);
 
+  // День → люди: несколько мотивашек одному человеку за день складываются в одну
+  // карточку «2 раза: 5 000 + 50 000 = 55 000 ₸» (каждая запись внутри — со своими действиями).
   const days = useMemo(() => {
-    const groups: Array<{ date: string; items: Motivation[]; sum: number }> = [];
+    const groups: Array<{ date: string; items: Motivation[]; sum: number; people: Array<{ uid: string; items: Motivation[]; sum: number }> }> = [];
     for (const it of items) {
-      const last = groups[groups.length - 1];
-      if (last && last.date === it.onDate) {
-        last.items.push(it);
-        last.sum += it.amount;
-      } else groups.push({ date: it.onDate, items: [it], sum: it.amount });
+      let day = groups[groups.length - 1];
+      if (!day || day.date !== it.onDate) {
+        day = { date: it.onDate, items: [], sum: 0, people: [] };
+        groups.push(day);
+      }
+      day.items.push(it);
+      day.sum += it.amount;
+      let person = day.people.find((p) => p.uid === it.recipientUid);
+      if (!person) {
+        person = { uid: it.recipientUid, items: [], sum: 0 };
+        day.people.push(person);
+      }
+      person.items.push(it);
+      person.sum += it.amount;
     }
+    // Внутри человека — по времени записи (сначала первая), чтобы «5к, потом ещё 5к» читалось по порядку.
+    for (const day of groups) for (const p of day.people) p.items.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
     return groups;
   }, [items]);
 
@@ -433,20 +446,36 @@ export default function MotivationsPage() {
                         <span className="font-mono text-[12px] tabular-nums text-muted-foreground">{formatTenge(day.sum)}</span>
                       </header>
                       <ul className="flex flex-col gap-2">
-                        {day.items.map((it) => (
-                          <MotivationCard
-                            key={it.id}
-                            item={it}
-                            isMine={it.recipientUid === uid}
-                            recipientName={nameOf(it.recipientUid, it.recipientName)}
-                            recipient={byUid.get(it.recipientUid) ?? null}
-                            authorName={nameOf(it.createdBy, it.createdByName)}
-                            canWrite={canWrite}
-                            onEdit={() => openEdit(it)}
-                            onDelete={() => void onDelete(it)}
-                            onTogglePaid={() => void onTogglePaid(it)}
-                          />
-                        ))}
+                        {day.people.map((p) =>
+                          p.items.length === 1 ? (
+                            <MotivationCard
+                              key={p.items[0].id}
+                              item={p.items[0]}
+                              isMine={p.uid === uid}
+                              recipientName={nameOf(p.uid, p.items[0].recipientName)}
+                              recipient={byUid.get(p.uid) ?? null}
+                              authorName={nameOf(p.items[0].createdBy, p.items[0].createdByName)}
+                              canWrite={canWrite}
+                              onEdit={() => openEdit(p.items[0])}
+                              onDelete={() => void onDelete(p.items[0])}
+                              onTogglePaid={() => void onTogglePaid(p.items[0])}
+                            />
+                          ) : (
+                            <MotivationGroupCard
+                              key={`${day.date}:${p.uid}`}
+                              items={p.items}
+                              sum={p.sum}
+                              isMine={p.uid === uid}
+                              recipientName={nameOf(p.uid, p.items[0].recipientName)}
+                              recipient={byUid.get(p.uid) ?? null}
+                              authorOf={(it) => nameOf(it.createdBy, it.createdByName)}
+                              canWrite={canWrite}
+                              onEdit={openEdit}
+                              onDelete={(it) => void onDelete(it)}
+                              onTogglePaid={(it) => void onTogglePaid(it)}
+                            />
+                          )
+                        )}
                       </ul>
                     </section>
                   ))}
@@ -543,45 +572,142 @@ function MotivationCard({
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1">
         <span className="motiv-amount font-mono text-[16px] font-semibold tabular-nums text-foreground sm:text-[17px]">{formatTenge(item.amount)}</span>
-        {canWrite && (
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={onTogglePaid}
-              aria-pressed={item.paid}
-              title={item.paid ? "Снять «Выдано»" : "Отметить «Выдано»"}
-              className={cn(
-                "flex min-h-11 items-center gap-1 rounded-lg border px-2.5 text-[12px] sm:min-h-8",
-                item.paid ? "border-[hsl(var(--success)/0.4)] bg-[hsl(var(--success)/0.12)] text-[hsl(var(--success))]" : "border-border text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <Check className="h-3.5 w-3.5" aria-hidden />
-              Выдано
-            </button>
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label="Действия"
-                  className="flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground sm:h-8 sm:w-8"
-                >
-                  <MoreHorizontal className="h-4 w-4" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={onEdit}>
-                  <Pencil className="mr-2 h-4 w-4" aria-hidden />
-                  Исправить
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive">
-                  <Trash2 className="mr-2 h-4 w-4" aria-hidden />
-                  Удалить
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        )}
+        {canWrite && <EntryActions paid={item.paid} onEdit={onEdit} onDelete={onDelete} onTogglePaid={onTogglePaid} />}
       </div>
+    </li>
+  );
+}
+
+function EntryActions({
+  paid,
+  onEdit,
+  onDelete,
+  onTogglePaid,
+}: {
+  paid: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+  onTogglePaid: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={onTogglePaid}
+        aria-pressed={paid}
+        title={paid ? "Снять «Выдано»" : "Отметить «Выдано»"}
+        className={cn(
+          "flex min-h-11 items-center gap-1 rounded-lg border px-2.5 text-[12px] sm:min-h-8",
+          paid ? "border-[hsl(var(--success)/0.4)] bg-[hsl(var(--success)/0.12)] text-[hsl(var(--success))]" : "border-border text-muted-foreground hover:text-foreground"
+        )}
+      >
+        <Check className="h-3.5 w-3.5" aria-hidden />
+        Выдано
+      </button>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label="Действия"
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground sm:h-8 sm:w-8"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={onEdit}>
+            <Pencil className="mr-2 h-4 w-4" aria-hidden />
+            Исправить
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive">
+            <Trash2 className="mr-2 h-4 w-4" aria-hidden />
+            Удалить
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+/** Несколько мотивашек одному человеку за день: «N раза: 5 000 + 50 000 = 55 000 ₸», ниже — каждая запись. */
+function MotivationGroupCard({
+  items,
+  sum,
+  isMine,
+  recipientName,
+  recipient,
+  authorOf,
+  canWrite,
+  onEdit,
+  onDelete,
+  onTogglePaid,
+}: {
+  items: Motivation[];
+  sum: number;
+  isMine: boolean;
+  recipientName: string;
+  recipient: WorkspaceMember | null;
+  authorOf: (it: Motivation) => string;
+  canWrite: boolean;
+  onEdit: (it: Motivation) => void;
+  onDelete: (it: Motivation) => void;
+  onTogglePaid: (it: Motivation) => void;
+}) {
+  const n = items.length;
+  const times = n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "раза" : "раз";
+  const paidAll = items.every((it) => it.paid);
+  return (
+    <li className={cn("motiv-card relative rounded-xl border border-border bg-card p-3 sm:p-3.5", isMine && "motiv-card-me")}>
+      <div className="flex items-start gap-3">
+        <div className="relative shrink-0">
+          <MemberAvatar id={items[0].recipientUid} name={recipient?.name ?? recipientName} photoURL={recipient?.photoURL} className="h-10 w-10" />
+          <span className="motiv-gift absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full text-[11px]" aria-hidden>
+            🎁
+          </span>
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="truncate text-[15px] font-medium text-foreground">{recipientName}</span>
+            {isMine && <span className="rounded-md bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary">вам</span>}
+            <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+              {n} {times}
+            </span>
+            {paidAll && (
+              <span className="inline-flex items-center gap-0.5 text-[12px] text-[hsl(var(--success))]">
+                <Check className="h-3 w-3" aria-hidden /> всё выдано
+              </span>
+            )}
+          </div>
+          <p className="mt-1 break-words font-mono text-[13px] tabular-nums text-muted-foreground">
+            {items.map((it) => formatTenge(it.amount)).join(" + ")}
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-col items-end">
+          <span className="text-[11px] text-muted-foreground">итого</span>
+          <span className="motiv-amount font-mono text-[17px] font-semibold tabular-nums text-foreground sm:text-[18px]">{formatTenge(sum)}</span>
+        </div>
+      </div>
+      <ol className="mt-3 flex flex-col divide-y divide-border rounded-lg border border-border/70 bg-background/40">
+        {items.map((it, i) => (
+          <li key={it.id} className="flex items-center gap-3 px-3 py-2">
+            <span className="w-5 shrink-0 text-center font-mono text-[12px] tabular-nums text-muted-foreground">{i + 1}</span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="font-mono text-[14px] font-semibold tabular-nums text-foreground">{formatTenge(it.amount)}</span>
+                {it.note && <span className="break-words text-[13px] text-foreground/90">за {it.note}</span>}
+              </div>
+              <p className="text-[12px] text-muted-foreground">
+                {authorOf(it)}
+                {it.createdAt ? ` · ${timeOf(it.createdAt)}` : ""}
+                {!canWrite && it.paid && <span className="ml-1.5 text-[hsl(var(--success))]">· выдано</span>}
+              </p>
+            </div>
+            {canWrite && (
+              <EntryActions paid={it.paid} onEdit={() => onEdit(it)} onDelete={() => onDelete(it)} onTogglePaid={() => onTogglePaid(it)} />
+            )}
+          </li>
+        ))}
+      </ol>
     </li>
   );
 }
