@@ -93,13 +93,20 @@ export default function MotivationsPage() {
   const senderName = useMemo(() => myDisplayName(profile, members), [profile, members]);
 
   // Кому можно записать: все, кто работает за столом (Технарь основной или
-  // второй ролью, Owner; плюс создатель workspace), кроме себя.
+  // второй ролью, Owner; плюс создатель workspace). Себя — только Owner
+  // (SQL motivation_save: NV422 для остальных). Создатель workspace виден
+  // всегда, даже если его запись участника не «active».
+  const iAmOwner = permissions.actsAsOwner || (uid !== "" && uid === ownerId);
   const technicians = useMemo(
     () =>
       members
-        .filter((m) => m.status === "active" && m.uid !== uid && (worksAsTechnician(m) || m.uid === ownerId))
+        .filter((m) => {
+          if (m.uid === uid && !iAmOwner) return false;
+          if (m.uid === ownerId) return true;
+          return m.status === "active" && worksAsTechnician(m);
+        })
         .sort((a, b) => displayNameOf(a).localeCompare(displayNameOf(b), "ru")),
-    [members, uid, ownerId]
+    [members, uid, ownerId, iAmOwner]
   );
 
   const data = state.data;

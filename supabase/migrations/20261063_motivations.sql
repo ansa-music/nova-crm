@@ -223,7 +223,8 @@ begin
   if v_recipient is null then
     raise exception 'motivation_save: кому?' using errcode = '22023';
   end if;
-  if v_recipient = me then
+  -- Себе нельзя никому, кроме Owner (его решение — его деньги).
+  if v_recipient = me and not coalesce(public.rows_is_owner(p_workspace), false) then
     raise exception 'Себе мотивашку записать нельзя' using errcode = 'NV422';
   end if;
   if not exists (

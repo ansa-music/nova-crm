@@ -104,6 +104,7 @@ select tst.expect('получатель чистый Тимлид — нельз
 select tst.expect('получатель из чужого workspace — нельзя', tst.try('MR', $q$select motivation_save('WM', '{"recipientUid":"NT","amount":5000}'::jsonb)$q$), 'deny:NV420');
 select tst.expect('получатель не указан — 22023', tst.try('MR', $q$select motivation_save('WM', '{"amount":5000}'::jsonb)$q$), 'deny:22023');
 select tst.expect('себе нельзя', tst.try('MTT', $q$select motivation_save('WM', '{"recipientUid":"MTT","amount":5000}'::jsonb)$q$), 'deny:NV422');
+select tst.expect('Owner себе — можно', tst.try('MO', $q$select motivation_save('WM', '{"recipientUid":"MO","amount":5000}'::jsonb)$q$), 'ok:1');
 
 -- Суммы, текст, дата.
 select tst.expect('сумма 1 — можно', tst.try('MR', $q$select motivation_save('WM', '{"recipientUid":"MT2","amount":1}'::jsonb)$q$), 'ok:1');
