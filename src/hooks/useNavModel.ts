@@ -32,7 +32,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { Building2 as PlatformIcon, Crown, FileChartColumn, FileSpreadsheet, GraduationCap, Sheet as LeadBoardIcon, Smartphone, Sparkles } from "lucide-react";
+import { Building2 as PlatformIcon, Crown, FileChartColumn, FileSpreadsheet, Gift, GraduationCap, Sheet as LeadBoardIcon, Smartphone, Sparkles } from "lucide-react";
 import { useInstallMode } from "@/utils/pwa";
 import { startInstall } from "@/components/common/InstallApp";
 import { DESKS_ITEM_KEY, DESK_SHORTCUTS_LIMIT, EXTRA_ROUTE_META, MORE_ITEM_KEY, MORE_SECTION_KEY, pathMatches, pathOnly, type NavChild, type NavItem, type NavSection, type PageMeta } from "@/config/nav";
@@ -456,6 +456,10 @@ function buildDefaultSections(inp: NavInputs, g: NavGates, sig: NavSignals, desk
         },
         // График — тоже частое (та же просьба): смены и выходные на сегодня.
         { key: "schedule", to: "/schedule", label: term("schedule", "one", site), icon: CalendarDays },
+        // «Мотивашки» (12.12.2026): видят все участники. На ПК — пункт
+        // бокового меню (buildBetaNav `sidebarExtras`), на телефоне — «Ещё» →
+        // «Частое»; нижняя панель не меняется.
+        { key: "motivations", to: "/motivations", label: "Мотивашки", icon: Gift, show: inp.permissions.isResolved },
         // «Дашборд» и «ABS система» — ОДИН пункт (просьба Nurba 25.09.2026:
         // «объедини так же Дашборд и ABS в одну вкладку»): горит на обоих
         // адресах, внутри переключатель «Дашборд / ABS система».

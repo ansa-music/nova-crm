@@ -22,6 +22,7 @@ export const BETA_KEYS = {
   grok: "beta-grok",
   osDesks: "beta-os-desks",
   interns: "beta-interns",
+  motivations: "beta-motivations",
   team: "beta-team",
   table: "beta-table",
   more: "beta-more",
@@ -39,6 +40,7 @@ export const BETA_NAV_COLORS: Record<string, string> = {
   [BETA_KEYS.grok]: "var(--beta-c-more)",
   [BETA_KEYS.osDesks]: "var(--beta-c-orders)",
   [BETA_KEYS.interns]: "var(--beta-c-table)",
+  [BETA_KEYS.motivations]: "var(--beta-c-orders)",
   [BETA_KEYS.team]: "var(--beta-c-team)",
   [BETA_KEYS.table]: "var(--beta-c-table)",
   [BETA_KEYS.more]: "var(--beta-c-more)",
@@ -68,12 +70,15 @@ function activeAny(items: NavItem[]) {
  * «/os-desk» сразу уводит туда, и «Мой стол» должен гореть и на нём.
  * @param opts.studio «NOVA Studio»: разделов StudioGate (ABS, «Команда»…) в
  * меню нет — страховка, как на странице «Ещё».
+ * @param opts.sidebarExtras Боковое меню ПК (и страница «Ещё» на ПК, чтобы
+ * не дублировать): добавить в главные пункты «Мотивашки». Нижняя панель
+ * телефона опцию НЕ передаёт — там пункт остаётся в «Ещё» → «Частое».
  */
 export function buildBetaNav(
   nav: Pick<NavModel, "home" | "items" | "sections" | "isOs" | "myDeskTo">,
-  opts: { osDeskPath?: string | null; studio?: boolean } = {}
+  opts: { osDeskPath?: string | null; studio?: boolean; sidebarExtras?: boolean } = {}
 ): BetaNav {
-  const { osDeskPath, studio = false } = opts;
+  const { osDeskPath, studio = false, sidebarExtras = false } = opts;
   const allowed = (i: NavItem) => !studio || !isStudioBlockedPath(i.to);
   const byKey = new Map(nav.items.filter(allowed).map((i) => [i.key, i]));
   const used = new Set<string>([MORE_ITEM_KEY]);
@@ -178,6 +183,13 @@ export function buildBetaNav(
       icon: FileSpreadsheet,
       activeOn: (pathname) => pathMatches(pathname, "/abs"),
     });
+  }
+
+  // «Мотивашки» (12.12.2026) — пункт бокового меню на ПК.
+  const motivations = sidebarExtras ? byKey.get("motivations") : undefined;
+  if (motivations) {
+    used.add(motivations.key);
+    main.push({ ...motivations, key: BETA_KEYS.motivations });
   }
 
   // «Главная» модели, если она не стол и не раздел «Команды» (свой дом из

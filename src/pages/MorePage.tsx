@@ -11,6 +11,7 @@ import { cn } from "@/utils/cn";
 import { signatureSections, useSignatureSkin } from "@/config/signatureNav";
 import { buildBetaNav } from "@/config/betaNav";
 import { useUiBeta } from "@/config/uiBeta";
+import { useIsMobile } from "@/hooks/useMediaQuery";
 
 /**
  * «Ещё» — отдельная страница со всеми разделами, которых нет в быстром
@@ -41,6 +42,7 @@ const DESCRIPTIONS: Record<string, string> = {
   announcements: "Объявления команде",
   settings: "Профиль, касса, хранилища",
   platform: "Компании, коды приглашения, тарифы",
+  motivations: "Бонусы технарям: кому, сколько и за что",
 };
 
 /**
@@ -92,8 +94,11 @@ export default function MorePage() {
   // «Новый вид (бета)»: в меню пять пунктов, здесь — всё остальное, что есть
   // у роли в модели (секциями модели: «Частое», «Остальное»).
   const beta = useUiBeta();
+  // На ПК «Мотивашки» — в боковом меню, здесь их не повторяем; на телефоне —
+  // здесь (как в листе «Ещё»).
+  const mobile = useIsMobile();
   if (beta) {
-    const rest = buildBetaNav(nav, { studio })
+    const rest = buildBetaNav(nav, { studio, sidebarExtras: !mobile })
       .rest.map((s) => ({ title: s.title ?? "Разделы", items: s.items }))
       .filter((g) => g.items.length > 0);
     groups.length = 0;

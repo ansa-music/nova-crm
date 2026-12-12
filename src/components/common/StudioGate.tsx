@@ -28,6 +28,8 @@ export const STUDIO_BLOCKED_PATHS: readonly string[] = [
   "/technicians",
   "/reports",
   "/interns",
+  // «Мотивашки» — технарям; у студии технарей нет.
+  "/motivations",
 ];
 
 /** Адрес (с `?`/`#` или без) ведёт в раздел, которого у студии нет. */

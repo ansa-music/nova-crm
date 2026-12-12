@@ -29,6 +29,7 @@ import {
   loadAbsPage,
   loadWeeklyRatingPage,
   loadPromptsPage,
+  loadMotivationsPage,
   loadInternsPage,
   loadLeadBoardPage,
   loadBigOrdersPage,
@@ -77,6 +78,7 @@ const OsSheetPage = lazy(loadOsSheetPage);
 const AbsPage = lazy(loadAbsPage);
 const WeeklyRatingPage = lazy(loadWeeklyRatingPage);
 const PromptsPage = lazy(loadPromptsPage);
+const MotivationsPage = lazy(loadMotivationsPage);
 const InternsPage = lazy(loadInternsPage);
 // Кабинет стажёра — вне каркаса приложения: стажёр не участник компании.
 const InternPortalPage = lazy(() => import("@/pages/InternPortalPage"));
@@ -338,6 +340,7 @@ function AppShell() {
             <Route path="announcements" element={<ModuleGate module="announcements"><AnnouncementsPage /></ModuleGate>} />
             <Route path="grok-limit" element={<ModuleGate module="grok"><GrokLimitPage /></ModuleGate>} />
             <Route path="prompts" element={<ModuleGate module="prompts"><PromptsPage /></ModuleGate>} />
+            <Route path="motivations" element={<StudioGate><ModuleGate module="motivations"><MotivationsPage /></ModuleGate></StudioGate>} />
             <Route path="interns" element={<StudioGate><ModuleGate module="interns"><InternsPage /></ModuleGate></StudioGate>} />
             <Route path="leads" element={<StudioGate><ModuleGate module="orders"><LeadBoardPage /></ModuleGate></StudioGate>} />
             <Route path="big-orders" element={<StudioGate><ModuleGate module="orders"><BigOrdersPage /></ModuleGate></StudioGate>} />

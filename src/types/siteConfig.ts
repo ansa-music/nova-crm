@@ -95,7 +95,8 @@ export type ModuleKey =
   | "dashboard"
   | "reports"
   | "announcements"
-  | "people";
+  | "people"
+  | "motivations";
 
 export interface ModuleMeta {
   key: ModuleKey;
@@ -133,6 +134,9 @@ export const MODULES: ModuleMeta[] = [
   { key: "reports", title: "Отчёты за периоды", hint: "Итоги прошлых месяцев", navKeys: ["reports"], paths: ["reports"] },
   { key: "announcements", title: "Объявления", hint: "Новости для команды", navKeys: ["announcements"], paths: ["announcements"] },
   { key: "people", title: "Люди", hint: "Список сотрудников и их столов", navKeys: ["people"], paths: ["people"] },
+  // «Мотивашки» (12.12.2026): ответственный записывает технарям мотивашки,
+  // видят все. Включён по умолчанию (нет `false` — модуль есть).
+  { key: "motivations", title: "Мотивашки", hint: "Ответственный записывает технарям мотивашки, видят все", navKeys: ["motivations"], paths: ["motivations"] },
 ];
 
 export const MODULE_KEYS = MODULES.map((m) => m.key);

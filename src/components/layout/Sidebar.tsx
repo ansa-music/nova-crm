@@ -484,7 +484,7 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
   const studio = useStudioMode();
   const switchRole = useRoleSwitchAction();
   const sections: NavSection[] = useMemo(
-    () => [{ key: "beta-main", items: buildBetaNav(nav, { osDeskPath: uid ? `/page/${osDeskId(uid)}` : null, studio }).main }],
+    () => [{ key: "beta-main", items: buildBetaNav(nav, { osDeskPath: uid ? `/page/${osDeskId(uid)}` : null, studio, sidebarExtras: true }).main }],
     [nav, uid, studio]
   );
   // Меню аккаунта (10.12.2026, «перегружено»): редкое и админское — в
