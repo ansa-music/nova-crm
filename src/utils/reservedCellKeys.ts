@@ -63,6 +63,12 @@ export const LEAD_AT_KEY = "leadAt";
  */
 export const OS_TRANCHE2_KEY = "osTranche2";
 export const OS_TRANCHE2_ON_KEY = "osTranche2On";
+/**
+ * «Очередь ОС» (12.12.2026): id выдачи, которой эта строка легла на стол ОС
+ * (`os_queue_issues.id`). По ней повтор доставки после сбоя находит уже
+ * записанную строку, а не заводит вторую. Только служебная метка.
+ */
+export const OS_QUEUE_ISSUE_KEY = "osQueueIssue";
 
 export const RESERVED_CELL_KEYS: readonly string[] = [
   TECH_LINK_KEY,
@@ -77,6 +83,7 @@ export const RESERVED_CELL_KEYS: readonly string[] = [
   LEAD_AT_KEY,
   OS_TRANCHE2_KEY,
   OS_TRANCHE2_ON_KEY,
+  OS_QUEUE_ISSUE_KEY,
 ];
 
 const RESERVED_LOWER = new Set(RESERVED_CELL_KEYS.map((k) => k.toLowerCase()));
@@ -93,6 +100,7 @@ const OS_ROW_SERVICE_KEYS = new Set([
   LEAD_AT_KEY,
   OS_TRANCHE2_KEY,
   OS_TRANCHE2_ON_KEY,
+  OS_QUEUE_ISSUE_KEY,
 ]);
 
 /**

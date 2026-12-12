@@ -23,6 +23,7 @@ export const BETA_KEYS = {
   osDesks: "beta-os-desks",
   interns: "beta-interns",
   motivations: "beta-motivations",
+  osQueue: "beta-os-queue",
   team: "beta-team",
   table: "beta-table",
   more: "beta-more",
@@ -41,6 +42,7 @@ export const BETA_NAV_COLORS: Record<string, string> = {
   [BETA_KEYS.osDesks]: "var(--beta-c-orders)",
   [BETA_KEYS.interns]: "var(--beta-c-table)",
   [BETA_KEYS.motivations]: "var(--beta-c-orders)",
+  [BETA_KEYS.osQueue]: "var(--beta-c-desk)",
   [BETA_KEYS.team]: "var(--beta-c-team)",
   [BETA_KEYS.table]: "var(--beta-c-table)",
   [BETA_KEYS.more]: "var(--beta-c-more)",
@@ -183,6 +185,13 @@ export function buildBetaNav(
       icon: FileSpreadsheet,
       activeOn: (pathname) => pathMatches(pathname, "/abs"),
     });
+  }
+
+  // «Очередь ОС» (12.12.2026) — пункт бокового меню на ПК (только у ОС и руководства).
+  const osQueue = sidebarExtras ? byKey.get("os-queue") : undefined;
+  if (osQueue) {
+    used.add(osQueue.key);
+    main.push({ ...osQueue, key: BETA_KEYS.osQueue });
   }
 
   // «Мотивашки» (12.12.2026) — пункт бокового меню на ПК.

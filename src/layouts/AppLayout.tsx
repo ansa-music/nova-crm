@@ -46,6 +46,7 @@ import { useSbImportAutopilot } from "@/hooks/useSbImportAutopilot";
 import { useOrderAutoPickup } from "@/hooks/useOrderAutoPickup";
 import { useOwnerOnlyUpkeep } from "@/hooks/useOwnerOnlyUpkeep";
 import { useOsExchangeHandoff } from "@/hooks/useOsExchangeHandoff";
+import { useOsQueueDelivery } from "@/hooks/useOsQueueDelivery";
 import { useOsClaimRinger, useOsOrderClaims, useOwnerOsAdoptBackup } from "@/hooks/useOsOrderClaims";
 import { useTechSyncBridge } from "@/hooks/useTechSyncBridge";
 import { useOsDispatchLogWatch } from "@/hooks/useOsDispatchLogWatch";
@@ -108,6 +109,8 @@ export function AppLayout() {
   useOwnerOnlyUpkeep();
   // «Общий» заказ со стола ОС, выданный на бирже, — заводит технарю ОС.
   useOsExchangeHandoff();
+  // «Очередь ОС»: выданные заказы — строкой на свой стол (ОС; Owner — страховка).
+  useOsQueueDelivery();
   // Заказы, записанные технарями с ником этого ОС, — сами к нему на стол.
   useOsOrderClaims();
   useOsClaimRinger();

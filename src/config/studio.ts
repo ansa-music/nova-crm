@@ -212,6 +212,7 @@ export const STUDIO_SITE: SiteConfig = {
     interns: false,
     people: false,
     motivations: false,
+    osQueue: false,
   },
   deskTemplate: { columns: STUDIO_DESK_COLUMNS },
 };

@@ -39,6 +39,7 @@ export const loadSchedulePage = () => import("@/pages/SchedulePage");
 export const loadWorkspaceChatPage = () => import("@/pages/WorkspaceChatPage");
 export const loadMessagesPage = () => import("@/pages/MessagesPage");
 export const loadMotivationsPage = () => import("@/pages/MotivationsPage");
+export const loadOsQueuePage = () => import("@/pages/OsQueuePage");
 
 /**
  * Первый сегмент пути → загрузчик. Только страницы меню и стол: скрытые
@@ -74,6 +75,7 @@ const ROUTE_LOADERS: Record<string, () => Promise<unknown>> = {
   messages: loadMessagesPage,
   telegram: loadTelegramPage,
   motivations: loadMotivationsPage,
+  "os-queue": loadOsQueuePage,
 };
 
 /** Какие chunk'и уже просили — наведение повторяется десятки раз за минуту. */

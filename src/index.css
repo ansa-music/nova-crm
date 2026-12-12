@@ -2645,3 +2645,53 @@ html[data-ui-beta] .motiv-burst-flash {
   0% { opacity: 0.8; }
   100% { opacity: 0; }
 }
+
+/* =====================================================================
+   «Очередь ОС» (12.12.2026). Только под новым видом; цвета — токены темы
+   («Строгая» и «Живая» получают свою палитру сами). Текст на подложках —
+   обычный foreground: тон подложки до 0.14, контраст как у карточки.
+   ===================================================================== */
+html[data-ui-beta] .osq-next {
+  border-color: hsl(var(--primary) / 0.45);
+  background:
+    radial-gradient(120% 140% at 100% 0%, hsl(var(--primary) / 0.14), transparent 60%),
+    hsl(var(--card));
+  box-shadow: var(--beta-shadow-soft, none);
+}
+html[data-ui-beta] .osq-row {
+  box-shadow: var(--beta-shadow-soft, none);
+}
+html[data-ui-beta] .osq-row-next {
+  border-color: hsl(var(--primary) / 0.6);
+  background:
+    linear-gradient(90deg, hsl(var(--primary) / 0.12), transparent 60%),
+    hsl(var(--card));
+}
+html[data-ui-beta] .osq-row-me {
+  box-shadow: inset 3px 0 0 hsl(var(--primary)), var(--beta-shadow-soft, 0 0 #0000);
+}
+html[data-ui-beta] .osq-row-paused {
+  background: hsl(var(--muted) / 0.6);
+}
+html[data-ui-beta] .osq-me {
+  border-color: hsl(var(--primary) / 0.4);
+  background: linear-gradient(90deg, hsl(var(--primary) / 0.08), transparent 70%), hsl(var(--card));
+}
+html[data-ui-beta] .osq-me-paused {
+  border-color: hsl(var(--warning) / 0.5);
+  background: linear-gradient(90deg, hsl(var(--warning) / 0.12), transparent 70%), hsl(var(--card));
+}
+html[data-ui-beta] .osq-journal-me {
+  background: hsl(var(--primary) / 0.06);
+}
+html[data-ui-beta] .osq-preview {
+  background: hsl(var(--muted) / 0.35);
+}
+html[data-ui-beta][data-ui-theme="strict"] .osq-cta {
+  background-image: var(--beta-grad);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-ui-beta] .osq-row {
+    transition: background-color 0.2s ease-out, border-color 0.2s ease-out, box-shadow 0.2s ease-out;
+  }
+}

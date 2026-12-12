@@ -32,7 +32,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { Building2 as PlatformIcon, Crown, FileChartColumn, FileSpreadsheet, Gift, GraduationCap, Sheet as LeadBoardIcon, Smartphone, Sparkles } from "lucide-react";
+import { Building2 as PlatformIcon, Crown, FileChartColumn, FileSpreadsheet, Gift, GraduationCap, ListOrdered, Sheet as LeadBoardIcon, Smartphone, Sparkles } from "lucide-react";
 import { useInstallMode } from "@/utils/pwa";
 import { startInstall } from "@/components/common/InstallApp";
 import { DESKS_ITEM_KEY, DESK_SHORTCUTS_LIMIT, EXTRA_ROUTE_META, MORE_ITEM_KEY, MORE_SECTION_KEY, pathMatches, pathOnly, type NavChild, type NavItem, type NavSection, type PageMeta } from "@/config/nav";
@@ -425,6 +425,17 @@ function buildDefaultSections(inp: NavInputs, g: NavGates, sig: NavSignals, desk
           children: deskShortcuts,
         },
         { key: "technicians", to: "/technicians", label: term("technician", "many", site), icon: HardHat, show: g.showTechniciansNav },
+        // «Очередь ОС» (12.12.2026): кому следующий заказ. Только ОС (любой
+        // ролью), Тимлид, Тимлид+ и Owner — база отказывает остальным тоже.
+        {
+          key: "os-queue",
+          to: "/os-queue",
+          label: `Очередь ${term("os", "one", site)}`,
+          icon: ListOrdered,
+          show:
+            inp.permissions.isResolved &&
+            (inp.permissions.hasRole("os") || inp.permissions.actsAsOwner || isLeadRole(inp.permissions.role)),
+        },
         { key: "os-desks", to: "/os-desks", label: term("osDesk", "many", site), icon: ScanEye, show: g.showOsDesksNav },
         { key: "os-sheet", to: "/os-sheet", label: `Таблица ${term("os", "one", site)}`, icon: FileSpreadsheet, show: g.showOsSheetNav },
         // «Telegram» — рабочий аккаунт прямо в Nova (26.09.2026): у тех, кому

@@ -96,7 +96,8 @@ export type ModuleKey =
   | "reports"
   | "announcements"
   | "people"
-  | "motivations";
+  | "motivations"
+  | "osQueue";
 
 export interface ModuleMeta {
   key: ModuleKey;
@@ -137,6 +138,9 @@ export const MODULES: ModuleMeta[] = [
   // «Мотивашки» (12.12.2026): ответственный записывает технарям мотивашки,
   // видят все. Включён по умолчанию (нет `false` — модуль есть).
   { key: "motivations", title: "Мотивашки", hint: "Ответственный записывает технарям мотивашки, видят все", navKeys: ["motivations"], paths: ["motivations"] },
+  // «Очередь ОС» (12.12.2026): ОС получают заказы на стол по очереди, дневная
+  // и ночная смены. Видят только ОС, Тимлиды и Owner. Включён по умолчанию.
+  { key: "osQueue", title: "Очередь ОС", hint: "Заказы ОС по очереди: смены, выдача вставкой текста", navKeys: ["os-queue"], paths: ["os-queue"] },
 ];
 
 export const MODULE_KEYS = MODULES.map((m) => m.key);
