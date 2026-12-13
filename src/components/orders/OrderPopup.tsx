@@ -83,6 +83,11 @@ function snapshot() {
   return queue;
 }
 
+/** «Вам выдан заказ: …». */
+export function isAssignedOrderNotification(n: Pick<Notification, "title">): boolean {
+  return /^Вам выдан заказ/i.test(n.title);
+}
+
 /** Уведомление про заказ → окно. «Отклик» и «отозван» — не окно, а обычный тост. */
 export function orderPopupOf(n: Notification): OrderPopupItem | null {
   // Лид от Тимлида+ («Общая таблица») — окно со ссылкой на строку стола ОС.
@@ -91,9 +96,10 @@ export function orderPopupOf(n: Notification): OrderPopupItem | null {
     const eyebrow = /передал/i.test(n.title) ? "Тимлид передал вам заказ" : "Новый лид от Тимлида";
     return { id: n.id, title, body: n.body, href: n.href, assigned: true, eyebrow };
   }
-  const href = typeof n.href === "string" && n.href.startsWith("/orders") ? n.href : null;
+  const assigned = isAssignedOrderNotification(n);
+  // «Вам выдан заказ» ведёт сразу на строку стола, когда заказ уже лёг в него.
+  const href = typeof n.href === "string" && (n.href.startsWith("/orders") || (assigned && n.href.startsWith("/page/"))) ? n.href : null;
   if (!href) return null;
-  const assigned = /^Вам выдан заказ/i.test(n.title);
   const fresh = /^Новый заказ/i.test(n.title) || /открыт всем/i.test(n.title);
   if (!assigned && !fresh) return null;
   return { id: n.id, title: n.title, body: n.body, href, assigned };

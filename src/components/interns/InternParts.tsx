@@ -171,7 +171,16 @@ function Blocks({ blocks }: { blocks: TextBlock[] }) {
  * сценария, раздел памятки), таймкод сцены — бейджем. «Метка: текст» — метка
  * жирным. Текст между строками ``` — готовый промпт с кнопкой «Копировать».
  */
-export function InternText({ text, className }: { text: string; className?: string }) {
+export function InternText({
+  text,
+  className,
+  checks,
+}: {
+  text: string;
+  className?: string;
+  /** Стажёр отмечает готовые сцены: какие отмечены (номер по порядку) и переключение. */
+  checks?: { done: ReadonlySet<number>; onToggle: (index: number) => void };
+}) {
   const sections = splitSections(splitBlocks(text));
   return (
     <div className={cn("whitespace-pre-wrap break-words text-sm leading-6", className)}>
@@ -179,8 +188,32 @@ export function InternText({ text, className }: { text: string; className?: stri
         section.heading === null ? (
           <Blocks key={i} blocks={section.blocks} />
         ) : (
-          <section key={i} className="mt-2 rounded-lg border border-border/70 bg-muted/25 px-3 py-2 first:mt-0">
-            <SectionHeading text={section.heading} />
+          <section
+            key={i}
+            className={cn(
+              "mt-2 rounded-lg border px-3 py-2 first:mt-0",
+              checks?.done.has(i) ? "border-success/40 bg-success/[0.06]" : "border-border/70 bg-muted/25"
+            )}
+          >
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <SectionHeading text={section.heading} />
+              </div>
+              {checks ? (
+                <button
+                  type="button"
+                  aria-pressed={checks.done.has(i)}
+                  onClick={() => checks.onToggle(i)}
+                  className={cn(
+                    "-mr-1 inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium leading-none transition-colors [@media(pointer:coarse)]:min-h-11",
+                    checks.done.has(i) ? "border-success/40 bg-success/12 text-success" : "border-border text-muted-foreground hover:bg-accent"
+                  )}
+                >
+                  <Check className="h-3.5 w-3.5" aria-hidden />
+                  {checks.done.has(i) ? "Готово" : "Отметить"}
+                </button>
+              ) : null}
+            </div>
             <Blocks blocks={section.blocks} />
           </section>
         )
@@ -257,7 +290,7 @@ export function JourneyMap({ tasks }: { tasks: readonly InternTask[] }) {
             className={cn(
               "relative z-[1] flex h-9 w-9 items-center justify-center rounded-full border-2 text-sm font-semibold",
               s.current
-                ? "border-primary bg-primary text-primary-foreground shadow-[0_0_0_4px] shadow-primary/20"
+                ? "border-primary bg-primary text-primary-foreground"
                 : s.done
                   ? "border-success bg-success text-white"
                   : "border-border bg-background text-muted-foreground"

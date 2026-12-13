@@ -1,9 +1,13 @@
-import { writeBatch } from "firebase/firestore";
+import { getDocFromServer, writeBatch } from "firebase/firestore";
 import { db } from "@/firebase/firebase";
 import { paths } from "@/firebase/firestore";
 import { generateDeskId, generateId } from "@/utils/id";
 import { corePagesOnSupabase, ensureNewDeskAcl, seedCurrentMonthDesk, stripUndefined } from "@/services/pageService";
 import { commitCore, pageWrite } from "@/services/coreStore";
+import { supabaseRows } from "@/lib/supabaseRows";
+import { isSbMissingError } from "@/services/sb/sbCollections";
+import { ringTopic } from "@/services/sb/topicDoorbell";
+import { withDbTimeout } from "@/utils/dbError";
 import type { PageColumn, PageIconName, WorkspacePage } from "@/types";
 
 export interface CreateManagerPageInput {
@@ -84,4 +88,48 @@ export async function createManagerOwnedPage(input: CreateManagerPageInput): Pro
   await ensureNewDeskAcl(input.workspaceId, page);
   // Month tab after the atomic page+claim batch — never inside it.
   return seedCurrentMonthDesk(page);
+}
+
+const SHADOW_DONE_PREFIX = "nova:desk-shadow:";
+
+/**
+ * Тень стола, который завела база (`autoCreated`), — в Firestore, best-effort
+ * и один раз на браузер. Хозяин пишет её вместе с заявкой на свой единственный
+ * стол (так требуют правила), Owner — просто документом.
+ */
+export async function ensureAutoDeskShadow(workspaceId: string, page: WorkspacePage, meUid: string): Promise<void> {
+  if (!db || !corePagesOnSupabase(workspaceId)) return;
+  const doneKey = SHADOW_DONE_PREFIX + page.id;
+  try {
+    if (localStorage.getItem(doneKey)) return;
+  } catch {
+    /* приватный режим — сверимся с сервером */
+  }
+  try {
+    const snap = await getDocFromServer(paths.page(workspaceId, page.id));
+    if (!snap.exists()) {
+      const batch = writeBatch(db);
+      batch.set(paths.page(workspaceId, page.id), stripUndefined(page));
+      if (page.createdBy === meUid) {
+        batch.set(paths.managerPageClaim(workspaceId, meUid), { uid: meUid, pageId: page.id, createdAt: Date.now() });
+      }
+      await batch.commit();
+    }
+    localStorage.setItem(doneKey, "1");
+  } catch (error) {
+    console.warn("[core] тень стола, заведённого базой, не записана", error);
+  }
+}
+
+/** «Создать стол» технарю без стола (SQL 20261065, `desk_ensure`): Owner и Тимлид. */
+export async function ensureTechDesk(workspaceId: string, uid: string): Promise<{ pageId: string; state: "exists" | "restored" | "created"; name: string }> {
+  const { data, error } = await withDbTimeout(Promise.resolve(supabaseRows.rpc("desk_ensure", { p_workspace: workspaceId, p_uid: uid })), "Создание стола");
+  if (error) {
+    if (isSbMissingError(error)) throw new Error("Нужно обновить базу — стол сам ещё не заводится");
+    if (error.code === "P0002") throw new Error("Стол не создан: человек не работает технарём или столы ещё не перенесены");
+    if (error.code === "42501") throw new Error("Столы заводят Owner и Тимлид");
+    throw Object.assign(new Error(error.message), { code: error.code || "unavailable" });
+  }
+  ringTopic(`nova:${workspaceId}:core`);
+  return (typeof data === "string" ? JSON.parse(data) : data) as { pageId: string; state: "exists" | "restored" | "created"; name: string };
 }

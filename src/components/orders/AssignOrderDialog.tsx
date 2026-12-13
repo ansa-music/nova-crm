@@ -17,7 +17,9 @@ import {
 } from "@/services/orderService";
 import type { RandomRequest } from "@/hooks/useOrderAssignment";
 import { toast } from "@/components/ui/sonner";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { ensureTechDesk } from "@/services/managerPageQuota";
 import { bigOrderRowKey, bigQueueView, isBigCheck, noteBigQueuePick, useBigOrderQueue } from "@/services/bigOrderQueueService";
 import { orderClaimScope, type WorkOrder, type WorkspaceMember } from "@/types";
 import { useStudioMode } from "@/config/studio";
@@ -51,6 +53,8 @@ export function AssignOrderDialog({
   // «Своя рулетка»: кого выдающий отметил крутить. null — обычный список.
   const [custom, setCustom] = useState<Set<string> | null>(null);
   const { activeWorkspaceId } = useWorkspace();
+  // Стола нет — руководство отдаёт заказ всё равно: стол заводится на ходу.
+  const { canManageUsers } = usePermissions();
   // Процентов здесь нет ни у кого, и у Owner тоже (просьба владельца 10.12.2026:
   // «на экране заказа — то же, что у тимлидов»); шансы Owner — «Настройки → Рандом».
   // «Заказ от 300к+»: только очередь ответственного, без «Рандома» и списка.
@@ -109,6 +113,7 @@ export function AssignOrderDialog({
 
   /** Отдать и, если заказ крупный, убрать получившего из очереди «300к+». */
   async function assign(c: OrderCandidate) {
+    if (!c.hasDesk && activeWorkspaceId) await ensureTechDesk(activeWorkspaceId, c.uid);
     await onAssign(c);
     // Ключ заказа: у заказа со стола ОС — адрес строки (тот же, что при выдаче со
     // стола), иначе id заказа — повторная выдача не считается дважды.
@@ -131,7 +136,8 @@ export function AssignOrderDialog({
   }
 
   function row(c: (typeof candidates)[number]) {
-    const disabled = !c.hasDesk || busy !== null;
+    const canTake = c.hasDesk || canManageUsers;
+    const disabled = !canTake || busy !== null;
     return (
       <button
         key={c.uid}
@@ -140,7 +146,7 @@ export function AssignOrderDialog({
         onClick={() => void run(c.uid, () => assign(c))}
         className={cn(
           "flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition-colors",
-          c.hasDesk ? "border-border hover:border-primary/40 hover:bg-accent/40" : "border-border/60 opacity-60",
+          canTake ? "border-border hover:border-primary/40 hover:bg-accent/40" : "border-border/60 opacity-60",
           c.claimedAt != null && c.hasDesk && "border-primary/30 bg-primary/[0.05]"
         )}
       >
@@ -157,7 +163,7 @@ export function AssignOrderDialog({
             )}
           </p>
           <p className="truncate text-xs text-muted-foreground">
-            {c.deskName ?? "стола нет — забрать некуда"}
+            {c.deskName ?? (canManageUsers ? "стола нет — создадим сразу" : "стола нет — забрать некуда")}
             {c.claimedAt != null ? ` · откликнулся ${timeAgo(c.claimedAt)}` : ""}
           </p>
         </div>
@@ -185,7 +191,7 @@ export function AssignOrderDialog({
       problemOf={(uid) => {
         const c = byUid.get(uid);
         if (!c) return "Не может взять этот заказ";
-        return c.hasDesk ? null : "Нет своего стола";
+        return c.hasDesk || canManageUsers ? null : "Нет своего стола";
       }}
       markOf={(uid) => (byUid.get(uid)?.claimedAt != null ? "откликнулся" : null)}
       onPick={(tech) => {

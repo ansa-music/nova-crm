@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { onSnapshot, query, where } from "firebase/firestore";
 import { db } from "@/firebase/firebase";
 import { paths } from "@/firebase/firestore";
-import { subscribeLiveOrdersFeed, useOrdersBackend } from "@/services/orderStore";
+import { sbDeliverOrder, subscribeLiveOrdersFeed, useOrdersBackend } from "@/services/orderStore";
 import { OrderNotAssignedError, OrderOfflineError, takeOrderToDesk } from "@/services/orderService";
 import { isRowsMigratingError } from "@/utils/dbError";
 import { useAuth } from "@/hooks/useAuth";
@@ -35,6 +35,10 @@ export function enqueuePickup<T>(task: () => Promise<T>): Promise<T> {
 
 /**
  * Заказ, выданный технарю, сам ложится в его стол.
+ *
+ * С SQL 20261065 заказ кладёт БАЗА (`order_deliver`) — сразу при выдаче, даже
+ * если сайт у технаря закрыт; этот хук зовёт её же и остаётся страховкой для
+ * старой базы, студии и Firestore. Ниже — как он работает сам.
  *
  * Пишет строку именно сессия технаря: в чужой стол не может писать никто,
  * кроме Owner и самого ответственного (firestore.rules → canEditPage), так
@@ -70,9 +74,6 @@ export function useOrderAutoPickup() {
    * создан. Больнее всего это било по monthKey — приложение, открытое через
    * полночь первого числа, положило бы заказ в ПРОШЛОМЕСЯЧНУЮ вкладку.
    */
-  const latestRef = useRef({ workspace: activeWorkspace, members, monthKey, profile });
-  latestRef.current = { workspace: activeWorkspace, members, monthKey, profile };
-
   const uid = profile?.uid ?? "";
   const myDesk = pages.find((p) => p.responsibleUserId === uid) ?? null;
   // Раздел «Заказы» выключен в «Конструкторе сайта» — биржу не слушаем.
@@ -87,10 +88,14 @@ export function useOrderAutoPickup() {
       activeWorkspaceId &&
       uid &&
       permissions.isResolved &&
-      permissions.hasRole("manager") &&
-      myDesk &&
-      !ownerOnlyBlocked
+      permissions.hasRole("manager")
   );
+  // Стола ещё нет или он закрыт Owner — сами писать не можем, но база положит
+  // (и стол заведёт).
+  const selfDesk = myDesk && !ownerOnlyBlocked ? myDesk : null;
+
+  const latestRef = useRef({ workspace: activeWorkspace, members, monthKey, profile, selfDesk });
+  latestRef.current = { workspace: activeWorkspace, members, monthKey, profile, selfDesk };
 
   useEffect(() => {
     handledRef.current = new Set();
@@ -99,7 +104,8 @@ export function useOrderAutoPickup() {
   const backend = useOrdersBackend(activeWorkspaceId);
 
   useEffect(() => {
-    if (!enabled || !activeWorkspaceId || !myDesk || !backend) return;
+    if (!enabled || !activeWorkspaceId || !backend) return;
+    if (backend !== "supabase" && !latestRef.current.selfDesk) return;
     const onOrders = (orders: WorkOrder[]) => {
         for (const order of orders) {
           if (order.status !== "assigned" || order.assignedUid !== uid) continue;
@@ -109,23 +115,38 @@ export function useOrderAutoPickup() {
           if (order.osSource) continue;
           if (handledRef.current.has(order.id)) continue;
           handledRef.current.add(order.id);
-          const latest = latestRef.current;
-          void enqueuePickup(() =>
-            takeOrderToDesk({
-            workspaceId: activeWorkspaceId,
-            order,
-            page: myDesk,
+          void enqueuePickup(async (): Promise<string | null> => {
+            const delivery = await sbDeliverOrder(activeWorkspaceId, order.id).catch((error) => {
+              console.warn("[orders] база не положила заказ — кладём сами", error);
+              return null;
+            });
+            if (delivery?.state === "not_assigned") throw new OrderNotAssignedError();
+            // «Уже» — положил выдающий, пока снимок ехал сюда: человеку об этом
+            // скажет уведомление, второй раз не дублируем.
+            if (delivery?.state === "already") return null;
+            if (delivery?.state === "delivered") return delivery.pageId ?? null;
+            const latest = latestRef.current;
+            if (!latest.selfDesk) {
+              handledRef.current.delete(order.id);
+              return null;
+            }
+            await takeOrderToDesk({
+              workspaceId: activeWorkspaceId,
+              order,
+              page: latest.selfDesk,
               workspace: latest.workspace,
               members: latest.members,
               monthKey: latest.monthKey,
               me: { uid, name: myDisplayName(latest.profile, latest.members) },
-            })
-          )
-            .then(() => {
+            });
+            return latest.selfDesk.id;
+          })
+            .then((deskId) => {
+              if (!deskId) return;
               // Зелёная метка на «Мой стол» в меню — гаснет, когда стол
               // откроют. Тост человек может и не застать: заказ приезжает,
               // пока он в другом разделе или вовсе отошёл.
-              useUiStore.getState().markDeskAlert(myDesk.id);
+              useUiStore.getState().markDeskAlert(deskId);
               toast.success(`Новый заказ в столе: ${order.client}`, {
                 description: "Строка подсвечена, пока вы не снимете подсветку.",
               });
@@ -189,5 +210,5 @@ export function useOrderAutoPickup() {
     // читается из latestRef в момент записи, поэтому пересоздавать её на
     // каждое обновление участников или смену месяца не нужно.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, activeWorkspaceId, uid, myDesk?.id, backend]);
+  }, [enabled, activeWorkspaceId, uid, selfDesk?.id, backend]);
 }

@@ -15,7 +15,8 @@ import {
   watchBrowserNotifyPermission,
 } from "@/utils/browserNotify";
 import { pickFreshNotifications } from "@/utils/freshNotifications";
-import { orderPopupOf, showOrderPopup } from "@/components/orders/OrderPopup";
+import { useUiStore } from "@/store/uiStore";
+import { isAssignedOrderNotification, orderPopupOf, showOrderPopup } from "@/components/orders/OrderPopup";
 import type { Notification } from "@/types";
 
 /**
@@ -107,6 +108,7 @@ export function useNotificationAlerts() {
     // (Supabase и хвост Firestore) склеено по id ещё в сервисе, а `seen`
     // держит id — показ один.
     if (fromCache) return;
+    markDeliveredDesks(notifications);
     const seen = seenRef.current ?? loadSeen();
     seenRef.current = seen;
     // Вход на сайт: всё, что приехало в первые секунды, — прошлое (просьба
@@ -140,9 +142,34 @@ export function useNotificationAlerts() {
   }, [notifications, fromCache, activeWorkspaceId, uid, navigate]);
 }
 
+const DESK_MARKED_KEY = "nova:desk-order-marked";
+
+/**
+ * Заказ в стол кладёт база — в том числе пока технарь был не на сайте. Зелёную
+ * метку «Мой стол» поэтому ставим по непрочитанному «Вам выдан заказ» со
+ * ссылкой на стол; по разу на уведомление (память на браузере), гасит её сам
+ * стол, когда его откроют.
+ */
+function markDeliveredDesks(notifications: Notification[]) {
+  const delivered = notifications.filter((n) => !n.read && n.pageId && isAssignedOrderNotification(n));
+  if (delivered.length === 0) return;
+  try {
+    const marked = new Set(JSON.parse(localStorage.getItem(DESK_MARKED_KEY) ?? "[]") as string[]);
+    const fresh = delivered.filter((n) => !marked.has(n.id));
+    if (fresh.length === 0) return;
+    for (const n of fresh) {
+      marked.add(n.id);
+      useUiStore.getState().markDeskAlert(n.pageId!);
+    }
+    localStorage.setItem(DESK_MARKED_KEY, JSON.stringify(Array.from(marked).slice(-SEEN_LIMIT)));
+  } catch {
+    /* приватный режим — окно и звук всё равно сработают */
+  }
+}
+
 /** Уведомление про заказ: всё, что ведёт на «Заказы» (новый, «открыт всем», отклик, выдача). */
 function isOrderNotification(n: Notification): boolean {
-  if (n.kind === "lead-assigned") return true;
+  if (n.kind === "lead-assigned" || isAssignedOrderNotification(n)) return true;
   return typeof n.href === "string" && n.href.startsWith("/orders");
 }
 

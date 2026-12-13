@@ -72,14 +72,14 @@ export interface LoginFormCopy {
 }
 
 const DEFAULT_COPY: LoginFormCopy = {
-  login: "Вход в архив",
-  loginHint: "Вернитесь к столу — клиенты, сделки и команда в одном архиве",
+  login: "Вход в Nova",
+  loginHint: "Столы, заказы и команда — в одном месте",
   signup: "Создать аккаунт",
   signupHint: "Начните управлять командой и клиентами за пару минут",
 };
 
-export function LoginForm({ copy = DEFAULT_COPY }: { copy?: LoginFormCopy } = {}) {
-  const [mode, setMode] = useState<"login" | "signup">("login");
+export function LoginForm({ copy = DEFAULT_COPY, initialMode = "login" }: { copy?: LoginFormCopy; initialMode?: "login" | "signup" } = {}) {
+  const [mode, setMode] = useState<"login" | "signup">(initialMode);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(() => wasGoogleRedirectPending());
   const [formError, setFormError] = useState<string | null>(null);

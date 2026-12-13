@@ -202,7 +202,7 @@ insert into public.rows_os_exempt (workspace_id, page_id) values
 
 select tst.expect('копии прав собраны триггерами ядра (ОС, технари, столы, карта столбцов)',
   (select count(*)::text from public.rows_members where workspace_id = 'WT')
-  || '|' || (select count(*)::text from public.rows_page_acl where workspace_id = 'WT')
+  || '|' || (select count(*)::text from public.rows_page_acl where workspace_id = 'WT' and page_id not like 'page\_%') -- без автостолов 20261065
   || '|' || (select os_keys_tab || '/' || os_key || '/' || os_status_key from public.rows_page_acl where workspace_id = 'WT' and page_id = 'PT1'),
   '19|10|' || tst.tab() || '/os/st');
 

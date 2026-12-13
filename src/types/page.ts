@@ -200,6 +200,8 @@ export interface WorkspacePage {
    * and a row on «Технари». Desks of real Технари don't need it.
    */
   technicianDesk?: boolean;
+  /** Стол завела база, когда человек стал технарём (SQL 20261065). */
+  autoCreated?: boolean;
   /**
    * New desks hide the "Основная" tab (page rows). Set only at create time.
    * Older desks omit this and keep Основная plus their existing rows.

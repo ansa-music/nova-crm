@@ -430,6 +430,12 @@ async function wakeContext(ctx: AudioContext): Promise<boolean> {
   return (ctx.state as AudioContextState) === "running";
 }
 
+/** Тот же контекст для других звуков сайта (барабан «Рандома»); не проснулся — null, и звука нет. */
+export async function runningAlertAudio(): Promise<AudioContext | null> {
+  const ctx = ensureAudio();
+  return ctx && (await wakeContext(ctx)) ? ctx : null;
+}
+
 export function playOrderSound() {
   if (browserNotifyMuted()) return;
   const requestedAt = Date.now();

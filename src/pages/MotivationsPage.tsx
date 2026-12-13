@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, Gift, MoreHorizontal, Pencil, Search, Sparkles, Trash2, UserCog, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, FileSpreadsheet, Gift, Loader2, MoreHorizontal, Pencil, Search, Sparkles, Trash2, UserCog, X } from "lucide-react";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/EmptyState";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
@@ -19,6 +19,7 @@ import {
   almatyToday,
   dayLabel,
   deleteMotivation,
+  fetchMotivations,
   formatTenge,
   monthLabel,
   monthOf,
@@ -84,6 +85,7 @@ export default function MotivationsPage() {
   const [editing, setEditing] = useState<Motivation | null>(null);
   const [burst, setBurst] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const byUid = useMemo(() => new Map(members.map((m) => [m.uid, m])), [members]);
   const me = byUid.get(uid) ?? null;
@@ -268,6 +270,33 @@ export default function MotivationsPage() {
     }
   };
 
+  /** «Скачать Excel»: месяцы читаем заново — в файле свежие данные, а не экран. */
+  const onExport = async (months: string[]) => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      // Генератор грузится только по нажатию.
+      const [{ downloadMotivationsExcel }, ...parts] = await Promise.all([
+        import("@/utils/motivationsExcel"),
+        ...months.map((m) => fetchMotivations(ws, m)),
+      ]);
+      const all = parts.flatMap((p) => p.items).filter((it) => !mine || it.recipientUid === uid);
+      if (!all.length) {
+        toast.info("За это время мотивашек нет — скачивать нечего");
+        return;
+      }
+      downloadMotivationsExcel({ items: all, months, nameOf, suffix: mine ? nameOf(uid, "") : undefined });
+      toast.success("Excel скачан");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось скачать Excel");
+    } finally {
+      setExporting(false);
+    }
+  };
+  const exportYear = month.slice(0, 4);
+  // С января по открытый год: в текущем — по этот месяц, в прошлом — все двенадцать.
+  const yearMonths = Array.from({ length: 12 }, (_, i) => `${exportYear}-${String(i + 1).padStart(2, "0")}`).filter((m) => m <= currentMonth);
+
   const monthName = monthLabel(month);
   const isCurrent = month === currentMonth;
   const loading = state.loading && !data;
@@ -356,6 +385,28 @@ export default function MotivationsPage() {
                 Этот месяц
               </button>
             )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  disabled={exporting}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-card px-3 text-[14px] font-medium text-foreground hover:bg-accent disabled:opacity-60"
+                >
+                  {exporting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <FileSpreadsheet className="h-4 w-4 text-success" aria-hidden />}
+                  {exporting ? "Готовлю…" : "Скачать Excel"}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem className="min-h-11 sm:min-h-9" onSelect={() => void onExport([month])}>
+                  {monthName}
+                </DropdownMenuItem>
+                {yearMonths.length > 1 && (
+                  <DropdownMenuItem className="min-h-11 sm:min-h-9" onSelect={() => void onExport(yearMonths)}>
+                    Весь {exportYear} год
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
             {iAmTech && (
               <div className="ml-auto flex gap-1.5" role="group" aria-label="Чьи мотивашки">
                 <button type="button" aria-pressed={!mine} onClick={() => setMineParam("all")} className={pageChipClass(!mine)}>

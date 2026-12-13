@@ -44,7 +44,7 @@ export function OsExchangePicker({ order, onClose }: { order: WorkOrder | null; 
     }
     if (!silent) {
       toast.success(`«${target.client}» — ${candidate.name}`, {
-        description: "Заказ едет в его стол: у вас в строке появится ник технаря.",
+        description: target.osSource ? "Заказ едет в его стол: у вас в строке появится ник технаря." : "Заказ уже в его столе.",
       });
     }
   }

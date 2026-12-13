@@ -63,8 +63,8 @@ import { clearInternDevice, markInternDevice } from "@/utils/internDevice";
  * `intern_me / intern_join / intern_submit` в Supabase.
  *
  * Сделано «для чайника» (просьба: «стажёры обычно трудно понимают»): сверху
- * крупно «Что делать сейчас», под ним путь этапов, задание — пять шагов с
- * номерами и галочками (сценарий → промпты → ролик → ссылка → «Я закончил»),
+ * крупно «Что делать сейчас», под ним путь этапов, задание — три шага с
+ * номерами и галочками (сценарий со сценами → промпты → ссылка),
  * подсказка «Как это работает» при первом входе и по кнопке «?». Новое
  * задание и оценка приходят сами (перечитка раз в 30 с на видимой вкладке).
  */
@@ -381,16 +381,16 @@ function HowItWorks({ onClose }: { onClose: () => void }) {
   const stages = INTERN_STAGES.map((s) => s.label).join(" → ");
   const items: Array<{ icon: ReactNode; title: string; text: string }> = [
     { icon: <UserCheck className="h-4 w-4" />, title: "Подтверждение", text: "Ответственный проверяет, что это вы, и даёт вам ник." },
-    { icon: <BookOpen className="h-4 w-4" />, title: "Задание", text: "Приходит сюда само: сценарий ролика и готовые промпты." },
-    { icon: <Clapperboard className="h-4 w-4" />, title: "Работа", text: "Делаете ролик по шагам, вставляете ссылку и жмёте «Я закончил»." },
+    { icon: <BookOpen className="h-4 w-4" />, title: "Задание", text: "Приходит сюда само: что снять и готовые промпты." },
+    { icon: <Clapperboard className="h-4 w-4" />, title: "Работа", text: "Делаете ролик, отмечаете готовые сцены, вставляете ссылку и жмёте «Я закончил»." },
     { icon: <Star className="h-4 w-4" />, title: "Оценка", text: "Ответственный ставит от 1 до 10 или просит доработать." },
   ];
   return (
-    <section className="relative overflow-hidden rounded-xl border border-primary/30 bg-gradient-to-br from-primary/[0.10] via-card to-card p-4">
+    <section className="relative rounded-xl border border-border bg-card p-4">
       <button
         type="button"
         onClick={onClose}
-        className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+        className="absolute right-1 top-1 inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
         aria-label="Закрыть"
       >
         <X className="h-4 w-4" />
@@ -426,9 +426,9 @@ function HowItWorks({ onClose }: { onClose: () => void }) {
 type Tone = "primary" | "warning" | "success" | "muted";
 
 const TONE_BOX: Record<Tone, string> = {
-  primary: "border-primary/40 bg-gradient-to-br from-primary/[0.12] to-card",
-  warning: "border-warning/50 bg-gradient-to-br from-warning/[0.12] to-card",
-  success: "border-success/40 bg-gradient-to-br from-success/[0.12] to-card",
+  primary: "border-primary/40 bg-primary/[0.06]",
+  warning: "border-warning/50 bg-warning/[0.06]",
+  success: "border-success/40 bg-success/[0.06]",
   muted: "border-border bg-card",
 };
 
@@ -492,7 +492,7 @@ function Cabinet({ seat, onChanged }: { seat: InternSeat; onChanged: () => Promi
           <>
             <span className="font-medium text-foreground">Ответственный пишет:</span>
             <InternText text={open.returnNote} className="mt-1 max-h-[30dvh] overflow-y-auto rounded-lg border border-warning/30 bg-background/60 px-3 py-2 text-foreground" />
-            <span className="mt-1 block">Исправьте ролик, вставьте новую ссылку (шаг 4) и нажмите «Я закончил» внизу экрана.</span>
+            <span className="mt-1 block">Исправьте ролик, вставьте новую ссылку и нажмите «Я закончил».</span>
           </>
         }
       />
@@ -502,7 +502,11 @@ function Cabinet({ seat, onChanged }: { seat: InternSeat; onChanged: () => Promi
         icon={<Clapperboard className="h-5 w-5" />}
         kicker={`Этап ${stageIndex} из ${INTERN_STAGES.length} · выдано ${timeAgo(open.issuedAt)}`}
         title={`Ваше задание: «${stageLabel(open.stage)}»`}
-        text="Откройте шаги ниже по порядку. Кнопка «Я закончил» — всегда внизу экрана."
+        text={
+          seat.queued > 0
+            ? `Идите по шагам ниже. Дальше вас ждёт ещё ${seat.queued} ${pluralRu(seat.queued, ["задание", "задания", "заданий"])}.`
+            : "Идите по шагам ниже. Закончите — нажмите «Я закончил» внизу экрана."
+        }
       />
     );
   } else if (open?.status === "submitted") {
@@ -531,7 +535,7 @@ function Cabinet({ seat, onChanged }: { seat: InternSeat; onChanged: () => Promi
         tone="success"
         icon={<Star className="h-5 w-5" />}
         kicker={`Оценка за «${stageLabel(lastGraded.stage)}»`}
-        title={`${lastGraded.score} из 10`}
+        title={`${lastGraded.score} из 10 — ${scoreWords(lastGraded.score)}`}
         text={
           <>
             {lastGraded.review ? <InternText text={lastGraded.review} className="mb-1 text-foreground" /> : null}
@@ -560,12 +564,20 @@ function Cabinet({ seat, onChanged }: { seat: InternSeat; onChanged: () => Promi
           <JourneyMap tasks={seat.tasks} />
         </section>
       ) : null}
-      {open?.status === "active" ? <TaskSteps seat={seat} task={open} onChanged={onChanged} /> : null}
+      {open?.status === "active" ? <TaskSteps key={`${open.id}:${open.returns}`} seat={seat} task={open} onChanged={onChanged} /> : null}
       {open?.status === "submitted" ? <SubmittedTask task={open} /> : null}
       <GuideBlock text={seat.general} updatedAt={seat.generalUpdatedAt} defaultOpen={!seat.approved || !open} />
       <HistoryBlock tasks={graded} />
     </>
   );
+}
+
+/** Оценка словами: число без слов новички читают как приговор. */
+function scoreWords(score: number): string {
+  if (score >= 9) return "отлично!";
+  if (score >= 7) return "хорошая работа";
+  if (score >= 5) return "неплохо, есть куда расти";
+  return "разберите ошибки и попробуйте ещё";
 }
 
 function ProgressRow({ label, done = false, current = false }: { label: string; done?: boolean; current?: boolean }) {
@@ -585,12 +597,8 @@ function ProgressRow({ label, done = false, current = false }: { label: string; 
 }
 
 // ---------------------------------------------------------------------
-// Задание — пять шагов.
+// Задание по шагам.
 // ---------------------------------------------------------------------
-
-function seenKey(taskId: string, part: string) {
-  return `nova:intern-seen:${taskId}:${part}`;
-}
 
 function stepAnchor(n: number) {
   return `intern-step-${n}`;
@@ -659,57 +667,106 @@ function StepCard({
   );
 }
 
+/** Что стажёр уже сделал по заданию: переживает перезагрузку и закрытую вкладку. */
+interface TaskProgress {
+  link: string;
+  note: string;
+  scenes: number[];
+  read: boolean;
+}
+
+function progressKey(task: InternTask) {
+  return `nova:intern-progress:${task.id}`;
+}
+
+function readProgress(task: InternTask): TaskProgress {
+  const empty: TaskProgress = { link: "", note: "", scenes: [], read: false };
+  try {
+    const raw = window.localStorage.getItem(progressKey(task));
+    const v = raw ? (JSON.parse(raw) as Partial<TaskProgress>) : null;
+    if (!v) return empty;
+    return {
+      link: typeof v.link === "string" ? v.link : "",
+      note: typeof v.note === "string" ? v.note : "",
+      scenes: Array.isArray(v.scenes) ? v.scenes.filter((n): n is number => typeof n === "number") : [],
+      read: v.read === true,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function writeProgress(task: InternTask, value: TaskProgress | null) {
+  try {
+    if (value) window.localStorage.setItem(progressKey(task), JSON.stringify(value));
+    else window.localStorage.removeItem(progressKey(task));
+  } catch {
+    /* приватный режим — работаем без памяти */
+  }
+}
+
+/**
+ * Три шага вместо пяти (13.12.2026): что снять → промпты → сдать работу. У
+ * каждой сцены — «Отметить», сверху видно, сколько готово; ссылка и
+ * комментарий не теряются при перезагрузке.
+ */
 function TaskSteps({ seat, task, onChanged }: { seat: InternSeat; task: InternTask; onChanged: () => Promise<void> }) {
   // Ни один шаг не раскрыт сам: раскрытый сценарий на 24 сцены закрывал весь
   // экран, и стажёр не находил остальные шаги и кнопку.
-  const [openStep, setOpenStep] = useState<number | null>(null);
-  const [seenScenario, setSeenScenario] = useState(() => readFlag(seenKey(task.id, "scenario")));
-  const [seenPrompts, setSeenPrompts] = useState(() => readFlag(seenKey(task.id, "prompts")));
-  const [link, setLink] = useState("");
-  const [note, setNote] = useState("");
+  const [openStep, setOpenStep] = useState<"read" | "prompts" | null>(null);
+  const [progress, setProgress] = useState<TaskProgress>(() => readProgress(task));
   const [busy, setBusy] = useState(false);
   const [linkHelp, setLinkHelp] = useState(false);
   const [nudged, setNudged] = useState(false);
   const linkRef = useRef<HTMLInputElement>(null);
-  const trimmed = link.trim();
-  const linkOk = /^https?:\/\/\S+$/i.test(trimmed);
-  const linkBad = trimmed !== "" && !linkOk;
+  const patch = (p: Partial<TaskProgress>) => setProgress((cur) => ({ ...cur, ...p }));
+  useEffect(() => writeProgress(task, progress), [progress, task]);
+
+  // «drive.google.com/…» без https:// — вставляют часто; дописываем сами.
+  const typed = progress.link.trim();
+  const link = typed && !/^[a-z]+:\/\//i.test(typed) && /^[^\s/]+\.[^\s]+$/.test(typed) ? `https://${typed}` : typed;
+  const linkOk = /^https?:\/\/\S+$/i.test(link);
+  const linkBad = link !== "" && !linkOk;
   const stageNote = seat.stageNotes[task.stage]?.trim() ?? "";
   const scenes = countSections(task.scenario);
-  const doneSteps = [seenScenario, seenPrompts || !stageNote, linkOk, linkOk, false];
-  const currentStep = doneSteps.findIndex((d) => !d) + 1;
+  const doneScenes = new Set(progress.scenes);
+  const doneCount = Math.min(doneScenes.size, scenes);
+  const submitStep = stageNote ? 3 : 2;
 
-  function toggle(step: number) {
+  function toggle(step: "read" | "prompts", n: number) {
     const opening = openStep !== step;
     setOpenStep(opening ? step : null);
     // Раскрыли — шапку шага наверх, чтобы окошко с текстом было целиком на экране.
     if (opening) {
-      window.requestAnimationFrame(() => document.getElementById(stepAnchor(step))?.scrollIntoView({ behavior: "smooth", block: "start" }));
+      window.requestAnimationFrame(() => document.getElementById(stepAnchor(n))?.scrollIntoView({ behavior: "smooth", block: "start" }));
     }
-    if (step === 1 && !seenScenario) {
-      writeFlag(seenKey(task.id, "scenario"));
-      setSeenScenario(true);
-    }
-    if (step === 2 && !seenPrompts) {
-      writeFlag(seenKey(task.id, "prompts"));
-      setSeenPrompts(true);
-    }
+    if (step === "read" && !progress.read) patch({ read: true });
   }
 
   async function submit() {
+    const left = scenes - doneCount;
     const ok = await confirmDialog({
       title: "Отправить работу на проверку?",
-      description: `«${stageLabel(task.stage)}» уйдёт ответственному, ему придёт уведомление.${linkOk ? "" : " Ссылки на работу нет — ответственный не увидит ролик, лучше вставить её."} После отправки изменить нельзя.`,
+      description: [
+        "Ответственный получит уведомление.",
+        linkOk ? "" : "Ссылки нет — он не увидит ролик. Лучше вставить её.",
+        doneCount > 0 && left > 0 ? `Не отмечено сцен: ${left}.` : "",
+        "После отправки изменить нельзя.",
+      ]
+        .filter(Boolean)
+        .join(" "),
       confirmLabel: "Да, отправить",
     });
     if (!ok) return;
     setBusy(true);
     try {
-      await submitInternTask(seat.workspaceId, task.id, link, note);
+      await submitInternTask(seat.workspaceId, task.id, link, progress.note);
+      writeProgress(task, null);
       toast.success("Отправлено! Ждите оценку.");
       await onChanged();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Не удалось отправить");
+    } finally {
       setBusy(false);
     }
   }
@@ -728,138 +785,133 @@ function TaskSteps({ seat, task, onChanged }: { seat: InternSeat; task: InternTa
 
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="px-1 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">Что сделать — по шагам</h2>
+      {scenes > 1 ? (
+        <div className="flex items-center gap-3 px-1">
+          <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+            <div className="h-full rounded-full bg-success transition-[width] duration-300" style={{ width: `${(doneCount / scenes) * 100}%` }} />
+          </div>
+          <span className="shrink-0 text-[13px] text-muted-foreground">
+            Готово сцен: <span className="font-mono font-medium text-foreground">{doneCount}</span> из {scenes}
+          </span>
+        </div>
+      ) : null}
       <ol className="flex flex-col gap-2">
         <StepCard
           n={1}
           icon={<BookOpen className="h-4 w-4" />}
-          title="Прочитайте сценарий"
+          title="Прочитайте задание и сделайте ролик"
           hint={
             scenes
-              ? `${scenes} ${pluralRu(scenes, ["сцена", "сцены", "сцен"])} — что показать в каждой. Текст листается в окошке.`
-              : "Что должно быть в ролике. Текст листается в окошке."
+              ? `${scenes} ${pluralRu(scenes, ["сцена", "сцены", "сцен"])}. Сделали сцену — нажмите «Отметить».`
+              : "Здесь написано, что должно быть в ролике."
           }
-          done={seenScenario}
-          open={openStep === 1}
-          onToggle={() => toggle(1)}
-          highlight={!seenScenario}
+          done={scenes > 1 ? doneCount >= scenes : progress.read}
+          open={openStep === "read"}
+          onToggle={() => toggle("read", 1)}
+          highlight={!progress.read}
         >
-          <TextWindow>
-            <InternText text={task.scenario} />
+          <TextWindow tall>
             {task.instructions ? (
-              <div className="mt-3 rounded-lg border border-primary/30 bg-primary/[0.05] px-3 py-2">
-                <p className="mb-1 text-[12px] font-semibold uppercase tracking-wider text-primary">Инструкция к этому заданию</p>
+              <div className="mb-3 rounded-lg border border-primary/30 bg-primary/[0.05] px-3 py-2">
+                <p className="mb-1 text-[13px] font-semibold text-primary">Обратите внимание</p>
                 <InternText text={task.instructions} />
               </div>
             ) : null}
+            <InternText
+              text={task.scenario}
+              checks={
+                scenes > 1
+                  ? {
+                      done: doneScenes,
+                      onToggle: (i) =>
+                        setProgress((cur) => ({
+                          ...cur,
+                          scenes: cur.scenes.includes(i) ? cur.scenes.filter((x) => x !== i) : [...cur.scenes, i],
+                        })),
+                    }
+                  : undefined
+              }
+            />
           </TextWindow>
-          <CollapseLink onClick={() => toggle(1)} />
+          <CollapseLink onClick={() => toggle("read", 1)} />
         </StepCard>
 
-        <StepCard
-          n={2}
-          icon={<Sparkles className="h-4 w-4" />}
-          title="Возьмите промпты"
-          hint={stageNote ? "Готовые промпты этапа: нажмите «Копировать» и вставьте в генератор." : "Для этого этапа промптов нет — спросите ответственного."}
-          done={doneSteps[1]}
-          open={openStep === 2}
-          onToggle={stageNote ? () => toggle(2) : undefined}
-          highlight={seenScenario && !seenPrompts}
-        >
-          {stageNote ? (
-            <>
-              <TextWindow>
-                <InternText text={stageNote} />
-              </TextWindow>
-              <CollapseLink onClick={() => toggle(2)} />
-            </>
-          ) : undefined}
-        </StepCard>
+        {stageNote ? (
+          <StepCard
+            n={2}
+            icon={<Sparkles className="h-4 w-4" />}
+            title="Возьмите готовые промпты"
+            hint="«Копировать» — и вставьте в генератор."
+            done={false}
+            open={openStep === "prompts"}
+            onToggle={() => toggle("prompts", 2)}
+          >
+            <TextWindow tall>
+              <InternText text={stageNote} />
+            </TextWindow>
+            <CollapseLink onClick={() => toggle("prompts", 2)} />
+          </StepCard>
+        ) : null}
 
         <StepCard
-          n={3}
-          icon={<Clapperboard className="h-4 w-4" />}
-          title="Сделайте ролик"
-          hint="Идите по сценарию сцена за сценой. Не знаете, как написать промпт кадра, — откройте «Памятку» внизу страницы."
-          done={linkOk}
-        />
-
-        <StepCard
-          n={4}
+          n={submitStep}
           icon={<Link2 className="h-4 w-4" />}
           title="Вставьте ссылку на готовый ролик"
-          hint="Ответственный откроет её, чтобы посмотреть работу."
+          hint="По ней ответственный посмотрит вашу работу."
           done={linkOk}
-          highlight={(seenScenario && doneSteps[1] && !linkOk) || (nudged && !linkOk)}
+          highlight={nudged && !linkOk}
         >
           <div className="flex flex-col gap-2">
             <Input
               ref={linkRef}
-              value={link}
-              onChange={(e) => setLink(e.target.value)}
+              value={progress.link}
+              onChange={(e) => patch({ link: e.target.value })}
               placeholder="https://drive.google.com/…"
               inputMode="url"
               maxLength={1000}
               className="min-h-11"
               aria-label="Ссылка на готовый ролик"
             />
-            {linkBad ? <p className="text-[12px] text-destructive">Ссылка должна начинаться с https://</p> : null}
+            {linkBad ? <p className="text-[13px] text-destructive">Это не похоже на ссылку. Скопируйте её целиком.</p> : null}
             {nudged && !linkOk && !linkBad ? (
               <p className="rounded-md bg-warning/15 px-2.5 py-1.5 text-[13px] font-medium">
-                Вставьте сюда ссылку на ролик и снова нажмите «Я закончил» внизу. Ссылки нет — просто нажмите ещё раз.
+                Вставьте ссылку и снова нажмите «Я закончил». Ссылки нет — просто нажмите ещё раз.
               </p>
             ) : null}
-            <button type="button" className="self-start text-[13px] font-medium text-primary hover:underline" onClick={() => setLinkHelp((v) => !v)}>
+            <button
+              type="button"
+              className="min-h-9 self-start text-[13px] font-medium text-primary hover:underline"
+              onClick={() => setLinkHelp((v) => !v)}
+              aria-expanded={linkHelp}
+            >
               {linkHelp ? "Скрыть подсказку" : "Как получить ссылку?"}
             </button>
             {linkHelp ? (
               <ol className="flex flex-col gap-1 rounded-lg bg-muted/40 p-3 text-[13px]">
-                <MiniStep n={1}>Загрузите ролик на Google Диск (drive.google.com → «Создать» → «Загрузить файлы»).</MiniStep>
-                <MiniStep n={2}>Нажмите на файл правой кнопкой → «Поделиться» (или «Открыть доступ»).</MiniStep>
-                <MiniStep n={3}>В «Общий доступ» выберите «Все, у кого есть ссылка».</MiniStep>
-                <MiniStep n={4}>Нажмите «Копировать ссылку» и вставьте её в поле выше.</MiniStep>
+                <MiniStep n={1}>Загрузите ролик на Google Диск.</MiniStep>
+                <MiniStep n={2}>Нажмите на файл правой кнопкой → «Поделиться».</MiniStep>
+                <MiniStep n={3}>Выберите «Все, у кого есть ссылка».</MiniStep>
+                <MiniStep n={4}>Нажмите «Копировать ссылку» и вставьте её сюда.</MiniStep>
               </ol>
             ) : null}
+            <Textarea
+              value={progress.note}
+              onChange={(e) => patch({ note: e.target.value })}
+              placeholder="Комментарий: что получилось, что было трудно (необязательно)"
+              rows={2}
+              maxLength={4000}
+              aria-label="Комментарий ответственному"
+            />
           </div>
-        </StepCard>
-
-        <StepCard
-          n={5}
-          icon={<Send className="h-4 w-4" />}
-          title="Нажмите «Я закончил» внизу экрана"
-          hint="Кнопка всегда видна внизу. Работа уйдёт на проверку, ответственному придёт уведомление."
-          done={false}
-          highlight={linkOk}
-        >
-          <Textarea
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Комментарий ответственному (необязательно): что получилось, что было трудно"
-            rows={2}
-            maxLength={4000}
-            aria-label="Комментарий"
-          />
         </StepCard>
       </ol>
 
       {/* Главная кнопка — всегда на экране, сколько бы текста ни было выше. */}
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
-        <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-2.5">
-          <div className="flex shrink-0 flex-col items-start gap-1" aria-label={`Шаг ${currentStep} из 5`}>
-            <span className="flex gap-1" aria-hidden>
-              {doneSteps.map((done, i) => (
-                <span
-                  key={i}
-                  className={cn("h-2 w-2 rounded-full", done ? "bg-success" : i + 1 === currentStep ? "bg-primary" : "bg-muted-foreground/30")}
-                />
-              ))}
-            </span>
-            <span className="text-[11px] font-medium text-muted-foreground">шаг {currentStep} из 5</span>
-          </div>
-          <Button size="lg" className="min-h-12 flex-1 text-base" disabled={busy} onClick={finish}>
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto max-w-2xl px-4 py-2.5">
+          <Button size="lg" className="min-h-12 w-full text-base" disabled={busy} onClick={finish}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            <span className="sm:hidden">Я закончил — отправить</span>
-            <span className="hidden sm:inline">Я закончил — отправить на проверку</span>
+            {busy ? "Отправляю…" : "Я закончил"}
           </Button>
         </div>
       </div>
@@ -971,8 +1023,7 @@ function PromotedBox({ uid, seat }: { uid: string; seat: InternSeat }) {
       text={
         <>
           Теперь вы «Технарь»{seat.nick ? ` с ником «${seat.nick}»` : ""}
-          {seat.workspaceName ? ` в ${seat.workspaceName}` : ""}: вам открыты заказы. В рабочем кабинете нажмите «Новый стол» — это ваш
-          рабочий стол.
+          {seat.workspaceName ? ` в ${seat.workspaceName}` : ""}. Ваш стол уже создан — заказы будут приходить прямо в него.
         </>
       }
     >
@@ -993,7 +1044,7 @@ function PromotedBox({ uid, seat }: { uid: string; seat: InternSeat }) {
         }}
       >
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-        Открыть рабочий кабинет
+        Открыть мой стол
       </Button>
     </NowCard>
   );

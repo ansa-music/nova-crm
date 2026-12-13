@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { Archive, ArchiveRestore, Check, ChevronDown, Eye, Headset, Loader2, Lock, Pencil, Send, Wrench, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, ChevronDown, Eye, Headset, Loader2, Lock, Pencil, Plus, Send, Wrench, X } from "lucide-react";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import {
   setPersonRoles,
   type PersonInvite,
 } from "@/services/peopleService";
+import { ensureTechDesk } from "@/services/managerPageQuota";
 import { deskHref } from "@/utils/deskLinks";
 import { NICK_MAX, normalizeNick, PERSON_ROLE_LABEL, type Person, type PersonRole } from "@/utils/peopleCache";
 import { InviteLinkBlock, NickCheckLine, nickCheckAllows, PERSON_ROLE_ICON, RoleToggles, useNickCheck } from "@/components/people/peopleUi";
@@ -65,7 +66,7 @@ export function PersonPanel({
   const mobile = useIsMobile();
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(person.nick);
-  const [busy, setBusy] = useState<null | "rename" | "roles" | "invite" | "archive">(null);
+  const [busy, setBusy] = useState<null | "rename" | "roles" | "invite" | "archive" | "desk">(null);
   const [error, setError] = useState<string | null>(null);
   const [invite, setInvite] = useState<PersonInvite | null>(null);
   const [privateOpen, setPrivateOpen] = useState(false);
@@ -101,6 +102,14 @@ export function PersonPanel({
       await setPersonRoles(workspaceId, person.id, roles);
       // У привязанного человека база меняет и роль участника — освежаем список.
       if (person.uid) void refreshWorkspaceMembers(workspaceId).catch(() => undefined);
+    });
+
+  // Новому технарю стол заводит база сама; кнопка — для тех, кто в команде давно.
+  const createDesk = () =>
+    run("desk", async () => {
+      if (!person.uid) return;
+      const res = await ensureTechDesk(workspaceId, person.uid);
+      toast.success(res.state === "restored" ? `Стол «${res.name}» возвращён` : `Стол «${res.name}» готов`);
     });
 
   const makeInvite = () =>
@@ -218,7 +227,15 @@ export function PersonPanel({
           <p className="text-[12px] text-muted-foreground">{workRoles.length > 1 ? "Столы · по одному на роль" : "Стол"}</p>
           <div className={workRoles.length > 1 ? "grid grid-cols-2 gap-2" : "grid grid-cols-1 gap-2"}>
             {workRoles.includes("os") && <DeskLink kind="os" page={desks.os} />}
-            {workRoles.includes("tech") && <DeskLink kind="tech" page={desks.tech} />}
+            {workRoles.includes("tech") && (
+              <DeskLink
+                kind="tech"
+                page={desks.tech}
+                waiting={!person.uid}
+                busy={busy === "desk"}
+                onCreate={canManage && person.uid && !person.archived ? () => void createDesk() : undefined}
+              />
+            )}
           </div>
         </div>
       )}
@@ -304,13 +321,34 @@ export function PersonPanel({
   );
 }
 
-function DeskLink({ kind, page }: { kind: "os" | "tech"; page: WorkspacePage | null }) {
+function DeskLink({
+  kind,
+  page,
+  waiting = false,
+  busy = false,
+  onCreate,
+}: {
+  kind: "os" | "tech";
+  page: WorkspacePage | null;
+  /** Человек ещё не вошёл — стол появится сам вместе с ним. */
+  waiting?: boolean;
+  busy?: boolean;
+  onCreate?: () => void;
+}) {
   const Icon = kind === "os" ? Headset : Wrench;
   const label = kind === "os" ? "Стол ОС" : "Стол технаря";
+  if (!page && onCreate) {
+    return (
+      <Button variant="outline" className="min-h-11 justify-start gap-1.5" disabled={busy} onClick={onCreate}>
+        {busy ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Plus className="h-4 w-4 shrink-0" />}
+        <span className="truncate">Создать стол</span>
+      </Button>
+    );
+  }
   if (!page) {
     return (
       <div className="flex min-h-11 items-center gap-1.5 rounded-lg border border-dashed border-border px-3 text-[13px] text-muted-foreground">
-        <Icon className="h-4 w-4 shrink-0" /> <span className="truncate">{label}: нет стола</span>
+        <Icon className="h-4 w-4 shrink-0" /> <span className="truncate">{waiting && kind === "tech" ? "Стол появится сам после входа" : `${label}: нет стола`}</span>
       </div>
     );
   }

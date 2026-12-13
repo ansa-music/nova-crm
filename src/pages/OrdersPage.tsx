@@ -642,8 +642,9 @@ export default function OrdersPage() {
 
   async function handleAssign(order: WorkOrder, candidate: OrderCandidate, opts: { silent?: boolean } = {}) {
     if (!activeWorkspaceId || !profile) return;
+    let delivery: Awaited<ReturnType<typeof assignOrder>> = null;
     try {
-      await assignOrder({ workspaceId: activeWorkspaceId, order, technician: { uid: candidate.uid, name: candidate.name }, actorUid: profile.uid, actorName: myName });
+      delivery = await assignOrder({ workspaceId: activeWorkspaceId, order, technician: { uid: candidate.uid, name: candidate.name }, actorUid: profile.uid, actorName: myName });
     } catch (error) {
       // Кто-то выдал раньше (или заказ отменили): «Заказ уже выдан: <имя>».
       // Тост — и ошибка дальше, в окно выдачи / барабан.
@@ -658,7 +659,7 @@ export default function OrdersPage() {
       order.osSource ? bigOrderRowKey(order.osSource.pageId, order.osSource.rowId) : `order:${order.id}`,
     );
     // У барабана результат написан прямо на экране — тост поверх него лишний.
-    if (!opts.silent) toast.success(`Заказ выдан: ${candidate.name}`);
+    if (!opts.silent) toast.success(delivery?.state === "delivered" || delivery?.state === "already" ? `${candidate.name}: заказ уже в столе` : `Заказ выдан: ${candidate.name}`);
   }
 
   /** `fromDialog` — ошибка уходит в окно выдачи, иначе (карточка) — тостом. */

@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { supabaseRows } from "@/lib/supabaseRows";
 import { isSbMissingError } from "@/services/sb/sbCollections";
+import { withDbTimeout } from "@/utils/dbError";
 
 /**
  * «Стажёры» (14.11.2026, SQL 20261055_interns.sql).
@@ -30,7 +31,8 @@ export function stageLabel(stage: InternStage): string {
   return INTERN_STAGES.find((s) => s.key === stage)?.label ?? stage;
 }
 
-export type InternTaskStatus = "active" | "submitted" | "graded" | "cancelled";
+/** `queued` — ждёт своей очереди: выдастся само, когда закроется текущее (SQL 20261066). */
+export type InternTaskStatus = "queued" | "active" | "submitted" | "graded" | "cancelled";
 
 export interface InternTask {
   id: string;
@@ -128,7 +130,7 @@ function numOrNull(v: unknown): number | null {
 }
 
 const STAGE_KEYS = new Set<string>(INTERN_STAGES.map((s) => s.key));
-const STATUSES = new Set<string>(["active", "submitted", "graded", "cancelled"]);
+const STATUSES = new Set<string>(["queued", "active", "submitted", "graded", "cancelled"]);
 
 export function parseInternTask(v: unknown): InternTask | null {
   const o = asObject(v);
@@ -243,6 +245,30 @@ export function stageScore(tasks: readonly InternTask[], stage: InternStage): nu
 export function nextStage(tasks: readonly InternTask[]): InternStage | null {
   for (const s of INTERN_STAGES) if (stageScore(tasks, s.key) === null) return s.key;
   return null;
+}
+
+/** Задания, которые ждут своей очереди, — в том порядке, в каком выдадутся. */
+export function queuedTasksOf(tasks: readonly InternTask[]): InternTask[] {
+  return tasks.filter((t) => t.status === "queued").sort((a, b) => a.issuedAt - b.issuedAt || a.id.localeCompare(b.id));
+}
+
+/** Какой этап предложить для НОВОГО задания: первый не пройденный, не открытый и не стоящий в очереди. */
+export function stageForNewTask(tasks: readonly InternTask[]): InternStage | null {
+  for (const s of INTERN_STAGES) {
+    const planned = tasks.some((t) => t.stage === s.key && t.status !== "cancelled");
+    if (!planned) return s.key;
+  }
+  return null;
+}
+
+/** Название задания: первая непустая строка текста без разметки. */
+export function taskTitle(scenario: string, max = 80): string {
+  const line = scenario
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^#+\s*/, "").replace(/^`+$/, "").trim())
+    .find(Boolean);
+  if (!line) return "";
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 
 /** Средний балл по оценённым заданиям (одна цифра после запятой) или null. */
@@ -368,6 +394,7 @@ export function internErrorText(error: { code?: string; message?: string }, fall
   if (msg.includes("task not submitted")) return "Задание ещё не сдано или уже проверено.";
   if (msg.includes("task not graded")) return "Задание ещё не оценено.";
   if (msg.includes("task not active")) return "Задание уже отправлено на проверку.";
+  if (msg.includes("task not queued")) return "Это задание уже выдано.";
   if (msg.includes("task closed")) return "Задание уже закрыто.";
   if (msg.includes("bad score")) return "Оценка — от 1 до 10.";
   if (msg.includes("bad link")) return "Ссылка должна начинаться с http:// или https://.";
@@ -379,7 +406,9 @@ export function internErrorText(error: { code?: string; message?: string }, fall
 }
 
 async function rpc<T>(fn: string, args: Record<string, unknown>, fallback: string, parse: (data: unknown) => T): Promise<T> {
-  const { data, error } = await supabaseRows.rpc(fn, args);
+  // Без предела ожидания кнопка «Сохранить» при обрыве связи оставалась
+  // выключенной навсегда.
+  const { data, error } = await withDbTimeout(Promise.resolve(supabaseRows.rpc(fn, args)), fallback);
   if (error) throw new Error(internErrorText(error, fallback));
   return parse(data);
 }
@@ -431,7 +460,7 @@ function loadStaff(ws: string): Promise<void> {
   if (entry.snap.status === "idle") setStaffSnap(ws, { ...entry.snap, status: "loading" });
   entry.inflight = (async () => {
     try {
-      const { data, error } = await supabaseRows.rpc("intern_staff_state", { p_workspace: ws });
+      const { data, error } = await withDbTimeout(Promise.resolve(supabaseRows.rpc("intern_staff_state", { p_workspace: ws })), "Стажёры");
       if (error) {
         const status: LoadStatus = isSbMissingError(error) ? "missing" : error.code === "42501" ? "denied" : "error";
         if (status === "error") console.warn("[interns] read failed", error);
@@ -492,25 +521,40 @@ export function useInternStaff(ws: string | null | undefined): InternStaffSnapsh
   return useSyncExternalStore(subscribeStaff, () => (ws ? staffEntryOf(ws).snap : STAFF_IDLE));
 }
 
-/** После своей правки: страница и счётчик меню — свежие. */
-function afterStaffWrite(ws: string) {
-  void loadStaff(ws);
-  void loadNav(ws);
+/** Сколько ждать свежий список после своей записи: дольше форму не держим. */
+const AFTER_WRITE_WAIT_MS = 3_000;
+
+/**
+ * После своей правки: страница и счётчик меню — свежие. Чтение, начатое ДО
+ * записи, старое — его дожидаемся и читаем ещё раз (раньше отдавалось оно, и
+ * сохранённое «пропадало» до следующего опроса). Запись ждёт свежий список:
+ * форма закрывается, когда новое уже на экране.
+ */
+async function afterStaffWrite(ws: string) {
+  void (async () => {
+    await navEntryOf(ws).inflight;
+    await loadNav(ws);
+  })();
+  const fresh = (async () => {
+    await staffEntryOf(ws).inflight;
+    await loadStaff(ws);
+  })();
+  await Promise.race([fresh, new Promise<void>((resolve) => setTimeout(resolve, AFTER_WRITE_WAIT_MS))]);
 }
 
 export async function setInternMentor(ws: string, uid: string | null) {
   await rpc("intern_set_mentor", { p_workspace: ws, p_uid: uid }, "Не удалось назначить ответственного", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 export async function saveInternGeneral(ws: string, text: string) {
   await rpc("intern_set_general", { p_workspace: ws, p_text: text }, "Не удалось сохранить инструкции", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 export async function addIntern(ws: string, name: string): Promise<Intern> {
   const intern = await rpc("intern_add", { p_workspace: ws, p_name: name }, "Не удалось добавить стажёра", parseIntern);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
   if (!intern) throw new Error("Не удалось добавить стажёра.");
   return intern;
 }
@@ -524,12 +568,12 @@ export async function manageIntern(ws: string, id: string, action: InternManageA
     "Не удалось изменить стажёра",
     () => null
   );
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 export async function saveInternStageNote(ws: string, stage: InternStage, text: string) {
   await rpc("intern_set_stage_note", { p_workspace: ws, p_stage: stage, p_text: text }, "Не удалось сохранить инструкцию этапа", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 export interface InternTemplateDraft {
@@ -554,12 +598,12 @@ export async function saveInternTemplate(ws: string, draft: InternTemplateDraft)
     "Не удалось сохранить задание",
     () => null
   );
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 export async function deleteInternTemplate(ws: string, id: string) {
   await rpc("intern_template_delete", { p_workspace: ws, p_id: id }, "Не удалось удалить задание", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 // --- Полный контроль ответственного (SQL 20261057) ---------------------
@@ -572,36 +616,36 @@ export async function editInternTask(ws: string, taskId: string, stage: InternSt
     "Не удалось изменить задание",
     () => null
   );
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 /** Изменить поставленную оценку и комментарий. */
 export async function regradeInternTask(ws: string, taskId: string, score: number, review: string) {
   await rpc("intern_regrade", { p_workspace: ws, p_task: taskId, p_score: score, p_review: review }, "Не удалось изменить оценку", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 /** Вернуть оценённое задание в работу (оценка снимается). */
 export async function reopenInternTask(ws: string, taskId: string, note: string) {
   await rpc("intern_reopen", { p_workspace: ws, p_task: taskId, p_note: note }, "Не удалось вернуть в работу", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 /** Удалить запись из истории. */
 export async function deleteInternTask(ws: string, taskId: string) {
   await rpc("intern_task_delete", { p_workspace: ws, p_task: taskId }, "Не удалось удалить запись", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 /** Удалить стажёра совсем — вместе с заданиями. */
 export async function deleteIntern(ws: string, id: string) {
   await rpc("intern_delete", { p_workspace: ws, p_id: id }, "Не удалось удалить стажёра", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 export async function approveIntern(ws: string, id: string, nick: string) {
   await rpc("intern_approve", { p_workspace: ws, p_id: id, p_nick: nick }, "Не удалось подтвердить вход", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 /**
@@ -610,12 +654,12 @@ export async function approveIntern(ws: string, id: string, nick: string) {
  * Firestore — следом, best-effort (её пишет руководство; у ответственного-
  * технаря правила не пустят — тогда тень допишет сессия Owner при сверке).
  */
-export async function promoteIntern(ws: string, id: string): Promise<{ uid: string; nickLabel: string | null }> {
+export async function promoteIntern(ws: string, id: string): Promise<{ uid: string; nickLabel: string | null; deskId: string | null }> {
   const res = await rpc("intern_promote", { p_workspace: ws, p_id: id }, "Не удалось взять в команду", (data) => {
     const o = asObject(data);
-    return { uid: str(o.uid), nickLabel: strOrNull(o.nickLabel) };
+    return { uid: str(o.uid), nickLabel: strOrNull(o.nickLabel), deskId: strOrNull(o.deskId) };
   });
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
   if (res.uid) {
     void (async () => {
       try {
@@ -637,22 +681,50 @@ export async function giveInternTask(ws: string, internId: string, stage: Intern
     "Не удалось выдать задание",
     () => null
   );
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
+}
+
+/**
+ * Добавить задание в любой момент (SQL 20261066): открытого нет — выдаётся
+ * сразу, иначе встаёт в очередь. Базы без очереди — прежняя выдача.
+ */
+export async function addInternTask(
+  ws: string,
+  internId: string,
+  stage: InternStage,
+  scenario: string,
+  instructions: string
+): Promise<"active" | "queued"> {
+  const args = { p_workspace: ws, p_intern: internId, p_stage: stage, p_scenario: scenario, p_instructions: instructions };
+  const { data, error } = await withDbTimeout(Promise.resolve(supabaseRows.rpc("intern_add_task", args)), "Не удалось добавить задание");
+  if (error && isSbMissingError(error)) {
+    await giveInternTask(ws, internId, stage, scenario, instructions);
+    return "active";
+  }
+  if (error) throw new Error(internErrorText(error, "Не удалось добавить задание"));
+  await afterStaffWrite(ws);
+  return parseInternTask(data)?.status === "queued" ? "queued" : "active";
+}
+
+/** Поставить задание очереди первым. */
+export async function moveInternTaskFirst(ws: string, taskId: string) {
+  await rpc("intern_task_first", { p_workspace: ws, p_task: taskId }, "Не удалось переставить задание", () => null);
+  await afterStaffWrite(ws);
 }
 
 export async function gradeInternTask(ws: string, taskId: string, score: number, review: string) {
   await rpc("intern_grade", { p_workspace: ws, p_task: taskId, p_score: score, p_review: review }, "Не удалось поставить оценку", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 export async function returnInternTask(ws: string, taskId: string, note: string) {
   await rpc("intern_return", { p_workspace: ws, p_task: taskId, p_note: note }, "Не удалось вернуть на доработку", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 export async function cancelInternTask(ws: string, taskId: string) {
   await rpc("intern_cancel", { p_workspace: ws, p_task: taskId }, "Не удалось отменить задание", () => null);
-  afterStaffWrite(ws);
+  await afterStaffWrite(ws);
 }
 
 // ---------------------------------------------------------------------
@@ -719,7 +791,7 @@ function loadNav(ws: string): Promise<void> {
   if (entry.inflight) return entry.inflight;
   entry.inflight = (async () => {
     try {
-      const { data, error } = await supabaseRows.rpc("intern_nav", { p_workspace: ws });
+      const { data, error } = await withDbTimeout(Promise.resolve(supabaseRows.rpc("intern_nav", { p_workspace: ws })), "Стажёры");
       if (error) {
         const missing = isSbMissingError(error);
         if (!missing) console.warn("[interns] nav read failed", error);
@@ -822,6 +894,8 @@ export interface InternSeat {
   general: string;
   generalUpdatedAt: number | null;
   stageNotes: InternStageNotes;
+  /** Сколько заданий ждёт впереди (сами задания стажёру не показываются). */
+  queued: number;
   tasks: InternTask[];
 }
 
@@ -844,6 +918,7 @@ export function parseInternMe(data: unknown): InternSeat[] {
       general: str(s.general),
       generalUpdatedAt: numOrNull(s.generalUpdatedAt),
       stageNotes: parseStageNotes(s.stageNotes),
+      queued: numOrNull(s.queued) ?? 0,
       tasks: parseTasks(s.tasks),
     });
   }
@@ -853,7 +928,13 @@ export function parseInternMe(data: unknown): InternSeat[] {
 export type InternMeResult = { kind: "ok"; seats: InternSeat[] } | { kind: "missing" } | { kind: "error"; message: string };
 
 export async function fetchInternMe(): Promise<InternMeResult> {
-  const { data, error } = await supabaseRows.rpc("intern_me", {});
+  let res: { data: unknown; error: { code?: string; message?: string } | null };
+  try {
+    res = await withDbTimeout(Promise.resolve(supabaseRows.rpc("intern_me", {})), "Кабинет");
+  } catch {
+    return { kind: "error", message: "Нет связи с сайтом. Проверьте интернет и нажмите «Повторить»." };
+  }
+  const { data, error } = res;
   if (error) {
     if (isSbMissingError(error)) return { kind: "missing" };
     return { kind: "error", message: internErrorText(error, "Не удалось открыть кабинет") };
@@ -873,7 +954,13 @@ const JOIN_REASON: Record<string, string> = {
 };
 
 export async function joinIntern(code: string): Promise<InternJoinResult> {
-  const { data, error } = await supabaseRows.rpc("intern_join", { p_code: normalizeInternCode(code) });
+  let res: { data: unknown; error: { code?: string; message?: string } | null };
+  try {
+    res = await withDbTimeout(Promise.resolve(supabaseRows.rpc("intern_join", { p_code: normalizeInternCode(code) })), "Вход по коду");
+  } catch {
+    return { ok: false, message: "Нет связи. Проверьте интернет и попробуйте ещё раз." };
+  }
+  const { data, error } = res;
   if (error) return { ok: false, message: internErrorText(error, "Не удалось войти по коду") };
   const o = asObject(data);
   if (o.ok === true && typeof o.workspaceId === "string") return { ok: true, workspaceId: o.workspaceId };

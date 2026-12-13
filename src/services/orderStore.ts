@@ -499,6 +499,60 @@ export async function sbOrderCall(
   return rowToOrder(row, workspaceId);
 }
 
+/** Ответ базы на «положи заказ в стол» (SQL 20261065, `order_deliver`). */
+export interface OrderDelivery {
+  /**
+   * delivered — положили сейчас; already — уже в столе; os — везёт сессия ОС;
+   * picking — технарь забирает сам прямо сейчас; client — раскладывает
+   * браузер (студия, столы не в Supabase); no_desk — стола нет и завести
+   * нельзя; not_assigned — заказ уже не «Выдан».
+   */
+  state: "delivered" | "already" | "os" | "picking" | "client" | "no_desk" | "not_assigned";
+  pageId?: string | null;
+  tabId?: string | null;
+  rowId?: string | null;
+  deskName?: string | null;
+  deskCreated?: boolean;
+}
+
+const DELIVER_TIMEOUT_MS = 12_000;
+/** SQL ещё без `order_deliver`: не спрашиваем на каждый заказ, раз в 10 минут проверяем снова. */
+let deliverMissingUntil = 0;
+
+/**
+ * Выданный заказ — сразу строкой в стол технаря, силами базы: его сайт может
+ * быть закрыт. Повтор безопасен (строка ищется по id заказа). `null` — база
+ * этого ещё не умеет или заказы живут в Firestore: работает прежний автозаезд.
+ */
+export async function sbDeliverOrder(workspaceId: string, id: string): Promise<OrderDelivery | null> {
+  if (ordersBackendFor(workspaceId) !== "supabase" || Date.now() < deliverMissingUntil) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("База не ответила вовремя"), { code: "unavailable" })), DELIVER_TIMEOUT_MS);
+  });
+  try {
+    const { data, error } = await Promise.race([
+      supabaseRows.rpc("order_deliver", { p_workspace: workspaceId, p_id: id }),
+      timeout,
+    ]);
+    if (error) {
+      if (isSbMissingError(error)) {
+        deliverMissingUntil = Date.now() + 10 * 60_000;
+        return null;
+      }
+      // Заказ из Firestore (выдан до переезда) — прежний путь.
+      if (error.code === "P0002") return null;
+      throw sbError(error);
+    }
+    const res = (typeof data === "string" ? JSON.parse(data) : data) as (OrderDelivery & { order?: unknown }) | null;
+    if (!res?.state) return null;
+    if (res.order) applySbOrderResult(workspaceId, res.order);
+    return res;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Запись в то хранилище, где заказ лежит. Заказ из Supabase — только туда;
  * из Firestore (метка `fs`) — только в Firestore; неизвестно откуда (есть

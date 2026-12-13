@@ -27,9 +27,11 @@ import {
   ordersBackendFor,
   OrderNotInSupabase,
   routeOrderWrite,
+  sbDeliverOrder,
   sbOrderCall,
   sbOrderWrite,
   subscribeLiveOrdersFeed,
+  type OrderDelivery,
   type OrderHistoryCursor,
 } from "@/services/orderStore";
 import type { SbBackend } from "@/services/sb/sbCollections";
@@ -550,7 +552,7 @@ export async function assignOrder(input: {
   technician: { uid: string; name: string };
   actorUid: string;
   actorName: string;
-}) {
+}): Promise<OrderDelivery | null> {
   if (!db) throw new Error("Firebase не настроен");
   const firestoreDb = db;
   const now = Date.now();
@@ -588,19 +590,32 @@ export async function assignOrder(input: {
   } catch (error) {
     throw asOrderIssueError(error);
   }
+  // Сразу строкой в стол технаря — сайт у него может быть закрыт. Не вышло —
+  // выдача всё равно состоялась: доложит подметальщик (useOrderDeliverySweep)
+  // или автозаезд самого технаря.
+  let delivery: OrderDelivery | null = null;
+  try {
+    delivery = await sbDeliverOrder(input.workspaceId, input.order.id);
+  } catch (error) {
+    console.warn("[orders] заказ выдан, но в стол пока не лёг — повторим", error);
+  }
+  const placed = Boolean(delivery && (delivery.state === "delivered" || delivery.state === "already") && delivery.pageId && delivery.rowId);
   await sendNotification(
     {
       workspaceId: input.workspaceId,
       title: `Вам выдан заказ: ${orderSummary(input.order)}`,
-      body: "Заказ уже едет в ваш стол — строка появится подсвеченной.",
+      body: placed ? "Заказ уже в вашем столе — строка подсвечена." : "Заказ уже едет в ваш стол — строка появится подсвеченной.",
       priority: "urgent",
       fromUid: input.actorUid,
       fromName: input.actorName,
       target: "selected",
-      href: "/orders",
+      // Лёг — открываем сразу его строку, ещё едет — «Заказы».
+      href: placed ? deskRowHref(delivery!.pageId!, delivery!.tabId ?? null, delivery!.rowId!) : "/orders",
+      ...(placed ? { pageId: delivery!.pageId } : {}),
     },
     [input.technician.uid]
   ).catch(() => {});
+  return delivery;
 }
 
 /** Поля заказа, которые можно поправить после публикации (SQL `order_edit`). */

@@ -44,6 +44,8 @@ import { useMonthTabAutopilot } from "@/hooks/useMonthTabAutopilot";
 import { useWeekTemplateAutopilot } from "@/hooks/useWeekTemplateAutopilot";
 import { useSbImportAutopilot } from "@/hooks/useSbImportAutopilot";
 import { useOrderAutoPickup } from "@/hooks/useOrderAutoPickup";
+import { useOrderDeliverySweep } from "@/hooks/useOrderDeliverySweep";
+import { useAutoDeskShadow } from "@/hooks/useAutoDeskShadow";
 import { useOwnerOnlyUpkeep } from "@/hooks/useOwnerOnlyUpkeep";
 import { useOsExchangeHandoff } from "@/hooks/useOsExchangeHandoff";
 import { useOsQueueDelivery } from "@/hooks/useOsQueueDelivery";
@@ -105,6 +107,10 @@ export function AppLayout() {
   useWeekTemplateAutopilot();
   useSbImportAutopilot();
   useOrderAutoPickup();
+  // Выдан, но в стол не лёг — доложит сессия руководства или ОС-автора.
+  useOrderDeliverySweep();
+  // Стол новому технарю завела база — дописать его тень в Firestore.
+  useAutoDeskShadow();
   // Столы «только для Owner»: заезд заказа за технаря, счётчики, флаг в базе.
   useOwnerOnlyUpkeep();
   // «Общий» заказ со стола ОС, выданный на бирже, — заводит технарю ОС.
