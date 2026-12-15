@@ -42,6 +42,7 @@ export function MotivationEditor({
   editing,
   technicians,
   frequentUids,
+  frequentNotes = [],
   onSave,
 }: {
   open: boolean;
@@ -51,6 +52,8 @@ export function MotivationEditor({
   technicians: WorkspaceMember[];
   /** uid по убыванию «частоты» — они наверху списка. */
   frequentUids: string[];
+  /** Частые причины — чипами под полем. */
+  frequentNotes?: string[];
   onSave: (draft: MotivationDraft) => Promise<boolean>;
 }) {
   const mobile = useIsMobile();
@@ -61,6 +64,7 @@ export function MotivationEditor({
       editing={editing}
       technicians={technicians}
       frequentUids={frequentUids}
+      frequentNotes={frequentNotes}
       onSave={onSave}
       onCancel={() => onOpenChange(false)}
     />
@@ -105,12 +109,14 @@ function EditorBody({
   editing,
   technicians,
   frequentUids,
+  frequentNotes,
   onSave,
   onCancel,
 }: {
   editing: Motivation | null;
   technicians: WorkspaceMember[];
   frequentUids: string[];
+  frequentNotes: string[];
   onSave: (draft: MotivationDraft) => Promise<boolean>;
   onCancel: () => void;
 }) {
@@ -126,7 +132,10 @@ function EditorBody({
   const amount = Number(amountText.replace(/[^\d]/g, "")) || 0;
   const recipient = technicians.find((m) => m.uid === recipientUid) ?? null;
   const amountOk = amount >= 1 && amount <= MOTIVATION_MAX;
-  const canSave = Boolean(recipientUid) && amountOk && !saving && note.length <= MOTIVATION_NOTE_MAX;
+  // Причина обязательна (просьба владельца 16.12.2026: «пишется причина и дата»).
+  const noteOk = note.trim().length > 0 && note.length <= MOTIVATION_NOTE_MAX;
+  const canSave = Boolean(recipientUid) && amountOk && noteOk && !saving;
+  const [triedSave, setTriedSave] = useState(false);
 
   const ordered = useMemo(() => {
     const rank = new Map(frequentUids.map((uid, i) => [uid, i]));
@@ -160,7 +169,11 @@ function EditorBody({
   };
 
   const submit = async () => {
-    if (!canSave) return;
+    if (!canSave) {
+      setTriedSave(true);
+      if (recipientUid && amountOk && !note.trim()) noteRef.current?.focus();
+      return;
+    }
     setSaving(true);
     const ok = await onSave({ recipientUid, amount, note: note.trim(), onDate });
     setSaving(false);
@@ -281,11 +294,11 @@ function EditorBody({
         {amountText !== "" && !amountOk && <p className="mt-1.5 text-[12px] text-destructive">От 1 до 10 000 000 ₸</p>}
       </section>
 
-      {/* За что + дата */}
+      {/* Причина + дата */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_auto]">
         <div className="min-w-0">
           <Label htmlFor="motiv-note">
-            За что <span className="normal-case tracking-normal text-muted-foreground/80">· необязательно</span>
+            Причина
           </Label>
           <input
             id="motiv-note"
@@ -301,8 +314,34 @@ function EditorBody({
             }}
             placeholder="за скорость, за отзыв клиента…"
             autoComplete="off"
-            className="h-11 w-full rounded-lg border border-border bg-background px-3 text-[14px] outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+            aria-invalid={triedSave && !note.trim()}
+            className={cn(
+              "h-11 w-full rounded-lg border border-border bg-background px-3 text-[14px] outline-none focus:border-primary focus:ring-1 focus:ring-primary",
+              triedSave && !note.trim() && "border-destructive"
+            )}
           />
+          {triedSave && !note.trim() && <p className="mt-1 text-[12px] text-destructive">Напишите, за что мотивашка</p>}
+          {frequentNotes.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Частые причины">
+              {frequentNotes.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-pressed={note.trim() === n}
+                  onClick={() => {
+                    setNote(n);
+                    noteRef.current?.focus({ preventScroll: true });
+                  }}
+                  className={cn(
+                    "min-h-9 max-w-full truncate rounded-full border px-3 text-[13px] transition-colors",
+                    note.trim() === n ? "border-primary bg-primary/12 text-primary" : "border-border text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                  )}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          )}
           {note.length > MOTIVATION_NOTE_MAX - 40 && (
             <p className="mt-1 text-right font-mono text-[11px] text-muted-foreground">
               {note.length}/{MOTIVATION_NOTE_MAX}
@@ -335,8 +374,9 @@ function EditorBody({
         <button
           type="button"
           onClick={() => void submit()}
-          disabled={!canSave}
-          className="motiv-save flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-[15px] font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-50"
+          disabled={saving}
+          aria-disabled={!canSave}
+          className="motiv-save flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-[15px] font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-50 aria-disabled:opacity-50"
         >
           {saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : editing ? <Check className="h-4 w-4" aria-hidden /> : <Gift className="h-4 w-4" aria-hidden />}
           <span className="truncate">
@@ -345,7 +385,7 @@ function EditorBody({
           </span>
         </button>
       </div>
-      <p className="hidden text-center text-[11px] text-muted-foreground sm:block">Enter в «За что» или Ctrl+Enter — записать</p>
+      <p className="hidden text-center text-[11px] text-muted-foreground sm:block">Enter в «Причине» или Ctrl+Enter — записать</p>
     </div>
   );
 }

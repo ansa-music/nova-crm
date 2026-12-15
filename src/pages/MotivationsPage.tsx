@@ -6,9 +6,18 @@ import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { BackToTop } from "@/components/orders/beta/BackToTop";
 import { MotivationEditor, type MotivationDraft } from "@/components/motivations/MotivationEditor";
 import { MotivationBurst } from "@/components/motivations/MotivationBurst";
+import type { MotivationsExcelKind } from "@/utils/motivationsExcel";
 import { Alert } from "@/components/ui/alert";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/sonner";
 import { useAuth } from "@/hooks/useAuth";
@@ -69,6 +78,17 @@ function timeOf(ms: number): string {
  * Тимлиды и Owner записывают технарю мотивашку; смотрят все. НЕ дашборд и НЕ
  * таблица — тёплая лента карточек по дням, сверху итог месяца и «Топ месяца».
  */
+
+/** «Столбцы «Выдано»» в Excel — выбор человека, помнится на устройстве. Нет записи — есть. */
+const EXCEL_PAID_KEY = "nova:motiv-excel-paid";
+function readExcelPaid(): boolean {
+  try {
+    return localStorage.getItem(EXCEL_PAID_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
 export default function MotivationsPage() {
   const { activeWorkspaceId, activeWorkspace, members } = useWorkspace();
   const { profile } = useAuth();
@@ -139,6 +159,16 @@ export default function MotivationsPage() {
     // editorOpen — перечитать память «последних» при каждом открытии
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, ws, editorOpen]);
+
+  // Частые причины — чипами в окне: одну и ту же «за отзыв клиента» не печатать каждый раз.
+  const frequentNotes = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const it of data?.items ?? []) {
+      const note = it.note.trim();
+      if (note) counts.set(note, (counts.get(note) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n).filter((n) => n.length <= 40).slice(0, 6);
+  }, [data]);
 
   const total = items.reduce((s, it) => s + it.amount, 0);
   const top = useMemo(() => {
@@ -271,7 +301,16 @@ export default function MotivationsPage() {
   };
 
   /** «Скачать Excel»: месяцы читаем заново — в файле свежие данные, а не экран. */
-  const onExport = async (months: string[]) => {
+  const [excelPaid, setExcelPaidState] = useState(() => readExcelPaid());
+  const setExcelPaid = (on: boolean) => {
+    setExcelPaidState(on);
+    try {
+      localStorage.setItem(EXCEL_PAID_KEY, on ? "1" : "0");
+    } catch {
+      /* приватный режим — выбор живёт до перезагрузки */
+    }
+  };
+  const onExport = async (months: string[], kind: MotivationsExcelKind) => {
     if (exporting) return;
     setExporting(true);
     try {
@@ -285,7 +324,7 @@ export default function MotivationsPage() {
         toast.info("За это время мотивашек нет — скачивать нечего");
         return;
       }
-      downloadMotivationsExcel({ items: all, months, nameOf, suffix: mine ? nameOf(uid, "") : undefined });
+      downloadMotivationsExcel({ items: all, months, nameOf, kind, withPaid: excelPaid, suffix: mine ? nameOf(uid, "") : undefined });
       toast.success("Excel скачан");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Не удалось скачать Excel");
@@ -396,15 +435,38 @@ export default function MotivationsPage() {
                   {exporting ? "Готовлю…" : "Скачать Excel"}
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuItem className="min-h-11 sm:min-h-9" onSelect={() => void onExport([month])}>
-                  {monthName}
-                </DropdownMenuItem>
-                {yearMonths.length > 1 && (
-                  <DropdownMenuItem className="min-h-11 sm:min-h-9" onSelect={() => void onExport(yearMonths)}>
-                    Весь {exportYear} год
-                  </DropdownMenuItem>
-                )}
+              <DropdownMenuContent align="start" className="w-64">
+                {(
+                  [
+                    ["simple", "Простой", "кому сколько за период"],
+                    ["detailed", "Подробный", "каждая: сумма, дата, причина"],
+                  ] as const
+                ).map(([kind, title, hint], i) => (
+                  <div key={kind} data-motiv-excel={kind}>
+                    {i > 0 && <DropdownMenuSeparator />}
+                    <DropdownMenuLabel className="flex flex-col gap-0.5 py-1.5">
+                      <span className="text-[13px] font-medium text-foreground">{title}</span>
+                      <span className="text-[12px] font-normal text-muted-foreground">{hint}</span>
+                    </DropdownMenuLabel>
+                    <DropdownMenuItem className="min-h-11 pl-4 sm:min-h-9" onSelect={() => void onExport([month], kind)}>
+                      {monthName}
+                    </DropdownMenuItem>
+                    {yearMonths.length > 1 && (
+                      <DropdownMenuItem className="min-h-11 pl-4 sm:min-h-9" onSelect={() => void onExport(yearMonths, kind)}>
+                        Весь {exportYear} год
+                      </DropdownMenuItem>
+                    )}
+                  </div>
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem
+                  className="min-h-11 sm:min-h-9"
+                  checked={excelPaid}
+                  onSelect={(e) => e.preventDefault()}
+                  onCheckedChange={(on) => setExcelPaid(on === true)}
+                >
+                  Столбцы «Выдано»
+                </DropdownMenuCheckboxItem>
               </DropdownMenuContent>
             </DropdownMenu>
             {iAmTech && (
@@ -545,6 +607,7 @@ export default function MotivationsPage() {
           editing={editing}
           technicians={technicians}
           frequentUids={frequentUids}
+          frequentNotes={frequentNotes}
           onSave={onSave}
         />
       )}
