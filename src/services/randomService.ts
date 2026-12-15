@@ -463,3 +463,57 @@ export function useServerChances(
   if (!key || !state || state.key !== key) return null;
   return state.data;
 }
+
+// ---------------------------------------------------------------- тайные запреты
+
+/**
+ * Тайные запреты «Фортуны» (SQL `20261067_random_blocks.sql`, только Owner):
+ * `{автор заказа: [кому заказы этого автора не выпадают]}`. Бросок в базе
+ * ставит таким вес 0; отклик, колесо и ответ броска — как обычно.
+ */
+export type RandomBlocks = Record<string, string[]>;
+
+export function cleanRandomBlocks(raw: unknown): RandomBlocks {
+  const out: RandomBlocks = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [author, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue;
+    const uids = [...new Set(list.filter((u): u is string => typeof u === "string" && u.length > 0 && u !== author))];
+    if (uids.length > 0) out[author] = uids;
+  }
+  return out;
+}
+
+export type RandomBlocksState =
+  | { status: "loading" }
+  | { status: "ready"; data: RandomBlocks }
+  | { status: "missing" }
+  | { status: "error"; message: string };
+
+export function useRandomBlocks(ws: string | null | undefined, enabled: boolean) {
+  const [state, setState] = useState<RandomBlocksState>({ status: "loading" });
+  useEffect(() => {
+    if (!ws || !enabled) return;
+    let cancelled = false;
+    setState({ status: "loading" });
+    void (async () => {
+      const { data, error } = await supabaseRows.rpc("random_blocks_get", { p_workspace: ws });
+      if (cancelled) return;
+      if (error) {
+        setState(isSbMissingError(error) ? { status: "missing" } : { status: "error", message: errorText(error, "Не удалось загрузить запреты") });
+        return;
+      }
+      setState({ status: "ready", data: cleanRandomBlocks(data) });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ws, enabled]);
+  return [state, setState] as const;
+}
+
+export async function saveRandomBlocks(ws: string, blocks: RandomBlocks): Promise<RandomBlocks> {
+  const { data, error } = await supabaseRows.rpc("random_blocks_set", { p_workspace: ws, p_data: cleanRandomBlocks(blocks) });
+  if (error) throw new Error(errorText(error, "Не удалось сохранить запрет"));
+  return cleanRandomBlocks(data);
+}

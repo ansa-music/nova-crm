@@ -40,6 +40,7 @@ import { RowsStoragePanel } from "@/components/settings/RowsStoragePanel";
 import { SupabaseCollectionsPanel } from "@/components/settings/SupabaseCollectionsPanel";
 import { CashboxSettingsPanel } from "@/components/cashbox/CashboxSettingsPanel";
 import { RandomSettingsPanel } from "@/components/settings/RandomSettingsPanel";
+import { RandomBlocksPanel } from "@/components/settings/RandomBlocksPanel";
 import { ClientCardSettingsPanel } from "@/components/settings/ClientCardSettingsPanel";
 import { PeriodsSettingsPanel } from "@/components/settings/PeriodsSettingsPanel";
 import { CompanySettingsPanel } from "@/components/settings/CompanySettingsPanel";
@@ -171,6 +172,7 @@ const SETTINGS_NAV = [
   { value: "rows", label: "Строки таблиц", icon: Database, owner: true },
   { value: "cashbox", label: "Касса", icon: Wallet, owner: true },
   { value: "random", label: "Фортуна", icon: Dices, owner: true },
+  { value: "blocks", label: "Запреты", icon: EyeOff, owner: true },
   { value: "clientcard", label: "Визитка", icon: IdCard, owner: true },
   { value: "periods", label: "Периоды", icon: CalendarRange, owner: true },
   { value: "sound", label: "Звук заказа", icon: Music, owner: true },
@@ -421,6 +423,8 @@ export default function SettingsPage() {
               (item.value !== "cashbox" || permissions.actsAsOwner) &&
               // Шансы «Рандома» — только Owner.
               (item.value !== "random" || permissions.actsAsOwner) &&
+              // Тайные запреты «Фортуны» — только Owner.
+              (item.value !== "blocks" || permissions.actsAsOwner) &&
               // Варианты визитки клиента — тоже только Owner.
               (item.value !== "clientcard" || permissions.actsAsOwner) &&
               // Звук заказа у всех — тоже только Owner.
@@ -833,6 +837,12 @@ export default function SettingsPage() {
         {permissions.actsAsOwner && (
           <TabsContent value="random" className="mt-0 flex flex-col gap-4">
             <RandomSettingsPanel />
+          </TabsContent>
+        )}
+
+        {permissions.actsAsOwner && (
+          <TabsContent value="blocks" className="mt-0 flex flex-col gap-4">
+            <RandomBlocksPanel />
           </TabsContent>
         )}
 
