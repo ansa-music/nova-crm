@@ -62,6 +62,7 @@ import { useStudioMode, useStudioSaved } from "@/config/studio";
 import { toast } from "@/components/ui/sonner";
 import { RequestDeskViewButton } from "@/components/pagesnav/RequestDeskViewButton";
 import { restoreDesk, retireDesk } from "@/components/desks/deskRetireActions";
+import { PastDeskLink, pastDeskOf } from "@/components/desks/PastDeskLink";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { usePageRows } from "@/hooks/usePageRows";
 import { useSubPages, useSubPageRows } from "@/hooks/useSubPageData";
@@ -446,6 +447,8 @@ export default function DynamicTablePage() {
   const storePage = allPages.find((p) => p.id === pageId);
   const [fetchedPage, setFetchedPage] = useState<WorkspacePage | null>(null);
   const page = storePage ?? fetchedPage;
+  // Стол прошлой роли в «Неактуальных» — ссылкой в шапке своего стола.
+  const pastDesk = useMemo(() => (page ? pastDeskOf(page, allPages, profile?.uid) : null), [page, allPages, profile?.uid]);
   const pageFetchKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -2420,6 +2423,7 @@ export default function DynamicTablePage() {
             </TooltipContent>
           </Tooltip>
         )}
+        {pastDesk && <PastDeskLink desk={pastDesk} fromOsDesk={Boolean(page.osDesk)} />}
         {/* На телефоне сегмент месяцев стоит в той же строке и забирает всё
             свободное место (подписи там короткие — «Окт»); не поместился —
             прокручивается внутри себя. */}

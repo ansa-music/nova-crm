@@ -340,6 +340,18 @@ export async function resendInvite(workspaceId: string, email: string) {
   );
 }
 
+/**
+ * Живые столы технаря человека: стол ОС, неактуальные и дашборды не в счёт,
+ * свои (он завёл) — первыми. Раньше считались все столы, где он
+ * ответственный, и смена роли Тимлида со столом ОС на Технаря упиралась в
+ * «у технаря может быть только один стол» (жалоба владельца 17.12.2026).
+ */
+function liveTechDesksOf<T extends { responsibleUserId?: string | null; createdBy?: string | null; osDesk?: boolean; inactive?: boolean; isDashboard?: boolean; order?: number }>(pages: T[], uid: string): T[] {
+  return pages
+    .filter((p) => p.responsibleUserId === uid && !p.osDesk && !p.inactive && !p.isDashboard)
+    .sort((a, b) => Number(b.createdBy === uid) - Number(a.createdBy === uid) || (a.order ?? 0) - (b.order ?? 0));
+}
+
 export async function changeMemberRole(workspaceId: string, uid: string, role: Role, currentExtraRoles?: Role[]) {
   if (!db) return;
   // The new main role can't stay an add-on as well.
@@ -347,16 +359,17 @@ export async function changeMemberRole(workspaceId: string, uid: string, role: R
   const extrasPatch: { extraRoles?: Role[] } =
     extrasLeft ? { extraRoles: (extrasLeft.length ? extrasLeft : deleteField()) as Role[] } : {};
   if (role === "manager") {
-    const pages = await fetchPagesFresh(workspaceId);
-    const own = pages.filter((page) => page.responsibleUserId === uid);
-    if (own.length > 1) {
-      throw new Error("Сначала заберите лишние столы — у технаря может быть только один свой стол");
-    }
-    const only = own.length === 1 ? own[0] : undefined;
+    const own = liveTechDesksOf(await fetchPagesFresh(workspaceId), uid);
     if (membersOnSupabase(workspaceId)) {
-      await commitMemberRole(workspaceId, uid, role, extrasLeft, uid.includes("@") ? null : (only?.id ?? null));
+      // Лишние столы база уберёт в «Неактуальные» сама (SQL 20261068):
+      // один живой стол технаря остаётся, второго не заводится.
+      await commitMemberRole(workspaceId, uid, role, extrasLeft, uid.includes("@") ? null : (own[0]?.id ?? null));
       return;
     }
+    if (own.length > 1) {
+      throw new Error("Сначала уберите лишние столы в «Неактуальные» — у технаря один свой стол");
+    }
+    const only = own[0];
     if (only) {
       const batch = writeBatch(db);
       batch.set(paths.member(workspaceId, uid), { role, ...extrasPatch }, { merge: true });
@@ -415,10 +428,9 @@ export async function setMemberExtraRoles(workspaceId: string, uid: string, main
   const next = EXTRA_ROLES.filter((r) => r !== mainRole && extraRoles.includes(r));
   const patch = { extraRoles: (next.length ? next : deleteField()) as Role[] };
   if (next.includes("manager") && mainRole !== "owner" && mainRole !== "admin") {
-    const pages = await fetchPagesFresh(workspaceId);
-    const own = pages.filter((page) => page.responsibleUserId === uid);
+    const own = liveTechDesksOf(await fetchPagesFresh(workspaceId), uid);
     if (membersOnSupabase(workspaceId)) {
-      await commitMemberRole(workspaceId, uid, null, next, own.length === 1 ? own[0].id : null);
+      await commitMemberRole(workspaceId, uid, null, next, own[0]?.id ?? null);
       return;
     }
     if (own.length === 1) {
