@@ -43,11 +43,17 @@ export function OsSheetGrid({
   snap,
   canEdit,
   onEdit,
+  onSelect,
+  className,
 }: {
   tab: OsSheetTab;
   snap: OsSheetSnapshot;
   canEdit: boolean;
   onEdit: (cells: CellEditInput[]) => void;
+  /** Какая ячейка выбрана — чтобы показать её текст целиком. */
+  onSelect?: (cell: Cell | null) => void;
+  /** Высота окна прокрутки, если лист стоит не на своей странице. */
+  className?: string;
 }) {
   const layout = useMemo(() => buildOsSheetLayout(tab), [tab]);
   const name = tab.meta.name;
@@ -105,6 +111,10 @@ export function OsSheetGrid({
       if (frame) cancelAnimationFrame(frame);
     };
   }, []);
+
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  useEffect(() => onSelectRef.current?.(sel), [sel]);
 
   // Другой лист — выбор и редактор сбрасываются.
   useEffect(() => {
@@ -216,6 +226,12 @@ export function OsSheetGrid({
       select(move(sel, arrows[e.key][0], arrows[e.key][1]));
       return;
     }
+    if (e.key === "Escape") {
+      setSel(null);
+      return;
+    }
+    // Без правки Tab ведёт дальше по странице, а не по ячейкам: иначе с клавиатуры из таблицы не выйти.
+    if (e.key === "Tab" && !canEdit) return;
     if (e.key === "Tab") {
       e.preventDefault();
       select(move(sel, 0, e.shiftKey ? -1 : 1));
@@ -365,7 +381,13 @@ export function OsSheetGrid({
                   <Square className="inline h-4 w-4 text-muted-foreground/60" aria-label="Нет" />
                 )
               ) : !header && col?.kind === "l" && value ? (
-                <span className="inline-block max-w-full truncate rounded-full border border-border/70 bg-muted/60 px-2 py-px text-[12px] leading-5 text-foreground">
+                <span
+                  className={cn(
+                    "inline-block max-w-full truncate rounded-full border px-2 py-px text-[12px] leading-5",
+                    // Ячейка со своим цветом из таблицы (статус) — текст её цветом: серая плашка на светлом не читалась.
+                    paint.background ? "border-black/15 text-inherit" : "border-border/70 bg-muted/60 text-foreground"
+                  )}
+                >
                   {value}
                 </span>
               ) : (
@@ -390,7 +412,10 @@ export function OsSheetGrid({
       tabIndex={0}
       onKeyDown={onBoxKey}
       onPaste={onPaste}
-      className="max-h-[calc(100dvh-16rem)] min-h-40 w-fit max-w-full overflow-auto rounded-xl border border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className={cn(
+        "max-h-[calc(100dvh-16rem)] min-h-40 w-fit max-w-full overflow-auto rounded-xl border border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        className
+      )}
       // Без этого браузер «якорит» прокрутку к видимой строке, пока распорка
       // окна строк меняет высоту, — и лист сам уезжает вниз до конца.
       style={{ overflowAnchor: "none" }}

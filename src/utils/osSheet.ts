@@ -167,7 +167,7 @@ export function parseOsSheetTabMeta(v: unknown): OsSheetTabMeta | null {
   };
 }
 
-function parseRow(cells: unknown, styles: unknown, fx: unknown, nCols: number): OsSheetRow {
+export function parseOsSheetRow(cells: unknown, styles: unknown, fx: unknown, nCols: number): OsSheetRow {
   const rawCells = Array.isArray(cells) ? cells.slice(0, OS_SHEET_MAX_COLS) : [];
   const rawStyles = Array.isArray(styles) ? styles : [];
   const width = Math.max(nCols, rawCells.length);
@@ -310,7 +310,7 @@ export function applyOsSheetResponse(prev: OsSheetState, raw: unknown, now = Dat
       const tab = byName.get(item[0]);
       const r = Number(item[1]);
       if (!tab || !Number.isInteger(r) || r < 0 || r >= tab.meta.n) continue;
-      tab.rows[r] = parseRow(item[2], item[3], item[4], tab.meta.cols.length);
+      tab.rows[r] = parseOsSheetRow(item[2], item[3], item[4], tab.meta.cols.length);
     }
   }
   const id = metaRaw

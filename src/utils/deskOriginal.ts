@@ -1,0 +1,260 @@
+/**
+ * «Оригинал» на столе (23.12.2026, SQL 20261070_desk_original.sql): разбор
+ * ответа `os_sheet_mine` — листы Google-таблицы ОС, в каждом шапка и строки
+ * ТОЛЬКО человека этого стола (чужие отсекает база, сюда они не приходят).
+ *
+ * Лист превращается в тот же `OsSheetTab`, что у «Таблицы ОС», — рисует его
+ * общая сетка `OsSheetGrid` без права правки. Чистый модуль: без React и сети.
+ */
+
+import { formatCount } from "@/utils/format";
+import { OS_SHEET_MAX_TABS, parseOsSheetRow, parseOsSheetTabMeta, type OsSheetTab } from "@/utils/osSheet";
+
+export type DeskOriginalKind = "os" | "tech";
+export type DeskOriginalStatus = "idle" | "loading" | "ready" | "missing" | "error";
+
+export interface DeskOriginalTab {
+  name: string;
+  gid: number | null;
+  /** Своих заказов на листе. */
+  count: number;
+  /** null — на листе нет столбца «ОС» / «Технарь», отобрать свои нельзя. */
+  sheet: OsSheetTab | null;
+}
+
+export interface DeskOriginalState {
+  status: DeskOriginalStatus;
+  /** Последнее чтение не удалось, но прежние листы на экране. */
+  stale: boolean;
+  allowed: boolean;
+  connected: boolean;
+  amountsHidden: boolean;
+  /** Owner выключил «Оригинал» на столах; сам он его по-прежнему видит. */
+  off: boolean;
+  /** Руководство: видит, чьё имя, и связывает имена. */
+  lead: boolean;
+  kind: DeskOriginalKind;
+  person: string | null;
+  /** Имена человека в таблице; пусто — не нашлись. */
+  names: string[];
+  title: string | null;
+  /** id Google-таблицы — только руководству. */
+  source: string | null;
+  pushedAt: number | null;
+  seenAt: number | null;
+  stamp: string | null;
+  /** null — листы ещё не читали (известно только, есть ли что показать). */
+  tabs: DeskOriginalTab[] | null;
+  checkedAt: number;
+}
+
+export const DESK_ORIGINAL_IDLE: DeskOriginalState = {
+  status: "idle",
+  stale: false,
+  allowed: false,
+  connected: false,
+  amountsHidden: false,
+  off: false,
+  lead: false,
+  kind: "tech",
+  person: null,
+  names: [],
+  title: null,
+  source: null,
+  pushedAt: null,
+  seenAt: null,
+  stamp: null,
+  tabs: null,
+  checkedAt: 0,
+};
+
+function asObject(v: unknown): Record<string, unknown> {
+  if (typeof v === "string") {
+    try {
+      return asObject(JSON.parse(v));
+    } catch {
+      return {};
+    }
+  }
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const str = (v: unknown, max = 200): string | null => (typeof v === "string" && v ? v.slice(0, max) : null);
+
+function millis(v: unknown): number | null {
+  const n = typeof v === "number" ? v : Number(v);
+  return v != null && Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** «Column 14», «Столбец 20» — название Google дал сам, человек столбец не заводил. */
+const AUTO_HEADER = /^(column|столбец)\s*\d+$/i;
+
+function parseTab(raw: unknown): DeskOriginalTab | null {
+  const o = asObject(raw);
+  const name = str(o.name, 100);
+  if (!name) return null;
+  const gid = Number.isInteger(o.gid) ? (o.gid as number) : null;
+  if (o.noColumn === true) return { name, gid, count: 0, sheet: null };
+  const [headCells, headStyles] = [list(list(o.head)[0]), list(list(o.head)[1])];
+  const kinds = list(o.k);
+  const widths = list(o.w);
+  const body = list(o.rows).filter((r): r is unknown[] => Array.isArray(r) && r.length >= 2);
+  const nCols = Math.max(kinds.length, headCells.length);
+  // Пустые столбцы-заготовки справа не показываем; есть хоть одно значение — показываем.
+  const keep: number[] = [];
+  for (let c = 0; c < nCols; c++) {
+    const title = String(headCells[c] ?? "").trim();
+    const auto = title === "" || AUTO_HEADER.test(title);
+    if (!auto || body.some((r) => String(list(r[1])[c] ?? "").trim() !== "")) keep.push(c);
+  }
+  const take = (cells: unknown[]) => keep.map((c) => cells[c]);
+  const meta = parseOsSheetTabMeta({
+    name,
+    gid,
+    fr: 1,
+    // Первый столбец стоит на месте при прокрутке вбок — видно, какая это строка.
+    fc: 1,
+    hdr: 1,
+    w: take(widths),
+    cols: take(kinds).map((k) => ({ k })),
+    st: o.st,
+    n: body.length + 1,
+  });
+  if (!meta) return null;
+  const rows = [parseOsSheetRow(take(headCells), take(headStyles), null, keep.length)];
+  for (const r of body.slice(0, meta.n - 1)) rows.push(parseOsSheetRow(take(list(r[1])), take(list(r[2])), null, keep.length));
+  return { name, gid, count: rows.length - 1, sheet: { meta, rows } };
+}
+
+/** Ответ базы поверх прежнего состояния (`same` — листы прежние). */
+export function applyDeskOriginal(prev: DeskOriginalState, raw: unknown, now = Date.now()): DeskOriginalState {
+  const o = asObject(raw);
+  const allowed = o.allowed === true;
+  const next: DeskOriginalState = {
+    ...DESK_ORIGINAL_IDLE,
+    status: "ready",
+    allowed,
+    checkedAt: now,
+  };
+  // Доступ закрыли — прежних листов на экране не оставляем.
+  if (!allowed) return next;
+  next.off = o.off === true;
+  next.connected = o.connected === true;
+  next.amountsHidden = o.amountsHidden === true;
+  next.lead = o.lead === true;
+  next.kind = o.kind === "os" ? "os" : "tech";
+  next.person = str(o.person);
+  if (!next.connected || next.amountsHidden) return next;
+  next.names = list(o.names).filter((n): n is string => typeof n === "string" && n !== "");
+  next.title = str(o.title);
+  next.source = typeof o.source === "string" && /^[A-Za-z0-9_-]{10,100}$/.test(o.source) ? o.source : null;
+  next.pushedAt = millis(o.pushedAt);
+  next.seenAt = millis(o.seenAt);
+  const samePerson = prev.person === next.person && prev.kind === next.kind;
+  if (Array.isArray(o.tabs)) {
+    next.stamp = str(o.stamp);
+    next.tabs = o.tabs.slice(0, OS_SHEET_MAX_TABS).map(parseTab).filter((t): t is DeskOriginalTab => t !== null);
+  } else if (samePerson) {
+    next.stamp = prev.stamp;
+    next.tabs = prev.tabs;
+  }
+  return next;
+}
+
+const PERSON_TITLES: Record<DeskOriginalKind, string[]> = {
+  os: ["менеджер ос", "мос", "ос"],
+  tech: ["технарь", "тех", "техник"],
+};
+
+/** Как столбец человека назван на этом листе: «Менеджер ОС», а на апсейлах — «МОС». */
+export function personColumnTitle(sheet: OsSheetTab, kind: DeskOriginalKind): string {
+  const titles = (sheet.rows[0]?.cells ?? []).map((t) => t.replace(/\s+/g, " ").trim());
+  return PERSON_TITLES[kind].map((want) => titles.find((t) => t.toLowerCase() === want)).find(Boolean) ?? (kind === "os" ? "ОС" : "Технарь");
+}
+
+/** Шире закреплённый столбец на телефоне съел бы экран. */
+const PHONE_FIRST_COL = 140;
+
+/** Лист для телефона: закреплённый первый столбец не шире трети экрана. */
+export function fitForPhone(sheet: OsSheetTab): OsSheetTab {
+  const [first] = sheet.meta.widths;
+  if (first === undefined || first <= PHONE_FIRST_COL) return sheet;
+  return { ...sheet, meta: { ...sheet.meta, widths: [PHONE_FIRST_COL, ...sheet.meta.widths.slice(1)] } };
+}
+
+const MONTHS = [/январ/, /феврал/, /март/, /апрел/, /ма[йя](?![а-яё])/, /июн/, /июл/, /август/, /сентябр/, /октябр/, /ноябр/, /декабр/];
+const monthOf = (name: string): number => {
+  const n = name.toLowerCase();
+  return MONTHS.findIndex((re) => re.test(n));
+};
+
+/**
+ * С какого листа начать: выбранный человеком, иначе — лист открытого на столе
+ * месяца («Декабрь» → «Декабрь оформление», а не «Остатки заказов до
+ * Декабря»), иначе первый, где есть свои заказы.
+ */
+export function pickOriginalTab(tabs: DeskOriginalTab[], chosen: string | null, deskTabName: string | null): DeskOriginalTab | null {
+  const hit = chosen ? tabs.find((t) => t.name === chosen) : undefined;
+  if (hit) return hit;
+  const month = deskTabName ? monthOf(deskTabName) : -1;
+  let best: DeskOriginalTab | null = null;
+  let bestScore = -Infinity;
+  for (const t of tabs) {
+    const n = t.name.toLowerCase();
+    const score =
+      (month >= 0 && monthOf(n) === month ? 8 : 0) + (n.includes("оформлен") ? 4 : 0) + (t.count > 0 ? 2 : 0) - (n.includes("остат") ? 1 : 0) - (t.sheet ? 0 : 16);
+    if (score > bestScore) {
+      best = t;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------------
+// «Кто есть кто»: имена из столбца и чьи они (только руководство).
+
+export interface SheetName {
+  name: string;
+  /** Строк с этим именем во всех переданных листах. */
+  n: number;
+  uid: string | null;
+  /** Решило руководство (uid пуст — «ничьё»); иначе имя нашлось по нику. */
+  set: boolean;
+}
+
+export function parseSheetNames(raw: unknown): SheetName[] {
+  const out: SheetName[] = [];
+  for (const x of list(asObject(raw).names)) {
+    const o = asObject(x);
+    const name = str(o.name, 100);
+    if (name) out.push({ name, n: Math.max(0, Number(o.n) || 0), uid: str(o.uid), set: o.set === true });
+  }
+  return out;
+}
+
+/** Лист с апсейлами: «Апсейлы ОС Декабрь». */
+export const isUpsellSheet = (name: string): boolean => /апсейл/i.test(name);
+
+/** Сколько своих строк на листе: «12 заказов», на листе апсейлов — «3 апсейла». */
+export function sheetRowsWord(name: string, n: number): string {
+  return formatCount(n, isUpsellSheet(name) ? ["апсейл", "апсейла", "апсейлов"] : ["заказ", "заказа", "заказов"]);
+}
+
+/**
+ * Листы одного месяца из всех листов таблицы: оформление, апсейлы, остатки
+ * («Декабрь оформление», «Апсейлы ОС Декабрь», «Остатки заказов до Декабря») —
+ * чтобы Owner взял их одним нажатием и не забыл апсейлы. `month` — 1…12.
+ */
+export function monthSheets(sheets: string[], month: number): string[] {
+  const rank = (name: string) => {
+    if (/оформлен/i.test(name)) return 0;
+    if (isUpsellSheet(name)) return 1;
+    return /остат/i.test(name) ? 2 : 3;
+  };
+  return sheets
+    .filter((name) => monthOf(name) === month - 1 && rank(name) < 3)
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, OS_SHEET_MAX_TABS);
+}

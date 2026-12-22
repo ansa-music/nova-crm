@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { toast } from "sonner";
 import { redo, undo } from "@/utils/undoStore";
 
 /**
@@ -24,6 +25,12 @@ export function GlobalUndoHotkeys() {
       if (isTextField) return;
 
       e.preventDefault();
+      // «Оригинал» на столе — только просмотр, а стек отмены помнит правки стола
+      // под ним: Ctrl+Z молча вернул бы их, и человек этого не увидел бы.
+      if (document.querySelector("[data-desk-original]")) {
+        toast.info("Отмена работает в обычном виде стола");
+        return;
+      }
       if (e.code === "KeyZ" && !e.shiftKey) undo();
       else redo();
     }

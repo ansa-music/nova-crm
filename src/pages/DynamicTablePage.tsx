@@ -13,6 +13,7 @@ import {
   BarChart3,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   HardHat,
   HelpCircle,
   History,
@@ -57,6 +58,10 @@ import { PageChatPanel } from "@/components/chat/PageChatPanel";
 import { PersonalSpacePanel } from "@/components/personal/PersonalSpacePanel";
 import { CarryOverBanner } from "@/components/table/CarryOverBanner";
 import { CarryOverDialog } from "@/components/table/CarryOverDialog";
+import { DeskOriginalView } from "@/components/ossheet/DeskOriginalView";
+import { useDeskOriginalMode } from "@/hooks/useDeskOriginal";
+import { useAmountsHidden } from "@/hooks/useAmountsHidden";
+import { hasFullAccess } from "@/utils/permissions";
 import { useCarryOver } from "@/hooks/useCarryOver";
 import { useStudioMode, useStudioSaved } from "@/config/studio";
 import { toast } from "@/components/ui/sonner";
@@ -510,6 +515,33 @@ export default function DynamicTablePage() {
   // Owner / responsible / allowedUsers — the same three cases canAccessPage
   // authorizes in firestore.rules, so the screen and the server agree.
   const hasAccess = permissions.isResolved && Boolean(page && personalOpen);
+  // «Оригинал» (23.12.2026): вместо таблицы стола — листы Google-таблицы ОС с
+  // заказами ТОЛЬКО этого человека, без правки у всех. Чужие строки отсекает
+  // база; чужой «Оригинал» открывает одно руководство.
+  const isLead = permissions.isResolved && hasFullAccess(permissions.role);
+  const amountsHidden = useAmountsHidden();
+  const original = useDeskOriginalMode({
+    uid: permissions.uid,
+    ws: page?.workspaceId,
+    page: page?.id,
+    enabled:
+      hasAccess &&
+      Boolean(page) &&
+      (isOwnDesk || isLead) &&
+      (Boolean(page?.osDesk) || Boolean(page && isMonthlyDesk(page, members))) &&
+      (isLead || !amountsHidden),
+    canConnect: permissions.actsAsOwner,
+    revoked: permissions.isResolved && !isLead && Boolean(activeWorkspace?.hideAmounts),
+    rowLink: focusRowId ? `${location.key}|${focusRowId}` : null,
+  });
+  /** Открыт «Оригинал»: таблица стола, её кнопки, итоги и плашки спрятаны. */
+  const originalOpen = original.open && !personalSpaceOpen;
+  const toggleOriginal = () => {
+    setStatsOpen(false);
+    setTableFullscreen(false);
+    setTableImmersive(false);
+    original.setOpen(!original.open);
+  };
   const { subPages, isLoading: subPagesLoading } = useSubPages(
     activeWorkspaceId,
     hasAccess && page ? page.id : null,
@@ -2372,7 +2404,7 @@ export default function DynamicTablePage() {
               {!personalSpaceOpen ? (
                 <>
                   {" · "}
-                  {activeSubPage?.name ?? page.mainTabName ?? "Основная"}
+                  {originalOpen ? "Оригинал" : (activeSubPage?.name ?? page.mainTabName ?? "Основная")}
                 </>
               ) : null}
             </span>
@@ -2427,7 +2459,7 @@ export default function DynamicTablePage() {
         {/* На телефоне сегмент месяцев стоит в той же строке и забирает всё
             свободное место (подписи там короткие — «Окт»); не поместился —
             прокручивается внутри себя. */}
-        {!personalSpaceOpen && (
+        {!personalSpaceOpen && !originalOpen && (
           <div className="desk-header-tabs min-w-0 overflow-x-auto max-sm:flex-1 sm:shrink-0 sm:overflow-visible">
             <SubPageTabs
               workspaceId={page.workspaceId}
@@ -2444,11 +2476,45 @@ export default function DynamicTablePage() {
             />
           </div>
         )}
-        <div className={cn("flex-1", !personalSpaceOpen && "max-sm:hidden")} />
+        {/* На телефоне месяцев в «Оригинале» нет — на их месте имя стола. */}
+        {originalOpen ? <p className="min-w-0 truncate text-[15px] font-semibold sm:hidden">{page.name}</p> : null}
+        <div className={cn("flex-1", !personalSpaceOpen && !originalOpen && "max-sm:hidden")} />
         {/* Итоги по видимым строкам — свой маленький компонент на сторе:
             правка в таблице перерисовывает только его, а не всю страницу. */}
-        {!beta ? <DeskSummaryInline store={summaryStore} /> : null}
-        {!personalSpaceOpen ? (
+        {!beta && !originalOpen ? <DeskSummaryInline store={summaryStore} /> : null}
+        {/* «Обычный вид ↔ Оригинал». На телефоне на чужом столе (там ещё
+            «Назад» и замок) кнопка живёт в ⋯ — месяцам иначе нет места. */}
+        {original.available && !personalSpaceOpen ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-desk-original-toggle
+            aria-pressed={originalOpen}
+            aria-label={originalOpen ? "Вернуться в обычный вид" : "Оригинал — Google-таблица"}
+            title={
+              originalOpen
+                ? "Вернуться к таблице стола"
+                : isOwnDesk
+                  ? "Google-таблица: только ваши заказы, без правки"
+                  : "Google-таблица: заказы этого человека, без правки"
+            }
+            onClick={toggleOriginal}
+            className={cn(
+              "h-9 shrink-0 gap-1.5 rounded-lg px-2.5 text-[12.5px] font-semibold sm:h-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11",
+              originalOpen
+                ? "border-primary bg-primary/20 text-primary hover:bg-primary/25 hover:text-primary"
+                : "max-xl:min-w-9 max-xl:justify-center max-xl:px-0",
+              !originalOpen && !isOwnDesk && "max-sm:hidden",
+            )}
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <span className={cn(!originalOpen && "hidden xl:inline")}>
+              {originalOpen ? "Обычный вид" : "Оригинал"}
+            </span>
+          </Button>
+        ) : null}
+        {!personalSpaceOpen && !originalOpen ? (
           <Button
             type="button"
             size="sm"
@@ -2516,19 +2582,29 @@ export default function DynamicTablePage() {
             <DropdownMenuItem onClick={() => setChatOpen(true)}>
               <MessageSquare className="h-4 w-4" /> Чат страницы
             </DropdownMenuItem>
-            {/* В Signature пункт скрыт, пока в шапке видна кнопка «Статистика» — одна кнопка на действие. */}
-            <DropdownMenuItem data-sig-hide={!personalSpaceOpen ? "" : undefined} onClick={() => setStatsOpen(true)}>
-              <BarChart3 className="h-4 w-4" /> Статистика
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() => {
-                setTableFullscreen(true);
-                setTableImmersive(true);
-              }}
-            >
-              <Maximize2 className="h-4 w-4" /> На весь экран
-            </DropdownMenuItem>
-            {isMyOsDesk && (
+            {original.available && !personalSpaceOpen && !originalOpen && !isOwnDesk ? (
+              <DropdownMenuItem className="sm:hidden" onClick={toggleOriginal}>
+                <FileSpreadsheet className="h-4 w-4" /> Оригинал
+              </DropdownMenuItem>
+            ) : null}
+            {/* Статистика и «На весь экран» — про таблицу стола; в «Оригинале» её на экране нет. */}
+            {!originalOpen ? (
+              <>
+                {/* В Signature пункт скрыт, пока в шапке видна кнопка «Статистика» — одна кнопка на действие. */}
+                <DropdownMenuItem data-sig-hide={!personalSpaceOpen ? "" : undefined} onClick={() => setStatsOpen(true)}>
+                  <BarChart3 className="h-4 w-4" /> Статистика
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setTableFullscreen(true);
+                    setTableImmersive(true);
+                  }}
+                >
+                  <Maximize2 className="h-4 w-4" /> На весь экран
+                </DropdownMenuItem>
+              </>
+            ) : null}
+            {isMyOsDesk && !originalOpen && !personalSpaceOpen && (
               <DropdownMenuItem
                 onClick={() => {
                   setOsDeskGuideDismissed(false);
@@ -2631,16 +2707,16 @@ export default function DynamicTablePage() {
           под шапкой (без беты они строкой моно в шапке — DeskSummaryInline). */}
       {/* Бета, только на СВОЁМ столе: «Добрый день, <ник> · 2 горят · 1 ждёт оплату». */}
       {/* Янтарная «N новых · снять» — одна, в тулбаре (в шапке была дублем). */}
-      {beta && !chromeHidden && !personalSpaceOpen && isOwnDesk ? (
+      {beta && !chromeHidden && !personalSpaceOpen && !originalOpen && isOwnDesk ? (
         <div className="desk-beta-lead">
           <DeskBetaGreeting store={summaryStore} nick={myDisplayName(profile, members)} />
         </div>
       ) : null}
-      {beta && !chromeHidden && !personalSpaceOpen ? (
+      {beta && !chromeHidden && !personalSpaceOpen && !originalOpen ? (
         <DeskBetaMetrics store={summaryStore} />
       ) : null}
 
-      {isMyOsDesk && !osGuideHidden && !chromeHidden && !personalSpaceOpen ? (
+      {isMyOsDesk && !osGuideHidden && !chromeHidden && !personalSpaceOpen && !originalOpen ? (
         <OsDeskGuide
           approvalColor={osStatusOptions.find(isApprovalOption)?.color}
           onDismiss={() => {
@@ -2674,7 +2750,7 @@ export default function DynamicTablePage() {
         </div>
       )}
 
-      {rowsAccessDenied && !rowsLoading && (
+      {rowsAccessDenied && !rowsLoading && !originalOpen && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-destructive/30 bg-destructive/[0.07] px-4 py-2 text-sm">
           <Lock className="h-4 w-4 shrink-0 text-destructive" />
           <span className="min-w-0 flex-1">
@@ -2687,7 +2763,7 @@ export default function DynamicTablePage() {
         </div>
       )}
 
-      {rowsReadError && !rowsAccessPending && !rowsAccessDenied && (
+      {rowsReadError && !rowsAccessPending && !rowsAccessDenied && !originalOpen && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-destructive/30 bg-destructive/[0.07] px-4 py-2 text-sm">
           <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
           <span className="min-w-0 flex-1">
@@ -2707,7 +2783,7 @@ export default function DynamicTablePage() {
         </div>
       )}
 
-      {rowsAccessPending && !rowsLoading && (
+      {rowsAccessPending && !rowsLoading && !originalOpen && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-warning/30 bg-warning/[0.07] px-4 py-2 text-sm">
           <Lock className="h-4 w-4 shrink-0 text-warning" />
           <span className="min-w-0 flex-1">
@@ -2723,7 +2799,7 @@ export default function DynamicTablePage() {
         </div>
       )}
 
-      {carry.eligible && !chromeHidden && carry.fromTab && carry.toTab && (
+      {carry.eligible && !chromeHidden && !originalOpen && carry.fromTab && carry.toTab && (
         <CarryOverBanner
           workspaceId={page.workspaceId}
           page={page}
@@ -2757,6 +2833,21 @@ export default function DynamicTablePage() {
             onClose={() => setPersonalSpaceOpen(false)}
           />
         </div>
+      ) : originalOpen ? (
+        <DeskOriginalView
+          key={page.id}
+          page={page}
+          uid={permissions.uid ?? ""}
+          state={original.state}
+          tab={original.tab}
+          onTab={original.setTab}
+          deskTabName={activeSubPage?.name ?? page.mainTabName ?? null}
+          isOwnDesk={isOwnDesk}
+          isLead={isLead}
+          isOwner={permissions.actsAsOwner}
+          amountsHidden={Boolean(activeWorkspace?.hideAmounts)}
+          members={members}
+        />
       ) : (
         <>
           {statsOpen ? (

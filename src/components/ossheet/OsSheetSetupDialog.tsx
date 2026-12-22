@@ -16,11 +16,14 @@ import {
   saveOsSheetOptions,
   type OsSheetConfig,
 } from "@/services/osSheetService";
+import { currentMonthKey } from "@/services/monthTabService";
 import { copyText } from "@/services/promptService";
 import { isSbMissingError } from "@/services/sb/sbCollections";
+import { useWorkspaceStore } from "@/store/workspaceStore";
 import { confirmDialog } from "@/utils/appDialog";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo } from "@/utils/date";
+import { monthSheets } from "@/utils/deskOriginal";
 import { OS_SHEET_HOOK_RE } from "@/utils/osSheet";
 
 const MAX_PICK = 4;
@@ -41,6 +44,7 @@ export function OsSheetSetupDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const amountsHidden = useWorkspaceStore((s) => Boolean(s.workspaces.find((w) => w.id === workspaceId)?.hideAmounts));
   const [cfg, setCfg] = useState<OsSheetConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -124,6 +128,10 @@ export function OsSheetSetupDialog({
     setPick((prev) => (on ? (prev.includes(name) || prev.length >= MAX_PICK ? prev : [...prev, name]) : prev.filter((n) => n !== name)));
   // Листы из таблицы и вписанные руками (до первой передачи списка ещё нет).
   const sheetList = cfg ? [...cfg.sheets, ...pick.filter((n) => !cfg.sheets.includes(n))] : [];
+
+  // Листы этого месяца одним нажатием: оформление, апсейлы и остатки.
+  const monthPick = cfg ? monthSheets(cfg.sheets, Number(currentMonthKey().slice(5))) : [];
+  const monthPicked = monthPick.length > 0 && monthPick.length === pick.length && monthPick.every((n) => pick.includes(n));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -236,6 +244,20 @@ export function OsSheetSetupDialog({
                 </p>
               ) : (
                 <>
+                  {monthPick.length > 0 && !monthPicked && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-auto min-h-10 justify-start whitespace-normal py-2 text-left"
+                      onClick={() => setPick(monthPick)}
+                      data-os-sheet-month
+                    >
+                      <span className="min-w-0">
+                        Взять листы этого месяца
+                        <span className="block text-xs font-normal text-muted-foreground">{monthPick.join(", ")}</span>
+                      </span>
+                    </Button>
+                  )}
                   <div className="flex max-h-52 flex-col gap-0.5 overflow-y-auto rounded-lg border border-border p-1">
                     {sheetList.map((name) => {
                       const on = pick.includes(name);
@@ -262,6 +284,10 @@ export function OsSheetSetupDialog({
                     {pick.length === 0
                       ? "Ничего не выбрано — передаётся первый лист."
                       : `Выбрано ${pick.length} из ${MAX_PICK}. Новый выбор таблица применит в течение минуты.`}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Эти же листы — на столах по кнопке «Оригинал»: каждый видит там только свои заказы и апсейлы, без правки.
+                    {amountsHidden && " Сейчас в компании скрыты суммы — поэтому «Оригинал» видит только руководство."}
                   </p>
                 </>
               )}
