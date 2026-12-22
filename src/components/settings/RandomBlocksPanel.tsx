@@ -24,7 +24,8 @@ function byName(a: WorkspaceMember, b: WorkspaceMember): number {
  * «Настройки → Запреты» — тайные запреты «Фортуны», только Owner (просьба
  * владельца 15.12.2026). Заказы автора не выпадают выбранным людям: они
  * откликаются и крутятся как обычно, но вес в базе 0. Хранится в закрытой
- * `random_blocks` (SQL 20261067), читает и пишет только Owner.
+ * `random_blocks` (SQL 20261067), читает и пишет только Owner. «Его заказ» —
+ * завёл он, он указан как ОС или заказ с его стола ОС (SQL 20261069).
  */
 export function RandomBlocksPanel() {
   const { activeWorkspaceId, members } = useWorkspace();
@@ -93,8 +94,8 @@ export function RandomBlocksPanel() {
           {saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
         </CardTitle>
         <CardDescription>
-          Видите только вы. Люди откликаются и попадают в колесо как обычно, но заказы выбранного человека им не выпадают.
-          Ручную выдачу запрет не трогает.
+          Видите только вы. Люди откликаются и попадают в колесо как обычно, но заказы выбранного человека им не выпадают —
+          и те, что завёл он сам, и те, где он указан как ОС. Ручную выдачу запрет не трогает.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
