@@ -238,7 +238,7 @@ export function DeskOriginalView({
       {isOwner && state.status === "ready" && state.connected && (
         <div
           className={cn(
-            "flex shrink-0 items-center gap-3 rounded-lg border px-3 py-2",
+            "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 sm:flex-nowrap",
             on ? "border-border" : "border-warning/40 bg-warning/10"
           )}
           data-desk-original-switch
@@ -247,7 +247,7 @@ export function DeskOriginalView({
             <Switch checked={on} disabled={switching !== null} onCheckedChange={(v) => void switchAll(v)} />
             «Оригинал» на столах
           </label>
-          <p className="min-w-0 text-xs text-muted-foreground">
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground max-sm:order-last max-sm:basis-full">
             {!on
               ? "Выключен: кнопки ни у кого нет, вид открыт только вам."
               : amountsHidden
@@ -256,6 +256,17 @@ export function DeskOriginalView({
                   ? "Включён: кнопка появится у всех, когда таблица передаст первые листы."
                   : "Включён: каждый видит кнопку и свои заказы."}
           </p>
+          {/* Всегда на виду: в плашке месяца кнопка пропадала вместе с плашкой (жалоба 23.12.2026). */}
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto shrink-0 [@media(pointer:coarse)]:h-11"
+            onClick={() => setSetupOpen(true)}
+            data-desk-original-setup
+          >
+            <Link2 className="h-4 w-4 max-sm:hidden" />
+            Подключение
+          </Button>
         </div>
       )}
       {tabs.length > 0 && (

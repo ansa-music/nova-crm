@@ -138,6 +138,66 @@ html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-meter i {
   transition: width 0.3s;
 }
 
+/* «ФИНКА» — кнопка размером с карточку, последняя в ряду: ведёт на фин. отчёт. */
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics-box {
+  container: desk-metrics / inline-size;
+  flex-shrink: 0;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-finka {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 64px;
+  padding: 10px 14px;
+  border-color: hsl(var(--primary) / 0.45);
+  background: linear-gradient(hsl(var(--primary) / 0.14), hsl(var(--primary) / 0.14)), hsl(var(--card));
+  color: var(--beta-accent-ink, hsl(var(--primary)));
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-finka-ico {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+@media (hover: hover) {
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-finka:hover {
+    border-color: hsl(var(--primary));
+    background: linear-gradient(hsl(var(--primary) / 0.22), hsl(var(--primary) / 0.22)), hsl(var(--card));
+  }
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-finka:active {
+  border-color: hsl(var(--primary));
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-finka:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+/* В ряд входят ровно четыре карточки — кнопка одна ушла бы на вторую строку
+   и съела место у таблицы: здесь она уже, а ряд остаётся один. */
+@container desk-metrics (min-width: 758px) and (max-width: 937.9px) {
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics:has(.desk-beta-metric:nth-child(5)) {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics:has(.desk-beta-metric:nth-child(5)) .desk-beta-metric-value {
+    font-size: 20px;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics .desk-beta-finka {
+    gap: 6px;
+    padding-inline: 10px;
+    font-size: 16px;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics .desk-beta-finka-ico {
+    width: 18px;
+    height: 18px;
+  }
+}
+
 /* Карточки итогов на экране — в полосе итогов «Готово / В работе / Ждём» не
    повторяем (без карточек, например на весь экран, они там снова есть). */
 html[data-ui-beta]:not([data-site-fx]) .desk-beta:has(.desk-beta-metrics) .table-totals-status {
@@ -181,6 +241,23 @@ html[data-ui-beta]:not([data-site-fx]) .desk-beta:has(.desk-beta-metrics) .table
   }
   html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-sub {
     display: none;
+  }
+  /* Ряд прокручивается вбок — «ФИНКА» держится у правого края и видна сразу. */
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-finka {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    flex: 0 0 auto;
+    gap: 5px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 7px 10px;
+    font-size: 14px;
+    box-shadow: 0 0 0 4px hsl(var(--background));
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-finka-ico {
+    width: 16px;
+    height: 16px;
   }
 }
 
@@ -348,6 +425,21 @@ html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-be
   font-family: Onest, Inter, system-ui, sans-serif;
   font-size: 25px;
   font-weight: 700;
+}
+html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-finka {
+  border-color: color-mix(in srgb, hsl(var(--primary)) 50%, hsl(var(--border)));
+  background: var(--beta-accent-soft, hsl(var(--card)));
+}
+@media (hover: hover) {
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-finka:hover {
+    border-color: hsl(var(--primary));
+    background: color-mix(in srgb, hsl(var(--primary)) 10%, var(--beta-accent-soft, hsl(var(--card))));
+  }
+}
+@media (max-width: 639px) {
+  html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-finka {
+    box-shadow: 0 0 0 4px hsl(var(--background));
+  }
 }
 /* «Общий» — главная карточка: заливка акцентом, как главная кнопка. */
 html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) .desk-beta .desk-beta-metric[data-tone="total"] {

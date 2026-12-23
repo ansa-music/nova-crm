@@ -1,7 +1,11 @@
 import { useSyncExternalStore } from "react";
-import { CheckCircle2, Clock3, Hourglass, Wallet } from "lucide-react";
+import { CheckCircle2, Clock3, FileSpreadsheet, Hourglass, Wallet } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { Link } from "react-router";
+import { useSiteConfig } from "@/config/siteTerms";
+import { useStudioMode } from "@/config/studio";
 import type { DeskSummary } from "@/types/deskSummary";
+import { isModuleEnabled } from "@/types/siteConfig";
 import { AMOUNTS_HIDDEN, formatCount, formatNumber } from "@/utils/format";
 
 /** Тот же стор, что у DeskSummaryInline в DynamicTablePage. */
@@ -36,9 +40,15 @@ function percent(share: number | null): string | null {
  * (их считает DataTable — types/deskSummary.ts), подписка на тот же стор:
  * правка в таблице перерисовывает только этот блок. Без денежного столбца или
  * при «Скрыть суммы» блока нет; без статуса — только «Общий».
+ *
+ * Последней в ряду — кнопка «ФИНКА» (просьба Nurba 23.12.2026) размером с
+ * карточку: ведёт на фин. отчёт (ABS → «Таблица»). Кому он не открыт, скажет
+ * сама страница. Нет раздела ABS (студия, выключен в Конструкторе) — нет и кнопки.
  */
 export function DeskBetaMetrics({ store }: { store: SummarySource }) {
   const summary = useSyncExternalStore(store.subscribe, store.get, store.get);
+  const studio = useStudioMode();
+  const site = useSiteConfig();
   if (!summary?.hasCurrency || AMOUNTS_HIDDEN) return null;
 
   const metrics: Metric[] = [
@@ -63,26 +73,36 @@ export function DeskBetaMetrics({ store }: { store: SummarySource }) {
     );
   }
 
+  const finka = !studio && isModuleEnabled(site, "dashboard");
+
   return (
-    <section className="desk-beta-metrics" aria-label="Итоги по видимым строкам">
-      {metrics.map((m) => {
-        const Icon = m.icon;
-        return (
-          <div key={m.key} className="desk-beta-metric" data-tone={m.tone} data-zero={m.value === 0 ? "" : undefined}>
-            <span className="desk-beta-metric-label">
-              <Icon className="desk-beta-metric-ico" aria-hidden />
-              {m.label}
-            </span>
-            <b className="desk-beta-metric-value">{formatNumber(m.value)}</b>
-            {m.sub ? <span className="desk-beta-metric-sub">{m.sub}</span> : null}
-            {m.share !== null ? (
-              <span className="desk-beta-metric-meter" aria-hidden>
-                <i style={{ width: `${Math.round(m.share * 100)}%` }} />
+    <div className="desk-beta-metrics-box">
+      <section className="desk-beta-metrics" aria-label="Итоги по видимым строкам">
+        {metrics.map((m) => {
+          const Icon = m.icon;
+          return (
+            <div key={m.key} className="desk-beta-metric" data-tone={m.tone} data-zero={m.value === 0 ? "" : undefined}>
+              <span className="desk-beta-metric-label">
+                <Icon className="desk-beta-metric-ico" aria-hidden />
+                {m.label}
               </span>
-            ) : null}
-          </div>
-        );
-      })}
-    </section>
+              <b className="desk-beta-metric-value">{formatNumber(m.value)}</b>
+              {m.sub ? <span className="desk-beta-metric-sub">{m.sub}</span> : null}
+              {m.share !== null ? (
+                <span className="desk-beta-metric-meter" aria-hidden>
+                  <i style={{ width: `${Math.round(m.share * 100)}%` }} />
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+        {finka ? (
+          <Link to="/abs?v=sheet" className="desk-beta-metric desk-beta-finka" title="Открыть фин. отчёт" data-desk-finka>
+            <FileSpreadsheet className="desk-beta-finka-ico" aria-hidden />
+            ФИНКА
+          </Link>
+        ) : null}
+      </section>
+    </div>
   );
 }
