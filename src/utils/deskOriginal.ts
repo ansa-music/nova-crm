@@ -276,7 +276,29 @@ export function autoMonthSheets(sheets: string[], month: number): string[] {
   return [];
 }
 
-/** Листы самого нового месяца, без добора из прошлого: ни один не выбран — выбор устарел. `month` — 1…12. */
+/** Месяц, названный в листе: 1…12; 0 — месяца в названии нет. */
+export const sheetMonth = (name: string): number => monthOf(name) + 1;
+
+/** Имя листа для сравнения — как в скрипте (`novaSheetKey_`): регистр и лишние пробелы не важны. */
+const sheetKey = (name: string) => name.replace(/[\s\u00a0\u202f]+/g, " ").trim().toLowerCase();
+export const hasSheet = (sheets: string[], name: string): boolean => sheets.some((s) => sheetKey(s) === sheetKey(name));
+
+/** Листы самого нового месяца, если среди `chosen` нет ни одного из них; иначе пусто. `month` — 1…12. */
+export function missedMonthSheets(sheets: string[], chosen: string[], month: number): string[] {
+  const newest = newestMonthSheets(sheets, month);
+  return chosen.some((name) => hasSheet(newest, name)) ? [] : newest;
+}
+
+/**
+ * Ручной выбор для нового месяца: пусто — листы месяца скрипт берёт сам. Был
+ * отмечен и лист без месяца («Прайс») — он остаётся, а месячные меняются на новые.
+ */
+export function pickForNewMonth(sheets: string[], pick: string[], month: number): string[] {
+  const other = pick.filter((name) => sheetMonth(name) === 0);
+  return other.length === 0 ? [] : [...other, ...newestMonthSheets(sheets, month)].slice(0, OS_SHEET_MAX_TABS);
+}
+
+/** Листы самого нового месяца, без добора из прошлого. `month` — 1…12. */
 export function newestMonthSheets(sheets: string[], month: number): string[] {
   for (let back = 0; back < 12; back++) {
     const found = monthSheets(sheets, (month - 1 - back + 12) % 12).flat();

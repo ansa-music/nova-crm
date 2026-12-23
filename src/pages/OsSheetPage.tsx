@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { EmptyState } from "@/components/common/EmptyState";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
 import { OsSheetAddRowDialog } from "@/components/ossheet/OsSheetAddRowDialog";
+import { MonthSheetsNotice } from "@/components/ossheet/MonthSheetsNotice";
 import { OsSheetGrid } from "@/components/ossheet/OsSheetGrid";
 import { OsSheetSetupDialog } from "@/components/ossheet/OsSheetSetupDialog";
 import { Alert } from "@/components/ui/alert";
@@ -289,6 +290,10 @@ export default function OsSheetPage() {
               ? "Откройте таблицу → Расширения → Apps Script → «Триггеры» и проверьте, что они на месте, или запустите novaSetup ещё раз. Меняли ключ — замените код скрипта на новый из «Подключения»."
               : "Owner уже может проверить подключение."}
           </Alert>
+        )}
+
+        {isOwner && (
+          <MonthSheetsNotice key={ws} workspaceId={ws} shown={tabs.map((t) => t.meta.name)} setupOpen={setupOpen} onSetup={() => setSetupOpen(true)} />
         )}
 
         {tab.meta.more > 0 && (

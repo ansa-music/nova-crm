@@ -23,7 +23,7 @@ import { useWorkspaceStore } from "@/store/workspaceStore";
 import { confirmDialog } from "@/utils/appDialog";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo } from "@/utils/date";
-import { autoMonthSheets, newestMonthSheets } from "@/utils/deskOriginal";
+import { autoMonthSheets, hasSheet, missedMonthSheets } from "@/utils/deskOriginal";
 import { OS_SHEET_HOOK_RE, osSheetAliveAt, osSheetLink } from "@/utils/osSheet";
 
 const MAX_PICK = 4;
@@ -31,8 +31,6 @@ const MAX_PICK = 4;
 const REFRESH_MS = 15_000;
 /** Настройки, которые правят в окне, — одной строкой, чтобы сравнить. */
 const optionsKey = (c: { audience: string; pick: string[]; hook: string | null }) => JSON.stringify([c.audience, c.pick, c.hook ?? ""]);
-/** Имя листа для сравнения — как в скрипте (`novaSheetKey_`): регистр и лишние пробелы не важны. */
-const sheetKey = (name: string) => name.replace(/[\s  ]+/g, " ").trim().toLowerCase();
 
 /**
  * Подключение Google-таблицы ОС (только Owner): секрет → текст скрипта →
@@ -211,10 +209,8 @@ export function OsSheetSetupDialog({
   // Что скрипт возьмёт сам: оформление, апсейлы и остатки месяца.
   const month = Number(currentMonthKey().slice(5));
   const autoPick = cfg ? autoMonthSheets(cfg.sheets, month) : [];
-  const has = (list: string[], name: string) => list.some((n) => sheetKey(n) === sheetKey(name));
-  const newest = cfg ? newestMonthSheets(cfg.sheets, month) : [];
   /** Выбраны листы прошлого месяца, а новые в таблице уже есть. */
-  const outdated = manual && pick.length > 0 && newest.length > 0 && !pick.some((n) => has(newest, n));
+  const missed = cfg && manual && pick.length > 0 ? missedMonthSheets(cfg.sheets, pick, month) : [];
 
   return (
     <Dialog open={open} onOpenChange={(next) => void close(next)}>
@@ -380,7 +376,7 @@ export function OsSheetSetupDialog({
                           >
                             <Checkbox checked={on} disabled={disabled} onCheckedChange={(v) => togglePick(name, v === true)} />
                             <span className="min-w-0 truncate">{name}</span>
-                            {cfg.sheets.length > 0 && !has(cfg.sheets, name) && (
+                            {cfg.sheets.length > 0 && !hasSheet(cfg.sheets, name) && (
                               <span className="shrink-0 text-xs text-destructive">нет в таблице</span>
                             )}
                             {on && pick.length > 1 && (
@@ -391,9 +387,9 @@ export function OsSheetSetupDialog({
                       })}
                     </div>
                   )}
-                  {outdated && (
+                  {missed.length > 0 && (
                     <Alert tone="warning" title="Выбраны листы не за этот месяц">
-                      В таблице уже есть {newest.map((n) => `«${n}»`).join(", ")} — сейчас они не передаются.
+                      В таблице уже есть {missed.map((n) => `«${n}»`).join(", ")} — сейчас они не передаются.
                     </Alert>
                   )}
                   <p className="text-xs text-muted-foreground">
@@ -502,8 +498,7 @@ function ConnectionStatus({ cfg, now, oldScript }: { cfg: OsSheetConfig; now: nu
       </Alert>
     );
   }
-  const inTable = (name: string) => cfg.sheets.some((s) => sheetKey(s) === sheetKey(name));
-  if (cfg.sheets.length > 0 && cfg.pick.length > 0 && !cfg.pick.some(inTable)) {
+  if (cfg.sheets.length > 0 && cfg.pick.length > 0 && !cfg.pick.some((name) => hasSheet(cfg.sheets, name))) {
     return (
       <Alert tone="warning" title="Выбранных листов нет в таблице">
         {cfg.pick.map((n) => `«${n}»`).join(", ")} — переименовали, удалили или опечатка. Отметьте нужные листы ниже и сохраните.
@@ -521,7 +516,8 @@ function ConnectionStatus({ cfg, now, oldScript }: { cfg: OsSheetConfig; now: nu
   if (oldScript) {
     return (
       <Alert tone="warning" title="В таблице стоит прежний скрипт">
-        Он работает, но передаёт лист по несколько минут и не переключает месяцы сам. Скопируйте новый и вставьте вместо старого.
+        Он читает лист по несколько минут и быстро тратит суточный лимит Google — тогда листы замирают до завтра. Месяцы сам не
+        переключает. Скопируйте новый и вставьте вместо старого.
       </Alert>
     );
   }

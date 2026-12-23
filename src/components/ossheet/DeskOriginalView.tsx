@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Copy, ExternalLink, FileSpreadsheet, Link2, Lock, UserRoundSearch, X } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { pageChipClass } from "@/components/common/PageHeader";
+import { MonthSheetsNotice } from "@/components/ossheet/MonthSheetsNotice";
 import { OsSheetGrid } from "@/components/ossheet/OsSheetGrid";
 import { OsSheetSetupDialog } from "@/components/ossheet/OsSheetSetupDialog";
 import { SheetNamesDialog } from "@/components/ossheet/SheetNamesDialog";
@@ -332,6 +333,9 @@ export function DeskOriginalView({
             </div>
           )}
         </div>
+      )}
+      {isOwner && (
+        <MonthSheetsNotice key={ws} workspaceId={ws} shown={all.map((t) => t.name)} setupOpen={setupOpen} onSetup={() => setSetupOpen(true)} />
       )}
       <div className="flex min-h-0 flex-1 flex-col items-stretch overflow-y-auto">{body}</div>
       {cellText && (

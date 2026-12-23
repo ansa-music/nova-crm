@@ -262,11 +262,83 @@ export interface CellPaint {
   color: string | null;
 }
 
+/** Фон ячейки без заливки: карточка «Строгой» (с запасом — чуть светлее настоящей) и «Живой». */
+const DARK_SURFACE = luminance("#1a1d29");
+const LIGHT_SURFACE = 1;
+/** Ниже этого контраста мелкий текст не прочесть (WCAG AA). */
+const READABLE = 4.5;
+
+const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+/** Тот же оттенок другой яркости: ближайшая к исходной, где контраст с фоном не ниже `want`. */
+function shiftTone(hex: string, surface: number, want: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l0 = (max + min) / 2;
+  const d = max - min;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l0 - 1));
+  const h = d === 0 ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  const at = (l: number): string => {
+    const a = s * Math.min(l, 1 - l);
+    const ch = (k: number) => {
+      const t = (k + h * 2) % 12;
+      return Math.round(255 * (l - a * Math.max(-1, Math.min(t - 3, 9 - t, 1))))
+        .toString(16)
+        .padStart(2, "0");
+    };
+    return `#${ch(0)}${ch(8)}${ch(4)}`;
+  };
+  // На тёмном фоне светлеем, на светлом темнеем: `far` читается всегда, `near` — нет.
+  let near = l0;
+  let far = surface < 0.5 ? 1 : 0;
+  for (let i = 0; i < 12; i++) {
+    const mid = (near + far) / 2;
+    if (contrast(luminance(at(mid)), surface) >= want) far = mid;
+    else near = mid;
+  }
+  return at(far);
+}
+
+/**
+ * Цвет текста таблицы на фоне Nova. В таблице он выбран под белый лист: тёмно-
+ * серый и тёмно-зелёный на тёмной теме пропадали, жёлтый — на светлой. Оттенок
+ * остаётся, меняется яркость. Серый на тёмной теме так же заметен, как был на
+ * белом листе. `light-dark()` следует за `color-scheme` темы.
+ */
+function themeTextColor(hex: string): string {
+  const lum = luminance(hex);
+  const n = parseInt(hex.slice(1), 16);
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const gray = Math.max(...ch) - Math.min(...ch) <= 24;
+  const onSheet = contrast(lum, 1);
+  const light = onSheet >= READABLE ? hex : shiftTone(hex, LIGHT_SURFACE, READABLE);
+  const dark =
+    gray && onSheet >= READABLE
+      ? shiftTone(hex, DARK_SURFACE, Math.min(onSheet, 12))
+      : contrast(lum, DARK_SURFACE) >= READABLE
+        ? hex
+        : shiftTone(hex, DARK_SURFACE, READABLE);
+  return light === dark ? hex : `light-dark(${light}, ${dark})`;
+}
+
+/**
+ * Старый браузер (iOS до 17.5) `light-dark()` не знает: там весь текст — цветом
+ * Nova. Отдать ему такое значение нельзя — ячейка осталась бы с прошлым цветом.
+ */
+const themed = typeof CSS === "undefined" || CSS.supports("color", "light-dark(#000, #fff)");
+
+/** Цветов в таблице десятки, а ячеек тысячи. */
+const textColors = new Map<string, string>();
+
 export function paintOf(style: SheetStyle): CellPaint {
   const bg = style.bg && luminance(style.bg) < 0.93 ? style.bg : null;
   if (!bg) {
-    // На фоне Nova оставляем только заметные цвета текста; чёрный и почти чёрный — цвет темы.
-    const color = style.color && luminance(style.color) > 0.02 && luminance(style.color) < 0.9 ? style.color : null;
+    // Чёрный, почти чёрный и белый — цвет текста темы.
+    if (!themed || !style.color || luminance(style.color) <= 0.02 || luminance(style.color) >= 0.9) return { background: null, color: null };
+    let color = textColors.get(style.color);
+    if (color === undefined) textColors.set(style.color, (color = themeTextColor(style.color)));
     return { background: null, color };
   }
   return { background: bg, color: style.color ?? "#000000" };
