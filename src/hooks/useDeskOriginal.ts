@@ -71,9 +71,11 @@ export function useDeskOriginalMode(opts: {
 
   const wanted = Boolean(enabled && ws && page && memory.on);
   const state = useDeskOriginal(uid, ws, page, enabled, wanted);
+  // Таблица ещё ничего не передала — людям показывать нечего; руководство видит, чего ждём.
+  const empty = state.pushedAt === null && !state.lead;
   const denied =
     state.status === "missing" ||
-    (state.status === "ready" && (!state.allowed || state.amountsHidden || ((state.off || !state.connected) && !canConnect)));
+    (state.status === "ready" && (!state.allowed || state.amountsHidden || ((state.off || !state.connected || empty) && !canConnect)));
   const known = state.status === "ready" && !denied;
 
   const change = useCallback(

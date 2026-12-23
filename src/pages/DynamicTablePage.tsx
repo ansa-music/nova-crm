@@ -2858,6 +2858,7 @@ export default function DynamicTablePage() {
           isOwnDesk={isOwnDesk}
           isLead={isLead}
           isOwner={permissions.actsAsOwner}
+          ownerInDisguise={permissions.realRole === "owner" && !permissions.actsAsOwner}
           amountsHidden={Boolean(activeWorkspace?.hideAmounts)}
           members={members}
         />

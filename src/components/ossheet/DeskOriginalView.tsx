@@ -18,11 +18,9 @@ import type { WorkspaceMember, WorkspacePage } from "@/types";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo } from "@/utils/date";
 import { fitForPhone, isUpsellSheet, personColumnTitle, pickOriginalTab, sheetRowsWord, type DeskOriginalState } from "@/utils/deskOriginal";
-import { OS_SHEET_IDLE } from "@/utils/osSheet";
+import { OS_SHEET_IDLE, osSheetAliveAt, osSheetLink, osSheetWaitText } from "@/utils/osSheet";
 import { personLabel } from "@/utils/peopleDesks";
 
-/** Скрипт таблицы выходит на связь раз в минуту; дольше 10 минут тишины — копия стареет. */
-const SILENT_MS = 10 * 60_000;
 /** Правок у «Оригинала» нет — сетке отдаём пустой снимок. */
 const NO_EDITS: OsSheetSnapshot = { state: OS_SHEET_IDLE, edits: [] };
 const noEdit = () => undefined;
@@ -52,6 +50,7 @@ export function DeskOriginalView({
   isOwnDesk,
   isLead,
   isOwner,
+  ownerInDisguise,
   amountsHidden,
   members,
 }: {
@@ -65,6 +64,8 @@ export function DeskOriginalView({
   isOwnDesk: boolean;
   isLead: boolean;
   isOwner: boolean;
+  /** Owner смотрит сайт под другой ролью — подключать таблицу ему надо из своей. */
+  ownerInDisguise: boolean;
   /** В компании включено «Скрыть суммы» — тогда «Оригинал» только у руководства. */
   amountsHidden: boolean;
   members: WorkspaceMember[];
@@ -102,7 +103,9 @@ export function DeskOriginalView({
           ? "«Оригинал» выключен — кнопку видите только вы"
           : amountsHidden
             ? "«Оригинал» включён — пока суммы скрыты, его видит только руководство"
-            : "«Оригинал» включён на всех столах"
+            : state.pushedAt === null
+              ? "«Оригинал» включён — кнопка появится, когда таблица передаст листы"
+              : "«Оригинал» включён на всех столах"
       );
     } catch (error) {
       toast.error(sheetNameErrorText(error, "Не получилось переключить. Проверьте связь и попробуйте ещё раз."));
@@ -149,15 +152,17 @@ export function DeskOriginalView({
       </div>
     );
   } else if (!tab) {
+    const wait = osSheetWaitText(state, isOwner, now);
     body = (
       <EmptyState
         bordered
         icon={<FileSpreadsheet />}
-        title="Ждём первую передачу из таблицы"
-        description="Листы появятся здесь сами."
+        title={wait.title}
+        description={ownerInDisguise ? `${wait.text} Вы сейчас смотрите под другой ролью — вернитесь в роль Owner, и здесь появится «Подключение».` : wait.text}
         action={
           isOwner ? (
             <Button variant="outline" onClick={() => setSetupOpen(true)}>
+              <Link2 className="h-4 w-4" />
               Подключение
             </Button>
           ) : undefined
@@ -223,7 +228,8 @@ export function DeskOriginalView({
     );
   }
 
-  const silent = state.connected && state.seenAt !== null && now - state.seenAt > SILENT_MS;
+  const link = osSheetLink(state, now);
+  const aliveAt = osSheetAliveAt(state);
   const seen = state.pushedAt;
 
   return (
@@ -245,7 +251,9 @@ export function DeskOriginalView({
               ? "Выключен: кнопки ни у кого нет, вид открыт только вам."
               : amountsHidden
                 ? "Включён, но в компании скрыты суммы — сейчас «Оригинал» видит только руководство."
-                : "Включён: каждый видит кнопку и свои заказы."}
+                : state.pushedAt === null
+                  ? "Включён: кнопка появится у всех, когда таблица передаст первые листы."
+                  : "Включён: каждый видит кнопку и свои заказы."}
           </p>
         </div>
       )}
@@ -275,13 +283,15 @@ export function DeskOriginalView({
             )}
             <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground" data-desk-original-status>
               <span
-                className={cn("inline-block h-2 w-2 shrink-0 rounded-full", silent || state.stale ? "bg-warning" : "bg-success")}
+                className={cn("inline-block h-2 w-2 shrink-0 rounded-full", link !== "ok" || state.stale ? "bg-warning" : "bg-success")}
                 aria-hidden
               />
               {state.stale ? (
                 <span>Нет связи — показываем то, что пришло раньше</span>
-              ) : silent && state.seenAt ? (
-                <span>Таблица не выходит на связь: {timeAgo(state.seenAt)}</span>
+              ) : link === "silent" && aliveAt ? (
+                <span>Таблица не выходит на связь: {timeAgo(aliveAt)}</span>
+              ) : link === "stuck" && state.seenAt ? (
+                <span>Листы не обновляются: последняя передача {timeAgo(state.seenAt)}</span>
               ) : seen ? (
                 <span title={formatDate(seen)}>Таблица менялась {timeAgo(Math.min(seen, now))}</span>
               ) : (

@@ -258,6 +258,14 @@ select tst.expect('очередь — другая Google-таблица не з
   tst.try('__anon_key__', format($q$select os_sheet_pull('WOS', %L, 'SheetBBBBBBBB2')$q$, tst.os_tok('t1'))), 'deny:42501');
 select tst.expect('очередь — все пять правок',
   tst.val('__anon_key__', format($q$select jsonb_array_length(os_sheet_pull('WOS', %L, 'SheetAAAAAAAA1')->'edits')::text$q$, tst.os_tok('t1'))), '5');
+-- Опрос — это pulled_at: передачу листов (seen_at) он не подменяет, иначе сайт не увидел бы, что листы встали (20261071).
+update public.os_sheet set seen_at = now() - interval '1 hour', pulled_at = null where workspace_id = 'WOS';
+select tst.try('__anon_key__', format($q$select os_sheet_pull('WOS', %L, 'SheetAAAAAAAA1')$q$, repeat('b', 64)));
+select tst.expect('чужой ключ «на связи» не ставит',
+  (select (coalesce(pulled_at, now() - interval '1 day') < now() - interval '59 minutes')::text from public.os_sheet where workspace_id = 'WOS'), 'true');
+select tst.run('__anon_key__', format($q$select os_sheet_pull('WOS', %L, 'SheetAAAAAAAA1')$q$, tst.os_tok('t1')));
+select tst.expect('опрос скрипта отмечает только себя',
+  (select (seen_at < now() - interval '59 minutes' and pulled_at > now() - interval '1 minute')::text from public.os_sheet where workspace_id = 'WOS'), 'true');
 select tst.expect('очередь — старые сначала, с ключом строки',
   tst.val('__anon_key__', format($q$select (e->>'id') || '|' || (e->>'r') || '|' || (e->>'c') || '|' || (e->>'v') || '|' || (e->'k')::text
     from (select os_sheet_pull('WOS', %L, 'SheetAAAAAAAA1')->'edits'->0 as e) q$q$, tst.os_tok('t1'))),
@@ -343,13 +351,71 @@ select tst.expect('убранный участник не читает', tst.try
 select tst.expect('убранный участник не правит',
   tst.try('OS2', $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","r":1,"c":0,"v":"x"}]')$q$), 'deny:42501');
 
+-- 20261071: правка помнит названия столбцов, опрос отдаёт версию копии.
+delete from public.os_sheet_edits where workspace_id = 'WOS' and status = 'pending';
+select tst.run('__anon_key__', tst.os_push(tst.os_tok('t1'), 'SheetBBBBBBBB2',
+  (select jsonb_set(jsonb_set(v, '{tabs,0,rows,0,2}', '"12 500"'), '{tabs,0,fx,0}', '[1]')::text from oss_p where k = 'p1')));
+insert into oss_tok values ('h1', tst.val('OS1',
+  $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","r":1,"c":0,"k":[[0,"Александра"],[1,"01.10.2026"],[2,"82"],["x","y"],7],"v":"Саша","o":""}]')->'ids'->>0$q$));
+insert into oss_tok values ('h2', tst.val('OS1',
+  $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","add":[[0,"Новый"],[2,"1"]]}]')->'ids'->>0$q$));
+insert into oss_tok values ('h3', tst.val('OS1',
+  $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","r":1,"c":1,"v":"02.10.2026","h":["Клиент","", "12 500 ₸",7,"ОП"]}]')->'ids'->>0$q$));
+insert into oss_tok values ('h4', tst.val('OS1',
+  $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","r":1,"c":1,"v":"03.10.2026","h":{"0":"Клиент"}}]')->'ids'->>0$q$));
+create or replace function tst.os_h(key text) returns text language sql as $$
+  select tst.val('__anon_key__', format(
+    $q$select coalesce(x->>'h', 'нет') from jsonb_array_elements(os_sheet_pull('WOS', %L, 'SheetBBBBBBBB2')->'edits') x where x->>'id' = %L$q$,
+    tst.os_tok('t1'), tst.os_tok(key)))
+$$;
+select tst.expect('шапку не прислали — она из копии; число и формула в ней — не название', tst.os_h('h1'), '["Имя", "", "", "Флаг"]');
+select tst.expect('новая строка помнит шапку', tst.os_h('h2'), '["Имя", "", "", "Флаг"]');
+select tst.expect('прислали — помним ту, что видел человек; числа — не название', tst.os_h('h3'), '["Клиент", "", "", "", "ОП"]');
+select tst.expect('прислали не список — шапка из копии', tst.os_h('h4'), '["Имя", "", "", "Флаг"]');
+select tst.expect('опрос отдаёт версию копии',
+  tst.val('__anon_key__', format($q$select os_sheet_pull('WOS', %L, 'SheetBBBBBBBB2')->>'ver'$q$, tst.os_tok('t1'))),
+  (select ver::text from public.os_sheet where workspace_id = 'WOS'));
+select tst.expect('названия столбцов снаружи не спросить',
+  tst.try('OS1', $q$select os_sheet_heads('WOS', 'Октябрь оформление', 1, null)$q$), 'deny:42501');
+-- Копия сдвинулась под рукой: номера с прежней шапкой сверяет скрипт, база держит только общие пределы.
+create or replace function tst.os_e(e text) returns text language sql as $$
+  select tst.try('OS1', format($q$select os_sheet_edit('WOS', %L)$q$, '[' || e || ']'))
+$$;
+select tst.expect('формула, шапку не прислали — отказ базы',
+  (tst.os_e('{"tab":"Октябрь оформление","r":1,"c":3,"v":"5"}') = 'ok')::text, 'false');
+select tst.expect('формула по новой копии, шапка прежняя — решает скрипт',
+  tst.os_e('{"tab":"Октябрь оформление","r":1,"c":3,"v":"5","h":["Имя","","","ОП"]}'), 'ok');
+select tst.expect('строк стало меньше — решает скрипт',
+  tst.os_e('{"tab":"Октябрь оформление","r":900,"c":0,"v":"5","h":["Имя","","","Флаг"]}'), 'ok');
+select tst.expect('строка за общим пределом — отказ',
+  (tst.os_e('{"tab":"Октябрь оформление","r":3000,"c":0,"v":"5","h":["Имя","","","Флаг"]}') = 'ok')::text, 'false');
+select tst.expect('столбец за общим пределом — отказ',
+  (tst.os_e('{"tab":"Октябрь оформление","r":1,"c":40,"v":"5","h":["Имя","","","ОП"]}') = 'ok')::text, 'false');
+select tst.expect('шапка та же — столбца нет, отказ',
+  (tst.os_e('{"tab":"Октябрь оформление","r":1,"c":4,"v":"5","h":["Имя","","","Флаг"]}') = 'ok')::text, 'false');
+select tst.expect('пустая шапка проверку не снимает',
+  (tst.os_e('{"tab":"Октябрь оформление","r":900,"c":0,"v":"5","h":[]}') = 'ok')::text, 'false');
+delete from public.os_sheet_edits where workspace_id = 'WOS' and status = 'pending';
+
+-- Каким кодом передаёт таблица.
+select tst.run('__anon_key__', tst.os_push(tst.os_tok('t1'), 'SheetBBBBBBBB2',
+  (select jsonb_set(v, '{v}', '2')::text from oss_p where k = 'p1')));
+select tst.expect('Owner видит, каким кодом передаёт таблица', tst.val('OO', $q$select os_sheet_config('WOS')->>'script'$q$), '2');
+
 -- Новый ключ: старый скрипт отключён.
+update public.os_sheet set seen_at = now() - interval '1 minute' where workspace_id = 'WOS';
 insert into oss_tok values ('t2', tst.val('OO', $q$select os_sheet_new_token('WOS')->>'token'$q$));
 select tst.expect('новый ключ — другой', (tst.os_tok('t2') <> tst.os_tok('t1'))::text, 'true');
 select tst.expect('старый ключ после нового — отказ',
   tst.try('__anon_key__', tst.os_push(tst.os_tok('t1'), 'SheetBBBBBBBB2', tst.os_p('p1'))), 'deny:42501');
 select tst.expect('новый ключ работает',
   tst.val('__anon_key__', tst.os_push(tst.os_tok('t2'), 'SheetBBBBBBBB2', tst.os_p('p1')) || $q$->>'ok'$q$), 'true');
+
+update public.os_sheet set token_at = now() - interval '2 minutes' where workspace_id = 'WOS';
+select tst.run('OO', $q$select os_sheet_new_token('WOS')$q$);
+select tst.expect('после нового ключа видно, что скрипт с ним ещё не выходил',
+  tst.val('OO', $q$select ((os_sheet_config('WOS')->>'tokenAt')::bigint > (extract(epoch from now() - interval '30 seconds') * 1000)::bigint)::text$q$), 'true');
+update oss_tok set v = (select token from public.os_sheet where workspace_id = 'WOS') where k = 't2';
 
 -- Отключение.
 insert into oss_tok values ('v9', tst.val('OS1', $q$select os_sheet_get('WOS')->>'ver'$q$));
@@ -367,7 +433,12 @@ select tst.expect('после отключения выбор листов и а
 
 -- Подключили снова: читатель со старой версией получает всё заново.
 insert into oss_tok values ('t3', tst.val('OO', $q$select os_sheet_new_token('WOS')->>'token'$q$));
+select tst.run('__anon_key__', tst.os_push(tst.os_tok('t3'), 'SheetBBBBBBBB2', '{"v":1,"sheets":["Октябрь оформление"],"tabs":[]}', '[]', true));
+select tst.expect('пустая передача — листов ещё не было',
+  tst.val('OO', $q$select coalesce(os_sheet_config('WOS')->>'pushedAt', 'нет') || ' ' || (os_sheet_config('WOS')->>'sheets')$q$), 'нет ["Октябрь оформление"]');
 select tst.run('__anon_key__', tst.os_push(tst.os_tok('t3'), 'SheetBBBBBBBB2', tst.os_p('p1'), '[]', true));
+select tst.expect('передача с листами — время есть',
+  tst.val('OO', $q$select (os_sheet_config('WOS')->>'pushedAt' is not null)::text$q$), 'true');
 select tst.expect('после переподключения версия выше прежней',
   (tst.val('OS1', $q$select os_sheet_get('WOS')->>'ver'$q$)::bigint > tst.os_tok('v9')::bigint)::text, 'true');
 select tst.expect('старая версия читателя — все строки и описание',

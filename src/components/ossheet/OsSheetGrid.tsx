@@ -9,10 +9,14 @@ import {
   buildOsSheetLayout,
   checkOsSheetValue,
   columnTitle,
+  followCell,
   isCheckedText,
   isEditableCell,
+  isCutText,
   isFormulaCell,
   osEditReasonText,
+  sheetClipboardCell,
+  splitSheetClipboard,
   styleOf,
   type OsSheetTab,
 } from "@/utils/osSheet";
@@ -29,6 +33,8 @@ interface Cell {
 
 interface Editing extends Cell {
   draft: string;
+  /** Что стояло в ячейке: не тронули — не пишем, иначе старое легло бы поверх чужой свежей правки. */
+  initial: string;
 }
 
 /**
@@ -162,6 +168,33 @@ export function OsSheetGrid({
     reveal(cell);
   };
 
+  // Лист обновился, а строки или столбцы сдвинулись: выделение и открытый редактор едут за своей
+  // ячейкой. Осталась бы рамка на старом месте — Delete и набранное попали бы в чужую строку.
+  const shownRef = useRef({ tab, valueAt });
+  useLayoutEffect(() => {
+    const { tab: before, valueAt: wasAt } = shownRef.current;
+    if (before === tab || before.meta.name !== name) return;
+    const at = sel && followCell(before, tab, sel, wasAt, valueAt);
+    if (sel && (at?.r !== sel.r || at.c !== sel.c)) setSel(at);
+    if (!editing) return;
+    const to = followCell(before, tab, editing, wasAt, valueAt);
+    if (to && editable(to.r, to.c)) {
+      if (to.r === editing.r && to.c === editing.c) return;
+      setEditing({ ...editing, ...to });
+      reveal(to);
+      return;
+    }
+    setEditing(null);
+    if (editing.draft !== editing.initial) {
+      toast.warning("Ячейка, где вы печатали, в таблице изменилась", { description: `Вы ввели: ${editing.draft}`, duration: 20_000 });
+    }
+    // Только на обновлении листа: выделение и редактор — те, что на экране в этот момент.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+  useLayoutEffect(() => {
+    shownRef.current = { tab, valueAt };
+  });
+
   const move = (from: Cell, dr: number, dc: number): Cell => {
     const ri = Math.min(layout.rows.length - 1, Math.max(0, (rowIndex.get(from.r) ?? 0) + dr));
     const ci = Math.min(layout.cols.length - 1, Math.max(0, (colIndex.get(from.c) ?? 0) + dc));
@@ -171,6 +204,9 @@ export function OsSheetGrid({
   const beginEdit = (cell: Cell, draft?: string) => {
     if (!editable(cell.r, cell.c)) {
       if (canEdit && isFormulaCell(tab, cell.r, cell.c)) toast.info("Это формула — она считается в таблице сама", { id: "os-sheet-formula" });
+      else if (canEdit && isCutText(valueAt(cell.r, cell.c))) {
+        toast.info("Текст длинный, в Nova он не целиком — правьте его в Google-таблице", { id: "os-sheet-long" });
+      }
       return;
     }
     const col = tab.meta.cols[cell.c];
@@ -179,7 +215,17 @@ export function OsSheetGrid({
       onEdit([{ ...cell, value: isCheckedText(valueAt(cell.r, cell.c)) ? "FALSE" : "TRUE" }]);
       return;
     }
-    setEditing({ ...cell, draft: draft ?? valueAt(cell.r, cell.c) });
+    const initial = valueAt(cell.r, cell.c);
+    openRef.current = true;
+    setEditing({ ...cell, draft: draft ?? initial, initial });
+  };
+
+  /** Фокус уходит с поля, пока оно ещё на экране, и его `blur` — это тоже «готово»: второй раз не принимаем. */
+  const openRef = useRef(false);
+  const closeEdit = () => {
+    openRef.current = false;
+    setEditing(null);
+    focusBox();
   };
 
   /** true — правка принята (редактор закрывается). */
@@ -195,13 +241,12 @@ export function OsSheetGrid({
   };
 
   const finishEdit = (next: "down" | "right" | "stay" | "cancel") => {
-    if (!editing) return;
+    if (!editing || !openRef.current) return;
     const cell = { r: editing.r, c: editing.c };
-    if (next !== "cancel" && !commit(cell, editing.draft)) return;
-    setEditing(null);
+    if (next !== "cancel" && editing.draft !== editing.initial && !commit(cell, editing.draft)) return;
+    closeEdit();
     if (next === "down") select(move(cell, 1, 0));
     else if (next === "right") select(move(cell, 0, 1));
-    focusBox();
   };
 
   const onBoxKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -218,7 +263,7 @@ export function OsSheetGrid({
     // Горячие клавиши — по e.code: на русской раскладке e.key у C — «с».
     if (mod && e.code === "KeyC") {
       e.preventDefault();
-      void navigator.clipboard?.writeText(valueAt(sel.r, sel.c)).catch(() => undefined);
+      void navigator.clipboard?.writeText(sheetClipboardCell(valueAt(sel.r, sel.c))).catch(() => undefined);
       return;
     }
     if (mod) return;
@@ -270,18 +315,17 @@ export function OsSheetGrid({
     const textData = e.clipboardData.getData("text/plain");
     if (!textData) return;
     e.preventDefault();
-    const lines = textData.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
+    const lines = splitSheetClipboard(textData);
     const out: CellEditInput[] = [];
     let skipped = 0;
-    const r0 = rowIndex.get(sel.r) ?? 0;
-    const c0 = colIndex.get(sel.c) ?? 0;
+    const r0 = rowIndex.get(sel.r);
+    const c0 = colIndex.get(sel.c);
+    if (r0 === undefined || c0 === undefined) return;
     lines.forEach((line, i) => {
       const r = layout.rows[r0 + i];
-      if (r === undefined) return;
-      line.split("\t").forEach((raw, j) => {
+      line.forEach((raw, j) => {
         const c = layout.cols[c0 + j]?.col;
-        if (c === undefined) return;
-        if (!editable(r, c)) {
+        if (r === undefined || c === undefined || !editable(r, c)) {
           skipped++;
           return;
         }
@@ -298,7 +342,7 @@ export function OsSheetGrid({
       return;
     }
     if (out.length) onEdit(out);
-    if (skipped) toast.warning(`Пропущено ячеек: ${skipped} — шапка, формулы или неподходящие значения`);
+    if (skipped) toast.warning(`Пропущено ячеек: ${skipped} — шапка, формулы, край листа или неподходящие значения`);
   };
 
   if (layout.rows.length === 0 || layout.cols.length === 0) {
@@ -338,6 +382,8 @@ export function OsSheetGrid({
                 if (isEditing) return;
                 e.preventDefault();
                 focusBox();
+                // Поле осталось в строке, которую пролистали: её на экране нет, и «готово» от него не придёт.
+                finishEdit("stay");
                 if (selected && !header && e.detail === 1 && col?.kind === "b") beginEdit({ r, c });
                 setSel({ r, c });
               }}
@@ -355,6 +401,8 @@ export function OsSheetGrid({
                 sticky && "sticky",
                 sticky && !paint.background && "bg-card",
                 !header && canEdit && !formula && "cursor-cell",
+                // Редактор длинного текста выходит за край ячейки.
+                isEditing && "overflow-visible",
                 pending && "text-muted-foreground"
               )}
               style={{
@@ -380,10 +428,7 @@ export function OsSheetGrid({
                   onDraft={(draft) => setEditing((prev) => (prev ? { ...prev, draft } : prev))}
                   onPick={(value) => {
                     // Выбор из списка — сразу правка.
-                    if (commit({ r, c }, value)) {
-                      setEditing(null);
-                      focusBox();
-                    }
+                    if (commit({ r, c }, value)) closeEdit();
                   }}
                   onFinish={finishEdit}
                 />
@@ -460,6 +505,10 @@ export function OsSheetGrid({
   );
 }
 
+/** Раскрытый редактор текста: ширина и предел высоты, дальше — прокрутка. */
+const EDITOR_WIDE = 288;
+const EDITOR_MAX_H = 168;
+
 function CellEditor({
   editing,
   kind,
@@ -479,19 +528,43 @@ function CellEditor({
   onPick: (value: string) => void;
   onFinish: (next: "down" | "right" | "stay" | "cancel") => void;
 }) {
-  const ref = useRef<HTMLInputElement & HTMLSelectElement>(null);
+  const ref = useRef<HTMLInputElement & HTMLSelectElement & HTMLTextAreaElement>(null);
   useEffect(() => {
-    const el = ref.current;
+    const el: HTMLElement | null = ref.current;
     if (!el) return;
     el.focus();
-    if (el instanceof HTMLInputElement) {
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
       const end = el.value.length;
       el.setSelectionRange(end, end);
     }
   }, []);
 
+  // Текст не влез в ячейку — поле раскрывается поверх соседних, чтобы он был виден целиком.
+  useLayoutEffect(() => {
+    const el: HTMLElement | null = ref.current;
+    const cell = el?.parentElement;
+    if (!(el instanceof HTMLTextAreaElement) || !cell) return;
+    el.style.height = "0";
+    if (el.scrollHeight > cell.clientHeight) el.style.width = `${Math.max(cell.clientWidth, EDITOR_WIDE)}px`;
+    el.style.height = `${Math.min(EDITOR_MAX_H, Math.max(cell.clientHeight, el.scrollHeight))}px`;
+    // У нижнего и правого края листа — вверх и влево.
+    const grid = el.closest<HTMLElement>("[data-os-sheet-table]");
+    if (!grid) return;
+    const edge = grid.getBoundingClientRect();
+    const at = cell.getBoundingClientRect();
+    const up = at.top + el.offsetHeight > edge.top + grid.clientHeight && at.bottom - el.offsetHeight >= edge.top;
+    const back = at.left + el.offsetWidth > edge.left + grid.clientWidth && at.right - el.offsetWidth >= edge.left;
+    el.style.top = `${up ? cell.clientHeight - el.offsetHeight : 0}px`;
+    el.style.left = `${back ? cell.clientWidth - el.offsetWidth : 0}px`;
+  }, [editing.draft]);
+
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && e.altKey && e.currentTarget instanceof HTMLTextAreaElement) {
+      e.preventDefault();
+      const el = e.currentTarget;
+      el.setRangeText("\n", el.selectionStart, el.selectionEnd, "end");
+      onDraft(el.value);
+    } else if (e.key === "Enter") {
       e.preventDefault();
       onFinish("down");
     } else if (e.key === "Tab") {
@@ -530,6 +603,21 @@ function CellEditor({
           </option>
         ))}
       </select>
+    );
+  }
+
+  // Однострочное поле выбросило бы переносы строк, и текст склеился бы.
+  if (kind === "t" || editing.initial.includes("\n")) {
+    return (
+      <textarea
+        ref={ref}
+        className={cn(box, "resize-none py-1 leading-5")}
+        value={editing.draft}
+        onChange={(e) => onDraft(e.target.value)}
+        onKeyDown={onKeyDown}
+        onBlur={() => onFinish("stay")}
+        aria-label="Новое значение"
+      />
     );
   }
 

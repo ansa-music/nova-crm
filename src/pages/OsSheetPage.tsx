@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ExternalLink, FileSpreadsheet, Link2, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -16,24 +16,21 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import {
   dismissOsSheetEdit,
   editOsSheetCells,
-  effectiveValue,
   osSheetErrorText,
   refreshOsSheet,
   retryOsSheetEdit,
   useOsSheet,
+  wireTitle,
   type CellEditInput,
   type LocalEdit,
-  type OsSheetSnapshot,
 } from "@/services/osSheetService";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo } from "@/utils/date";
 import { myDisplayName } from "@/utils/displayName";
-import { columnTitle, osEditReasonText, type OsSheetTab } from "@/utils/osSheet";
+import { formatCount, formatNumber } from "@/utils/format";
+import { osEditReasonText, osSheetAliveAt, osSheetLink, osSheetWaitText, type OsSheetTab } from "@/utils/osSheet";
 import { hasFullAccess } from "@/utils/permissions";
-import { pushUndoCommand } from "@/utils/undoStore";
-
-/** Скрипт выходит на связь раз в минуту; дольше 10 минут тишины — правки не доходят. */
-const SILENT_MS = 10 * 60_000;
+import { dropUndoCommand, pushUndoCommand } from "@/utils/undoStore";
 
 function tabMemoryKey(ws: string) {
   return `nova:os-sheet-tab:${ws}`;
@@ -93,8 +90,6 @@ export default function OsSheetPage() {
   const tabs = state.data?.tabs ?? [];
   const tab: OsSheetTab | null = tabs.find((t) => t.meta.name === picked) ?? tabs[0] ?? null;
   const myName = useMemo(() => myDisplayName(profile, members), [profile, members]);
-  const snapRef = useRef(snap);
-  snapRef.current = snap;
   const failed = snap.edits.filter((e) => e.status === "failed");
   const waiting = snap.edits.filter((e) => e.status !== "failed").length;
 
@@ -110,17 +105,18 @@ export default function OsSheetPage() {
 
   const onEdit = (target: OsSheetTab, cells: CellEditInput[]) => {
     if (!ws) return;
-    const before = cells.map((cell) => ({ ...cell, value: effectiveValue(snap, target, cell.r, cell.c) }));
-    const run = (list: CellEditInput[]) => {
-      // Лист берём свежий: строки могли обновиться, пока правка ждала.
-      const fresh = currentTab(target.meta.name, snapRef.current) ?? target;
-      return editOsSheetCells(ws, fresh, list).catch((e) => {
-        toast.error(osSheetErrorText(e));
-      });
+    const steps = editOsSheetCells(ws, target, cells);
+    if (!steps) return;
+    // Ошибку отдаём стеку: он скажет о ней и оставит команду на месте.
+    const fail = (e: unknown): never => {
+      throw new Error(osSheetErrorText(e));
     };
-    void editOsSheetCells(ws, target, cells)
-      .then(() => pushUndoCommand({ undo: () => run(before), redo: () => run(cells) }))
-      .catch((e) => toast.error(osSheetErrorText(e)));
+    const command = { undo: () => steps.undo().catch(fail), redo: () => steps.redo().catch(fail) };
+    pushUndoCommand(command);
+    steps.sent.catch((e) => {
+      dropUndoCommand(command);
+      toast.error(osSheetErrorText(e));
+    });
   };
 
   const header = (
@@ -218,12 +214,13 @@ export default function OsSheetPage() {
       />
     );
   } else if (!tab) {
+    const wait = osSheetWaitText(state, isOwner, now);
     body = (
       <EmptyState
         bordered
         icon={<FileSpreadsheet />}
-        title="Ждём первую передачу из таблицы"
-        description={isOwner ? "Вставьте скрипт в таблицу и запустите novaSetup — листы появятся здесь сами." : "Owner подключает таблицу — листы появятся здесь сами."}
+        title={wait.title}
+        description={wait.text}
         action={
           isOwner ? (
             <Button variant="outline" onClick={() => setSetupOpen(true)}>
@@ -234,7 +231,8 @@ export default function OsSheetPage() {
       />
     );
   } else {
-    const silent = state.seenAt !== null && now - state.seenAt > SILENT_MS;
+    const link = osSheetLink(state, now);
+    const aliveAt = osSheetAliveAt(state);
     body = (
       <div className="flex min-w-0 flex-col gap-3" data-os-sheet>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -258,7 +256,7 @@ export default function OsSheetPage() {
             </div>
           )}
           <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground" data-os-sheet-updated>
-            <span className={cn("inline-block h-2 w-2 shrink-0 rounded-full", silent ? "bg-warning" : "bg-success")} aria-hidden />
+            <span className={cn("inline-block h-2 w-2 shrink-0 rounded-full", link === "ok" ? "bg-success" : "bg-warning")} aria-hidden />
             {state.pushedAt ? (
               <span title={formatDate(state.pushedAt)}>
                 Обновлено {formatDate(state.pushedAt, "d MMM, HH:mm")} · {timeAgo(Math.min(state.pushedAt, now))}
@@ -276,20 +274,35 @@ export default function OsSheetPage() {
           </div>
         </div>
 
-        {silent && state.seenAt && (
-          <Alert tone="warning" title={`Скрипт таблицы последний раз выходил на связь ${timeAgo(state.seenAt)}`}>
+        {link === "stuck" && state.seenAt && (
+          <Alert tone="warning" title={`Листы не обновляются: последняя передача ${timeAgo(state.seenAt)}`}>
+            {isOwner
+              ? "Скрипт на связи, но передать листы не может. Причина видна в таблице: Расширения → Apps Script → «Выполнения». Только что заменили код — подождите 2–3 минуты."
+              : "Скрипт на связи, но передать листы не может. Owner проверит — и здесь снова будут свежие данные."}
+          </Alert>
+        )}
+
+        {link === "silent" && aliveAt && (
+          <Alert tone="warning" title={`Скрипт таблицы последний раз выходил на связь ${timeAgo(aliveAt)}`}>
             {state.canEdit ? "Правки из Nova ждут его в очереди и лягут в таблицу, когда он вернётся. " : ""}
             {isOwner
-              ? "Откройте таблицу → Расширения → Apps Script → «Триггеры» и проверьте, что они на месте, или запустите novaSetup ещё раз."
+              ? "Откройте таблицу → Расширения → Apps Script → «Триггеры» и проверьте, что они на месте, или запустите novaSetup ещё раз. Меняли ключ — замените код скрипта на новый из «Подключения»."
               : "Owner уже может проверить подключение."}
           </Alert>
         )}
 
-        {failed.length > 0 && <FailedEdits ws={ws} edits={failed} snap={snap} />}
+        {tab.meta.more > 0 && (
+          <Alert tone="info">
+            Из листа пришло {formatCount(tab.meta.n, ["строка", "строки", "строк"])}, ещё {formatNumber(tab.meta.more)} — только в самой
+            Google-таблице.
+          </Alert>
+        )}
+
+        {failed.length > 0 && <FailedEdits ws={ws} edits={failed} />}
 
         <OsSheetGrid key={tab.meta.name} tab={tab} snap={snap} canEdit={state.canEdit} onEdit={(cells) => onEdit(tab, cells)} />
 
-        <PendingRows edits={snap.edits.filter((e) => e.add && e.status !== "failed" && e.tab === tab.meta.name)} tab={tab} />
+        <PendingEdits edits={snap.edits.filter((e) => e.r === null && e.status !== "failed" && e.tab === tab.meta.name)} />
       </div>
     );
   }
@@ -307,29 +320,22 @@ export default function OsSheetPage() {
   );
 }
 
-/** Лист из последнего снимка — для отмены правки (Ctrl+Z), которая сработает позже. */
-function currentTab(name: string, snap: OsSheetSnapshot | null): OsSheetTab | null {
-  return snap?.state.data?.tabs.find((t) => t.meta.name === name) ?? null;
+function describeEdit({ wire, r }: LocalEdit): string {
+  if ("add" in wire) return `Новая строка «${wire.add[0][1]}»`;
+  // Лист сдвинулся — номер строки уже чужой: называем клиента из неё.
+  const who = wire.k.find(([, v]) => v.trim())?.[1];
+  const row = r === null && who ? `«${who}»` : `строка ${wire.r + 1}`;
+  return `${wireTitle(wire, wire.c)}, ${row}: «${wire.v || "пусто"}»`;
 }
 
-function describeEdit(edit: LocalEdit, snap: OsSheetSnapshot): string {
-  const tab = snap.state.data?.tabs.find((t) => t.meta.name === edit.tab);
-  if (edit.add) {
-    const first = edit.add.find(([, v]) => v.trim())?.[1] ?? "";
-    return `Новая строка${first ? ` «${first}»` : ""}`;
-  }
-  const col = tab && edit.c !== null ? columnTitle(tab, edit.c) : "Ячейка";
-  return `${col}, строка ${(edit.r ?? 0) + 1}: «${edit.value || "пусто"}»`;
-}
-
-function FailedEdits({ ws, edits, snap }: { ws: string; edits: LocalEdit[]; snap: OsSheetSnapshot }) {
+function FailedEdits({ ws, edits }: { ws: string; edits: LocalEdit[] }) {
   return (
     <Alert tone="error" title={`Не легло в таблицу: ${edits.length}`} data-os-sheet-failed>
       <ul className="mt-1 flex flex-col gap-1">
         {edits.slice(0, 8).map((e) => (
           <li key={e.key} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
             <span className="min-w-0">
-              {describeEdit(e, snap)} — {osEditReasonText(e.reason)}
+              {describeEdit(e)} — {osEditReasonText(e.reason)}
             </span>
             <span className="ml-auto flex items-center gap-1">
               <Button
@@ -352,8 +358,8 @@ function FailedEdits({ ws, edits, snap }: { ws: string; edits: LocalEdit[]; snap
   );
 }
 
-/** Новые строки, которые ещё едут в таблицу. */
-function PendingRows({ edits, tab }: { edits: LocalEdit[]; tab: OsSheetTab }) {
+/** Что ещё едет в таблицу, а в сетке показать негде: новые строки и правки, чья строка успела сдвинуться. */
+function PendingEdits({ edits }: { edits: LocalEdit[] }) {
   if (edits.length === 0) return null;
   return (
     <div className="flex flex-col gap-1.5 rounded-xl border border-dashed border-primary/40 bg-primary/5 px-3 py-2 text-sm" data-os-sheet-pending-rows>
@@ -361,11 +367,12 @@ function PendingRows({ edits, tab }: { edits: LocalEdit[]; tab: OsSheetTab }) {
         <p key={e.key} className="flex min-w-0 items-center gap-2 text-muted-foreground">
           <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary" aria-hidden />
           <span className="truncate">
-            Новая строка отправляется в таблицу:{" "}
-            {(e.add ?? [])
-              .slice(0, 4)
-              .map(([c, v]) => `${columnTitle(tab, c)} — ${v}`)
-              .join(" · ")}
+            {"add" in e.wire
+              ? `Новая строка отправляется в таблицу: ${e.wire.add
+                  .slice(0, 4)
+                  .map(([c, v]) => `${wireTitle(e.wire, c)} — ${v}`)
+                  .join(" · ")}`
+              : `Отправляется в таблицу: ${describeEdit(e)}`}
           </span>
         </p>
       ))}

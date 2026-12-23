@@ -42,6 +42,7 @@ export interface DeskOriginalState {
   source: string | null;
   pushedAt: number | null;
   seenAt: number | null;
+  pulledAt: number | null;
   stamp: string | null;
   /** null — листы ещё не читали (известно только, есть ли что показать). */
   tabs: DeskOriginalTab[] | null;
@@ -63,6 +64,7 @@ export const DESK_ORIGINAL_IDLE: DeskOriginalState = {
   source: null,
   pushedAt: null,
   seenAt: null,
+  pulledAt: null,
   stamp: null,
   tabs: null,
   checkedAt: 0,
@@ -151,6 +153,7 @@ export function applyDeskOriginal(prev: DeskOriginalState, raw: unknown, now = D
   next.source = typeof o.source === "string" && /^[A-Za-z0-9_-]{10,100}$/.test(o.source) ? o.source : null;
   next.pushedAt = millis(o.pushedAt);
   next.seenAt = millis(o.seenAt);
+  next.pulledAt = millis(o.pulledAt);
   const samePerson = prev.person === next.person && prev.kind === next.kind;
   if (Array.isArray(o.tabs)) {
     next.stamp = str(o.stamp);
@@ -243,18 +246,41 @@ export function sheetRowsWord(name: string, n: number): string {
 }
 
 /**
- * Листы одного месяца из всех листов таблицы: оформление, апсейлы, остатки
- * («Декабрь оформление», «Апсейлы ОС Декабрь», «Остатки заказов до Декабря») —
- * чтобы Owner взял их одним нажатием и не забыл апсейлы. `month` — 1…12.
+ * Листы одного месяца из всех листов таблицы, по видам: оформление, апсейлы,
+ * остатки («Декабрь оформление», «Апсейлы ОС Декабрь», «Остатки заказов до
+ * Декабря»). `month` — 0…11.
  */
-export function monthSheets(sheets: string[], month: number): string[] {
+function monthSheets(sheets: string[], month: number): string[][] {
   const rank = (name: string) => {
     if (/оформлен/i.test(name)) return 0;
     if (isUpsellSheet(name)) return 1;
     return /остат/i.test(name) ? 2 : 3;
   };
-  return sheets
-    .filter((name) => monthOf(name) === month - 1 && rank(name) < 3)
-    .sort((a, b) => rank(a) - rank(b))
-    .slice(0, OS_SHEET_MAX_TABS);
+  return [0, 1, 2].map((kind) => sheets.filter((name) => MONTHS[month].test(name.toLowerCase()) && rank(name) === kind));
+}
+
+/**
+ * Какие листы скрипт возьмёт сам, когда ничего не выбрано: этого месяца, а
+ * если их ещё не завели — последнего, что есть. Завели не все — недостающий
+ * вид берётся из прошлого месяца. Правило то же, что в скрипте
+ * (`novaMonthSheets_`), здесь — чтобы показать Owner, что он получит.
+ * `month` — 1…12.
+ */
+export function autoMonthSheets(sheets: string[], month: number): string[] {
+  for (let back = 0; back < 12; back++) {
+    const found = monthSheets(sheets, (month - 1 - back + 12) % 12);
+    if (found.every((list) => list.length === 0)) continue;
+    const before = monthSheets(sheets, (month - 2 - back + 24) % 12);
+    return found.flatMap((own, kind) => (own.length > 0 ? own : before[kind])).slice(0, OS_SHEET_MAX_TABS);
+  }
+  return [];
+}
+
+/** Листы самого нового месяца, без добора из прошлого: ни один не выбран — выбор устарел. `month` — 1…12. */
+export function newestMonthSheets(sheets: string[], month: number): string[] {
+  for (let back = 0; back < 12; back++) {
+    const found = monthSheets(sheets, (month - 1 - back + 12) % 12).flat();
+    if (found.length > 0) return found;
+  }
+  return [];
 }

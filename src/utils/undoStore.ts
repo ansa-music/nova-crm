@@ -66,6 +66,13 @@ export function pushUndoCommand(cmd: UndoCommand) {
   emit();
 }
 
+/** Действие не состоялось — отменять нечего. */
+export function dropUndoCommand(cmd: UndoCommand) {
+  const i = undoStack.indexOf(cmd);
+  if (i >= 0) undoStack.splice(i, 1);
+  emit();
+}
+
 export async function undo() {
   const cmd = undoStack.pop();
   if (!cmd) {

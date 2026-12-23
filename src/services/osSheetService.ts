@@ -6,6 +6,10 @@ import { listenTopic, ringTopic } from "@/services/sb/topicDoorbell";
 import {
   OS_SHEET_IDLE as IDLE,
   applyOsSheetResponse,
+  columnLetter,
+  headNames,
+  normalizeForKey,
+  osSheetHeads,
   rowAt,
   rowKeyOf,
   type OsSheetState,
@@ -44,22 +48,46 @@ export const osSheetTopic = (ws: string) => `nova:${ws}:ossheet`;
 
 export type LocalEditStatus = "sending" | "queued" | "failed";
 
+/**
+ * Правка, как она уходит в базу: место, ключ строки и шапка листа — какими их видел человек. «Повторить»
+ * и Ctrl+Z шлют её же, а не номера на обновлённой копии: таблица могла сдвинуться, и под старым номером
+ * уже чужая строка. Где эта ячейка сейчас, находит скрипт — или отказывает.
+ */
+export interface CellWire {
+  tab: string;
+  r: number;
+  c: number;
+  v: string;
+  o: string;
+  k: Array<[number, string]>;
+  h: string[];
+}
+
+export interface RowWire {
+  tab: string;
+  /** Новая строка: [[столбец, значение], …]. */
+  add: Array<[number, string]>;
+  h: string[];
+}
+
+/** Подпись столбца — какой её видел человек. */
+export function wireTitle(wire: CellWire | RowWire, c: number): string {
+  return wire.h[c]?.trim() || columnLetter(c);
+}
+
 /** Своя правка, ответа на которую ещё нет (или отказ, который человек ещё не убрал). */
 export interface LocalEdit {
   key: string;
   /** Номер в очереди базы (после отправки). */
   id: number | null;
   tab: string;
-  /** Ячейка; у новой строки — null. */
+  wire: CellWire | RowWire;
+  /** Где показать в сетке; null — новая строка или ячейка с тех пор сдвинулась. */
   r: number | null;
   c: number | null;
   value: string;
-  old: string;
-  /** Новая строка: [[столбец, значение], …]. */
-  add: Array<[number, string]> | null;
   status: LocalEditStatus;
   reason: string | null;
-  at: number;
 }
 
 export interface OsSheetSnapshot {
@@ -77,6 +105,8 @@ interface Entry {
   timer: ReturnType<typeof setInterval> | null;
   fastTimer: ReturnType<typeof setTimeout> | null;
   hookTimer: ReturnType<typeof setTimeout> | null;
+  /** Последняя отправка: следующая ждёт её, иначе старое значение легло бы в очередь позже нового. */
+  sent: Promise<unknown>;
 }
 
 const EMPTY_SNAP: OsSheetSnapshot = { state: IDLE, edits: [] };
@@ -87,7 +117,7 @@ let editSeq = 0;
 function entryOf(ws: string): Entry {
   let entry = entries.get(ws);
   if (!entry) {
-    entry = { snap: EMPTY_SNAP, inflight: null, again: false, users: 0, live: 0, stopRing: null, timer: null, fastTimer: null, hookTimer: null };
+    entry = { snap: EMPTY_SNAP, inflight: null, again: false, users: 0, live: 0, stopRing: null, timer: null, fastTimer: null, hookTimer: null, sent: Promise.resolve() };
     entries.set(ws, entry);
   }
   return entry;
@@ -161,7 +191,7 @@ async function load(ws: string, opts: { full?: boolean } = {}): Promise<void> {
       });
       // Отключили таблицу — ждать нечего.
       const settled = res.state.connected ? edits : edits.filter((e) => e.status === "failed");
-      setSnap(ws, { state: res.state, edits: settled });
+      setSnap(ws, { state: res.state, edits: placeEdits(res.state, settled) });
     } catch (error) {
       console.warn("[os-sheet] read failed", error);
       if (!entry.snap.state.data) setSnap(ws, { state: { ...IDLE, status: "error", checkedAt: Date.now() } });
@@ -284,12 +314,62 @@ export class OsSheetEditError extends Error {
   }
 }
 
-async function send(ws: string, local: LocalEdit[], payload: unknown[]): Promise<void> {
+/**
+ * Где показать свои правки: шапка и ключ строки те же, что видел человек, — на своём месте; лист
+ * сдвинулся — нигде, иначе значение (или красная рамка отказа) стояло бы у чужой строки.
+ */
+function placeEdits(state: OsSheetState, edits: LocalEdit[]): LocalEdit[] {
+  const heads = new Map<OsSheetTab, string>();
+  const sign = (list: string[]) => JSON.stringify(headNames(list));
+  const headsOf = (tab: OsSheetTab) => {
+    const known = heads.get(tab) ?? sign(osSheetHeads(tab));
+    heads.set(tab, known);
+    return known;
+  };
+  const out: LocalEdit[] = [];
+  for (const e of edits) {
+    const w = e.wire;
+    if ("add" in w) {
+      out.push(e);
+      continue;
+    }
+    const tab = state.data?.tabs.find((t) => t.meta.name === w.tab);
+    const stands =
+      tab !== undefined &&
+      w.r < tab.meta.n &&
+      sign(w.h) === headsOf(tab) &&
+      keyToCheck(w).every(([c, v]) => normalizeForKey(effectiveValue({ state, edits: out }, tab, w.r, c)) === normalizeForKey(v));
+    const r = stands ? w.r : null;
+    out.push(e.r === r ? e : { ...e, r, c: stands ? w.c : null });
+  }
+  return out;
+}
+
+/** Как в скрипте: правимый столбец сверяем, только если без него ключ пуст. */
+function keyToCheck(w: CellWire): CellWire["k"] {
+  const others = w.k.filter(([c]) => c !== w.c);
+  return others.some(([, v]) => normalizeForKey(v) !== "") ? others : w.k;
+}
+
+async function send(ws: string, wires: Array<CellWire | RowWire>): Promise<void> {
   const entry = entryOf(ws);
-  setSnap(ws, { edits: [...entry.snap.edits, ...local] });
+  const local = wires.map((wire): LocalEdit => ({
+    key: `e${++editSeq}`,
+    id: null,
+    tab: wire.tab,
+    wire,
+    r: null,
+    c: null,
+    value: "add" in wire ? "" : wire.v,
+    status: "sending",
+    reason: null,
+  }));
+  setSnap(ws, { edits: placeEdits(entry.snap.state, [...entry.snap.edits, ...local]) });
   const keys = new Set(local.map((e) => e.key));
   try {
-    const { data, error } = await supabaseRows.rpc("os_sheet_edit", { p_workspace: ws, p_edits: payload });
+    const call = entry.sent.then(() => supabaseRows.rpc("os_sheet_edit", { p_workspace: ws, p_edits: wires }));
+    entry.sent = call.catch(() => undefined);
+    const { data, error } = await call;
     if (error) throw error;
     const o = (typeof data === "string" ? JSON.parse(data) : data) as { ids?: unknown; hook?: unknown } | null;
     const ids = Array.isArray(o?.ids) ? o.ids.map(Number) : [];
@@ -306,60 +386,55 @@ async function send(ws: string, local: LocalEdit[], payload: unknown[]): Promise
   }
 }
 
-/** Правки ячеек одного листа (одна или пачка — вставка). */
-export async function editOsSheetCells(ws: string, tab: OsSheetTab, cells: CellEditInput[]): Promise<void> {
-  if (cells.length === 0) return;
-  const snap = entryOf(ws).snap;
-  const at = Date.now();
+function cellWires(tab: OsSheetTab, cells: CellEditInput[], current: (r: number, c: number) => string): CellWire[] {
   // Ключ строки — как его видит человек сейчас (со своими ждущими правками и
   // с правками этой же пачки выше по списку): скрипт применяет правки по
   // порядку, так что ключ сойдётся и после смены имени в той же вставке.
   const batch = new Map<string, string>();
-  const valueAt = (r: number, c: number) => batch.get(`${r}:${c}`) ?? effectiveValue(snap, tab, r, c);
-  const local: LocalEdit[] = [];
-  const payload: unknown[] = [];
-  for (const cell of cells.slice(0, 200)) {
-    const old = valueAt(cell.r, cell.c);
-    if (old === cell.value) continue;
-    const key = rowKeyOf(tab, cell.r, valueAt, cell.c);
-    batch.set(`${cell.r}:${cell.c}`, cell.value);
-    local.push({
-      key: `e${++editSeq}`,
-      id: null,
-      tab: tab.meta.name,
-      r: cell.r,
-      c: cell.c,
-      value: cell.value,
-      old,
-      add: null,
-      status: "sending",
-      reason: null,
-      at,
-    });
-    payload.push({ tab: tab.meta.name, r: cell.r, c: cell.c, v: cell.value, o: old, k: key });
+  const valueAt = (r: number, c: number) => batch.get(`${r}:${c}`) ?? current(r, c);
+  const h = osSheetHeads(tab);
+  const wires: CellWire[] = [];
+  for (const { r, c, value } of cells) {
+    const old = valueAt(r, c);
+    if (old === value) continue;
+    wires.push({ tab: tab.meta.name, r, c, v: value, o: old, k: rowKeyOf(tab, r, valueAt, c), h });
+    batch.set(`${r}:${c}`, value);
   }
-  if (payload.length === 0) return;
-  await send(ws, local, payload);
+  return wires;
+}
+
+/** Отмена и возврат своей правки; ошибку отдают экрану. */
+export interface EditSteps {
+  /** Правка легла в очередь базы; отказ — ошибка. */
+  sent: Promise<void>;
+  undo: () => Promise<void>;
+  redo: () => Promise<void>;
+}
+
+/** Правки ячеек одного листа (одна или пачка — вставка). null — менять нечего. */
+export function editOsSheetCells(ws: string, tab: OsSheetTab, cells: CellEditInput[]): EditSteps | null {
+  const snap = entryOf(ws).snap;
+  const before = (r: number, c: number) => effectiveValue(snap, tab, r, c);
+  const wires = cellWires(tab, cells.slice(0, 200), before);
+  if (wires.length === 0) return null;
+  const after = new Map(wires.map((w) => [`${w.r}:${w.c}`, w.v]));
+  // Обратно — с конца: ключ каждой строки складывается так же, как менялся.
+  const back = cellWires(
+    tab,
+    [...wires].reverse().map((w) => ({ r: w.r, c: w.c, value: w.o })),
+    (r, c) => after.get(`${r}:${c}`) ?? before(r, c)
+  );
+  const sent = send(ws, wires);
+  const ok = sent.then(() => true, () => false);
+  // Не ушла — и отменять нечего.
+  return { sent, undo: async () => void ((await ok) && (await send(ws, back))), redo: () => send(ws, wires) };
 }
 
 /** Новая строка в конец листа. */
 export async function addOsSheetRow(ws: string, tab: OsSheetTab, cells: Array<[number, string]>): Promise<void> {
-  const filled = cells.filter(([, v]) => v.trim() !== "");
-  if (filled.length === 0) throw new OsSheetEditError("empty");
-  const local: LocalEdit = {
-    key: `e${++editSeq}`,
-    id: null,
-    tab: tab.meta.name,
-    r: null,
-    c: null,
-    value: "",
-    old: "",
-    add: filled,
-    status: "sending",
-    reason: null,
-    at: Date.now(),
-  };
-  await send(ws, [local], [{ tab: tab.meta.name, add: filled }]);
+  const add = cells.filter(([, v]) => v.trim() !== "");
+  if (add.length === 0) throw new OsSheetEditError("empty");
+  await send(ws, [{ tab: tab.meta.name, add, h: osSheetHeads(tab) }]);
 }
 
 /** Убрать отказ из списка «Не применилось». */
@@ -367,15 +442,17 @@ export function dismissOsSheetEdit(ws: string, key: string) {
   setSnap(ws, { edits: entryOf(ws).snap.edits.filter((e) => e.key !== key) });
 }
 
-/** Повторить отказ: та же правка заново (ключ строки — по нынешней копии). */
+/** Повторить отказ: та же правка в ту же строку. Не ушла — остаётся в списке. */
 export async function retryOsSheetEdit(ws: string, key: string): Promise<void> {
-  const entry = entryOf(ws);
-  const edit = entry.snap.edits.find((e) => e.key === key);
-  const tab = entry.snap.state.data?.tabs.find((t) => t.meta.name === edit?.tab);
-  if (!edit || !tab) return;
+  const edit = entryOf(ws).snap.edits.find((e) => e.key === key);
+  if (!edit) return;
   dismissOsSheetEdit(ws, key);
-  if (edit.add) await addOsSheetRow(ws, tab, edit.add);
-  else if (edit.r !== null && edit.c !== null) await editOsSheetCells(ws, tab, [{ r: edit.r, c: edit.c, value: edit.value }]);
+  try {
+    await send(ws, [edit.wire]);
+  } catch (error) {
+    setSnap(ws, { edits: [...entryOf(ws).snap.edits, edit] });
+    throw error;
+  }
 }
 
 export function osSheetErrorText(error: unknown, fallback = "Не удалось сохранить"): string {
@@ -408,6 +485,10 @@ export interface OsSheetConfig {
   hook: string | null;
   pushedAt: number | null;
   seenAt: number | null;
+  /** Когда выдан ключ; `null` — до 23.12.2026, время не записано. */
+  tokenAt: number | null;
+  /** Каким кодом таблица передала листы: 1 — прежний, 2 — с 23.12.2026; 0 — ещё не передавала. */
+  script: number;
   pulledAt: number | null;
   pushCount: number;
   pending: number;
@@ -446,6 +527,8 @@ export function parseOsSheetConfig(data: unknown): OsSheetConfig {
     hook: typeof o.hook === "string" ? o.hook : null,
     pushedAt: millis(o.pushedAt),
     seenAt: millis(o.seenAt),
+    tokenAt: millis(o.tokenAt),
+    script: Number(o.script) || 0,
     pulledAt: millis(o.pulledAt),
     pushCount: Number(o.pushCount) || 0,
     pending: Number(o.pending) || 0,

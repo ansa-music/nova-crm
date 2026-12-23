@@ -44,6 +44,8 @@ export interface OsSheetTabMeta {
   palette: Record<string, SheetStyle>;
   /** Строк в листе. */
   n: number;
+  /** Сколько строк ниже предела передачи осталось только в Google-таблице. */
+  more: number;
 }
 
 export interface OsSheetRow {
@@ -67,7 +69,7 @@ export interface OsSheetData {
 export const OS_SHEET_MAX_TABS = 4;
 export const OS_SHEET_MAX_ROWS = 3000;
 export const OS_SHEET_MAX_COLS = 40;
-const MAX_TEXT = 1000;
+const OS_SHEET_MAX_TEXT = 1000;
 const MAX_OPTIONS = 200;
 const DEFAULT_WIDTH = 100;
 export const OS_PLAIN_STYLE: SheetStyle = { bg: null, color: null, bold: false, italic: false, align: null };
@@ -94,7 +96,7 @@ function indexList(v: unknown, limit: number, max = 4000): number[] {
 }
 
 function text(v: unknown): string {
-  return v == null ? "" : String(v).slice(0, MAX_TEXT);
+  return v == null ? "" : String(v).slice(0, OS_SHEET_MAX_TEXT);
 }
 
 function parseStyle(v: unknown): SheetStyle {
@@ -164,6 +166,73 @@ export function parseOsSheetTabMeta(v: unknown): OsSheetTabMeta | null {
     key: indexList(o.key, nCols, 6).slice(0, 3),
     palette,
     n,
+    more: int(o.more, 0, 1_000_000, 0),
+  };
+}
+
+/**
+ * Скрипт выходит на связь раз в минуту, а когда бережёт дневной лимит Google — раз в 12 минут
+ * (`novaPullLater_` в osSheetScript.ts): порог обязан быть больше.
+ */
+export const OS_SHEET_SILENT_MS = 15 * 60_000;
+/** Исправный скрипт передаёт листы не реже раза в 3–3,6 часа, даже если их никто не менял. */
+const OS_SHEET_STUCK_MS = 4 * 60 * 60_000;
+
+/** `seenAt` — последняя передача листов, `pulledAt` — последний опрос очереди. */
+export interface OsSheetPulse {
+  seenAt: number | null;
+  pulledAt: number | null;
+}
+
+/** Когда скрипт последний раз выходил на связь — опросом или передачей. */
+export function osSheetAliveAt(at: OsSheetPulse): number | null {
+  return at.seenAt === null && at.pulledAt === null ? null : Math.max(at.seenAt ?? 0, at.pulledAt ?? 0);
+}
+
+/** never — ещё не выходил; silent — замолчал; stuck — на связи, а листы давно не передаёт; ok — всё хорошо. */
+export function osSheetLink(at: OsSheetPulse, now: number): "never" | "silent" | "stuck" | "ok" {
+  const alive = osSheetAliveAt(at);
+  if (alive === null) return "never";
+  if (now - alive > OS_SHEET_SILENT_MS) return "silent";
+  return at.seenAt !== null && now - at.seenAt > OS_SHEET_STUCK_MS ? "stuck" : "ok";
+}
+
+/**
+ * Что сказать, пока листов нет: скрипт не выходил на связь (не вставлен или стоит старый, с прежним
+ * ключом), замолчал, или на связи, а листы ещё не пришли.
+ */
+export function osSheetWaitText(at: OsSheetPulse, isOwner: boolean, now = Date.now()): { title: string; text: string } {
+  const link = osSheetLink(at, now);
+  if (link === "never") {
+    return {
+      title: "Google-таблица ещё не передаёт данные",
+      text: isOwner
+        ? "Скопируйте скрипт в «Подключении» и вставьте его в таблицу вместо старого кода. Ставите впервые или через 2–3 минуты листов нет — запустите в скрипте novaSetup."
+        : "Осталось вставить скрипт Nova в таблицу — это делает Owner. Листы появятся здесь сами.",
+    };
+  }
+  if (link === "silent") {
+    return {
+      title: "Скрипт в таблице замолчал",
+      text: isOwner
+        ? "Откройте в таблице Расширения → Apps Script → «Выполнения»: там видно, что случилось. Меняли ключ — вставьте новый код, пропали триггеры — запустите novaSetup."
+        : "Он передаёт листы сам, но давно не выходил на связь. Owner проверит скрипт — и листы появятся здесь.",
+    };
+  }
+  // Передача уже была, а листов в ней нет: выбранные убрали из таблицы. novaSetup тоже начинает с пустой — ждём 5 минут.
+  if (at.seenAt !== null && now - at.seenAt > 5 * 60_000) {
+    return {
+      title: "Таблица на связи, а листов нет",
+      text: isOwner
+        ? "Выбранные листы переименовали или удалили — отметьте нужные в «Подключении». Листы на месте — причина видна в таблице: Расширения → Apps Script → «Выполнения»."
+        : "Похоже, лист в таблице переименовали или удалили. Owner выберет нужный — и он появится здесь сам.",
+    };
+  }
+  return {
+    title: "Листы ещё не пришли",
+    text: isOwner
+      ? "Таблица на связи, обычно листы приходят за минуту. Дольше — проверьте в «Подключении», какие листы выбраны, и запустите в скрипте novaSetup."
+      : "Таблица на связи, обычно листы приходят за минуту. Обновлять страницу не нужно.",
   };
 }
 
@@ -357,9 +426,14 @@ export function isFormulaCell(tab: OsSheetTab, r: number, c: number): boolean {
   return Boolean(tab.rows[r]?.fx.includes(c));
 }
 
-/** Можно ли править ячейку в Nova: не шапка, не формула, в пределах листа. */
+/** Копия хранит до 1000 знаков: правка такого текста стёрла бы в таблице его конец. */
+export function isCutText(value: string): boolean {
+  return value.length >= OS_SHEET_MAX_TEXT;
+}
+
+/** Можно ли править ячейку в Nova: не шапка, не формула, текст целиком, в пределах листа. */
 export function isEditableCell(tab: OsSheetTab, r: number, c: number): boolean {
-  return r >= tab.meta.hdr && r < tab.meta.n && c >= 0 && c < tab.meta.cols.length && !isFormulaCell(tab, r, c);
+  return r >= tab.meta.hdr && r < tab.meta.n && c >= 0 && c < tab.meta.cols.length && !isFormulaCell(tab, r, c) && !isCutText(tab.rows[r]?.cells[c] ?? "");
 }
 
 /** Подпись столбца — текст последней строки шапки. */
@@ -384,9 +458,90 @@ export function normalizeForKey(v: string): string {
   return v.toLowerCase().replace(/[\s  ']/g, "");
 }
 
-/** Ключ строки для правки: столбцы-ключ листа без самого правимого столбца. */
-export function rowKeyOf(tab: OsSheetTab, r: number, valueAt: (r: number, c: number) => string, exceptCol?: number): Array<[number, string]> {
-  return tab.meta.key.filter((c) => c !== exceptCol).map((c) => [c, valueAt(r, c)]);
+/**
+ * Ключ строки для правки: столбцы-ключ листа, правимый — с прежним значением (скрипт смотрит на него, только
+ * если остальное пусто). Клиент записан несколькими строками — добавляем столбцы, которыми они отличаются:
+ * иначе после сдвига правка легла бы соседней.
+ */
+export function rowKeyOf(tab: OsSheetTab, r: number, valueAt: (r: number, c: number) => string, editCol: number): Array<[number, string]> {
+  const { key, hdr, n, cols } = tab.meta;
+  const same = (a: number, c: number) => normalizeForKey(valueAt(a, c)) === normalizeForKey(valueAt(r, c));
+  const pairs = key.map((c): [number, string] => [c, valueAt(r, c)]);
+  const known = pairs.some(([c, v]) => c !== editCol && normalizeForKey(v) !== "");
+  const check = known ? key.filter((c) => c !== editCol) : key;
+  let twins: number[] = [];
+  for (let i = hdr; i < n; i++) if (i !== r && check.every((c) => same(i, c))) twins.push(i);
+  // База принимает до 6 пар; числа — последними: таблица показывает их иначе, чем их вводят.
+  const order = [...cols.keys()].sort((a, b) => Number(cols[a].kind === "n") - Number(cols[b].kind === "n"));
+  for (const c of order) {
+    if (twins.length === 0 || pairs.length >= 6) break;
+    if (c === editCol || key.includes(c) || cols[c].formula || isFormulaCell(tab, r, c) || isCutText(valueAt(r, c))) continue;
+    const left = twins.filter((i) => same(i, c));
+    if (left.length === twins.length) continue;
+    pairs.push([c, valueAt(r, c)]);
+    twins = left;
+  }
+  return pairs;
+}
+
+/** Шапка листа, какой её видит человек: по ней скрипт найдёт столбец, если он сдвинется. Формулы — пусто. */
+export function osSheetHeads(tab: OsSheetTab): string[] {
+  const head = rowAt(tab, tab.meta.hdr - 1);
+  return head.cells.map((title, c) => (head.fx.includes(c) ? "" : title));
+}
+
+/** Названия без чисел и знаков: итоги в шапке меняются сами. То же правило — в базе (`os_sheet_heads`). */
+export function headNames(heads: string[]): string[] {
+  return heads.map((title) => (/^[\s\d\p{P}\p{S}№]*$/u.test(title) ? "" : normalizeForKey(title)));
+}
+
+/**
+ * Та же ячейка в обновлённом листе: столбец — по названию, строка — по ключу, похожие строки — по всему
+ * содержимому. null — её больше нет или не понять, какая: лучше снять выделение, чем править чужую строку.
+ * `wasAt`/`nowAt` — что человек видел и видит, вместе с его правками в пути.
+ */
+export function followCell(
+  before: OsSheetTab,
+  after: OsSheetTab,
+  cell: { r: number; c: number },
+  wasAt = (r: number, c: number) => rowAt(before, r).cells[c] ?? "",
+  nowAt = (r: number, c: number) => rowAt(after, r).cells[c] ?? ""
+): { r: number; c: number } | null {
+  if (before === after) return cell;
+  const was = headNames(osSheetHeads(before));
+  const now = headNames(osSheetHeads(after));
+  const places = (list: string[], title: string) => list.flatMap((t, i) => (t === title ? [i] : []));
+  const colOf = (c: number): number => {
+    const from = places(was, was[c] ?? "");
+    const to = places(now, was[c] ?? "");
+    if (from.length === to.length) return to[from.indexOf(c)] ?? -1;
+    // Название сменили на том же месте.
+    return to.length === 0 && was.length === now.length ? c : -1;
+  };
+  const c = colOf(cell.c);
+  if (c < 0) return null;
+  if (cell.r < after.meta.hdr) return { r: cell.r, c };
+  const key = before.meta.key.map((k) => ({ k, to: colOf(k), v: normalizeForKey(wasAt(cell.r, k)) })).filter((x) => x.to >= 0);
+  const same = (r: number) => key.every((x) => normalizeForKey(nowAt(r, x.to)) === x.v);
+  const hits: number[] = [];
+  for (let r = after.meta.hdr; r < after.meta.n; r++) if (same(r)) hits.push(r);
+  const sameSize = before.meta.n === after.meta.n;
+  let twins = 0;
+  for (let r = before.meta.hdr; r < before.meta.n; r++) if (key.every((x) => normalizeForKey(wasAt(r, x.k)) === x.v)) twins++;
+  if (twins <= 1) {
+    if (hits.includes(cell.r)) return { r: cell.r, c };
+    if (hits.length === 1 && key.some((x) => x.v !== "")) return { r: hits[0], c };
+    // Такой строки нет нигде, а строк столько же — поменяли её саму.
+    return hits.length === 0 && sameSize ? { r: cell.r, c } : null;
+  }
+  // Таких строк было несколько — узнаём свою по всему остальному, кроме формул.
+  const rest = before.meta.cols
+    .map((col, k) => ({ to: col.formula || isFormulaCell(before, cell.r, k) ? -1 : colOf(k), v: normalizeForKey(wasAt(cell.r, k)) }))
+    .filter((x) => x.to >= 0);
+  const whole = (r: number) => rest.every((x) => normalizeForKey(nowAt(r, x.to)) === x.v);
+  if (hits.includes(cell.r) && (sameSize || whole(cell.r))) return { r: cell.r, c };
+  const exact = hits.filter(whole);
+  return exact.length === 1 ? { r: exact[0], c } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -466,7 +621,7 @@ export function isCheckedText(v: string): boolean {
 /** Причина отказа скрипта или базы — по-человечески. */
 export function osEditReasonText(reason: string | null | undefined): string {
   const r = reason ?? "";
-  if (r === "moved") return "строка в таблице сдвинулась или изменилась — проверьте и повторите";
+  if (r === "moved") return "строка или столбец в таблице изменились — проверьте и впишите заново";
   if (r === "formula") return "это ячейка с формулой — она считается в таблице сама";
   if (r === "not in list") return "такого варианта нет в списке";
   if (r === "bad number") return "нужно число";
@@ -566,4 +721,27 @@ export function followColumns(before: ReadonlyArray<[number, string]>, after: Re
     }
   }
   return moved;
+}
+
+/**
+ * Буфер таблиц: ячейка с переносом строки приходит в кавычках, кавычки внутри удвоены. Кавычки снимаем только у
+ * неё — «"Ромашка" ТОО» остаётся как есть.
+ */
+export function splitSheetClipboard(text: string): string[][] {
+  const s = text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  const rows: string[][] = [[]];
+  const cell = /"((?:[^"]|"")*\n(?:[^"]|"")*)"(?=[\t\n]|$)|[^\t\n]*/y;
+  for (let at = 0; ; at++) {
+    cell.lastIndex = at;
+    const m = cell.exec(s) as RegExpExecArray;
+    rows[rows.length - 1].push(m[1] === undefined ? m[0] : m[1].replace(/""/g, '"'));
+    at = cell.lastIndex;
+    if (at >= s.length) return rows;
+    if (s[at] === "\n") rows.push([]);
+  }
+}
+
+/** Своя копия ячейки — по тем же правилам: вставится и сюда, и в Google Таблицы. */
+export function sheetClipboardCell(v: string): string {
+  return v.includes("\n") ? `"${v.replace(/"/g, '""')}"` : v;
 }

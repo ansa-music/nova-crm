@@ -113,6 +113,9 @@ select tst.expect('лист без столбца человека — без с
 select tst.expect('ширины — без скрытого столбца', tst.dor('T1', 'p1', '->''tabs''->0->''w'''), '[120, 90, 100, 80]');
 select tst.expect('виды столбцов — без списков имён', tst.dor('T1', 'p1', '->''tabs''->0->''k'''), '["t", "d", "l", "l"]');
 select tst.expect('адрес таблицы — только руководству', tst.dor('T1', 'p1', '->''source''') || '/' || tst.dor('DO', 'p1', '->>''source'''), 'null/SheetORIGINAL1');
+update public.os_sheet set pulled_at = now() where workspace_id = 'WDO';
+select tst.expect('стол знает и опрос скрипта, а не только передачу листов (20261071)',
+  tst.val('T1', $q$select ((os_sheet_mine('WDO', 'p1', null, false)->>'pulledAt') is not null)::text$q$), 'true');
 select tst.expect('кнопка: без строк', tst.val('T1', $q$select ((os_sheet_mine('WDO', 'p1', null, false)) ?| array['tabs', 'stamp'])::text$q$), 'false');
 
 -- Отпечаток.
