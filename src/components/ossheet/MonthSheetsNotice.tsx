@@ -60,30 +60,25 @@ export function MonthSheetsNotice({
   const [fresh] = missedMonthSheets(cfg.sheets, shown, month);
   if (!fresh) return null;
   const title = `Показан ${monthName(last)}, в таблице уже ${monthName(fresh)}`;
+  const setup = (
+    <Button size="sm" variant="outline" onClick={onSetup}>
+      Подключение
+    </Button>
+  );
 
   const auto = cfg.pick.length === 0;
   if (auto ? cfg.script >= 2 : missedMonthSheets(cfg.sheets, cfg.pick, month).length === 0) {
     // Выбор уже верный — ждём таблицу. Сами листы месяца не пришли и без нажатия — значит, скрыты в таблице: молчим.
     return auto && !saved ? null : (
-      <Alert tone="info" title={`Переключаем на ${monthName(fresh)}`} className="shrink-0" data-os-sheet-month="wait">
-        Листы придут за несколько минут. {auto ? "Не пришли — проверьте, не скрыты ли они в таблице." : "Не пришли — загляните в «Подключение»."}
+      <Alert tone="info" title={`Переключаем на ${monthName(fresh)}`} action={setup} className="shrink-0" data-os-sheet-month="wait">
+        Листы придут за несколько минут. Не пришли — {auto ? "проверьте, не скрыты ли они в таблице" : "проверьте подключение"}.
       </Alert>
     );
   }
 
   if (cfg.script < 2) {
     return (
-      <Alert
-        tone="warning"
-        title={title}
-        action={
-          <Button size="sm" variant="outline" onClick={onSetup}>
-            Подключение
-          </Button>
-        }
-        className="shrink-0"
-        data-os-sheet-month="script"
-      >
+      <Alert tone="warning" title={title} action={setup} className="shrink-0" data-os-sheet-month="script">
         Сначала замените код скрипта.
       </Alert>
     );

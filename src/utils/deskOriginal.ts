@@ -92,6 +92,9 @@ function millis(v: unknown): number | null {
 /** «Column 14», «Столбец 20» — название Google дал сам, человек столбец не заводил. */
 const AUTO_HEADER = /^(column|столбец)\s*\d+$/i;
 
+/** Служебные столбцы расчётов: «Флаг чистой кассы ОП», «Фикс чистая ОП 1–15 (НЕ ТРОГАТЬ)», «НЕ ТРОГАТЬ». */
+const SERVICE_HEADER = /^(флаг|фикс)(?![а-яё])|не\s+трогать/i;
+
 function parseTab(raw: unknown): DeskOriginalTab | null {
   const o = asObject(raw);
   const name = str(o.name, 100);
@@ -103,10 +106,11 @@ function parseTab(raw: unknown): DeskOriginalTab | null {
   const widths = list(o.w);
   const body = list(o.rows).filter((r): r is unknown[] => Array.isArray(r) && r.length >= 2);
   const nCols = Math.max(kinds.length, headCells.length);
-  // Пустые столбцы-заготовки справа не показываем; есть хоть одно значение — показываем.
+  // Служебные и пустые столбцы-заготовки не показываем; у заготовки есть хоть одно значение — показываем.
   const keep: number[] = [];
   for (let c = 0; c < nCols; c++) {
     const title = String(headCells[c] ?? "").trim();
+    if (SERVICE_HEADER.test(title)) continue;
     const auto = title === "" || AUTO_HEADER.test(title);
     if (!auto || body.some((r) => String(list(r[1])[c] ?? "").trim() !== "")) keep.push(c);
   }
