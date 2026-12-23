@@ -685,7 +685,7 @@ function novaCells_(sh, deadline) {
         kinds.push(kind);
         texts.push(text);
         fxs.push(fx);
-        if (text !== '' && kind !== 'b0' && !fx) end = read + i + 1;
+        if (text !== '' && !novaIdle_(kind) && !fx) end = read + i + 1;
       }
       part.kind.push(kinds);
       part.shown.push(texts);
@@ -721,7 +721,7 @@ function novaBottom_(sh, from, last, nCols, fx) {
   for (var r = values.length - 1; r >= 0; r--) {
     for (var c = 0; c < values[r].length; c++) {
       var v = values[r][c];
-      if (spilled[c] || v === '' || v === false || v == null) continue;
+      if (spilled[c] || v === '' || v === false || v === 0 || v == null) continue;
       if (!formulas) formulas = range.getFormulas();
       if (!formulas[r][c]) return from + r + 1;
     }
@@ -746,9 +746,9 @@ function novaTrim_(part) {
     if (origin < 0) continue;
     for (r = origin + 1; r < nRows; r++) if (!fx[r][c]) fx[r][c] = '=';
   }
-  // Последняя строка, где введено хоть что-то помимо формул и пустых флажков.
+  // Последняя строка, где введено хоть что-то помимо формул, пустых флажков и нулей.
   function input(row) {
-    for (var x = 0; x < nCols; x++) if (shown[row][x] !== '' && part.kind[row][x] !== 'b0' && !fx[row][x]) return true;
+    for (var x = 0; x < nCols; x++) if (shown[row][x] !== '' && !novaIdle_(part.kind[row][x]) && !fx[row][x]) return true;
     return false;
   }
   var end = nRows;
@@ -773,7 +773,7 @@ function novaTrim_(part) {
     drag.push(nRows - end >= 10 && below >= 0.5 * (nRows - end));
   }
   function typed(row, col) {
-    if (shown[row][col] === '' || part.kind[row][col] === 'b0') return false;
+    if (shown[row][col] === '' || novaIdle_(part.kind[row][col])) return false;
     return !(fx[row][col] && (colF[col] || drag[col]));
   }
   while (nRows > hdr) {
@@ -1119,13 +1119,18 @@ function novaEmptyGrid_(nRows, nCols) {
   };
 }
 
-/** Тип значения ячейки: 'n' число, 'd' дата, 'b1'/'b0' флажок, 't' текст, '' пусто. */
+/** Тип значения ячейки: 'n' число ('n0' — ноль), 'd' дата, 'b1'/'b0' флажок, 't' текст, '' пусто. */
 function novaKindOf_(v) {
-  if (typeof v === 'number') return 'n';
+  if (typeof v === 'number') return v === 0 ? 'n0' : 'n';
   if (Object.prototype.toString.call(v) === '[object Date]') return 'd';
   if (typeof v === 'boolean') return v ? 'b1' : 'b0';
   if (v === '' || v == null) return '';
   return 't';
+}
+
+/** Снятый флажок и ноль — не данные: ими столбец заливают до низа листа («Вошедшая сумма апсейла» — 0). */
+function novaIdle_(kind) {
+  return kind === 'b0' || kind === 'n0';
 }
 
 /** Формула-массив, которая разливается вниз (ARRAYFORMULA, QUERY, FILTER, {…}): ячейки под ней писать нельзя. */
@@ -1428,7 +1433,7 @@ function novaAlign_(a, kind) {
   if (a.indexOf('center') >= 0) return 'c';
   if (a.indexOf('right') >= 0) return 'r';
   if (a.indexOf('left') >= 0) return 'l';
-  if (kind === 'n' || kind === 'd') return 'r';
+  if (kind === 'n' || kind === 'n0' || kind === 'd') return 'r';
   if (kind === 'b0' || kind === 'b1') return 'c';
   return 'l';
 }
@@ -1837,7 +1842,7 @@ function novaScan_(t, width) {
     for (var c2 = 0; c2 < width; c2++) {
       if (fs[r][c2] || (spill[c2] >= 0 && r > spill[c2])) continue;
       var v = vals[r][c2];
-      if (v !== '' && v !== false && v != null) {
+      if (v !== '' && v !== false && v !== 0 && v != null) {
         last = r;
         break;
       }
