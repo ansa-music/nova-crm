@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Copy, ExternalLink, FileSpreadsheet, Link2, Lock, UserRoundSearch, X } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { pageChipClass } from "@/components/common/PageHeader";
+import { DeskOriginalTotals } from "@/components/ossheet/DeskOriginalTotals";
 import { MonthSheetsNotice } from "@/components/ossheet/MonthSheetsNotice";
 import { OsSheetGrid } from "@/components/ossheet/OsSheetGrid";
 import { OsSheetSetupDialog } from "@/components/ossheet/OsSheetSetupDialog";
@@ -18,7 +19,7 @@ import { copyText } from "@/services/promptService";
 import type { WorkspaceMember, WorkspacePage } from "@/types";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo } from "@/utils/date";
-import { fitForPhone, isUpsellSheet, personColumnTitle, pickOriginalTab, sheetRowsWord, type DeskOriginalState } from "@/utils/deskOriginal";
+import { deskOriginalCash, fitForPhone, isUpsellSheet, personColumnTitle, pickOriginalTab, sheetRowsWord, type DeskOriginalState } from "@/utils/deskOriginal";
 import { OS_SHEET_IDLE, osSheetAliveAt, osSheetLink, osSheetWaitText } from "@/utils/osSheet";
 import { personLabel } from "@/utils/peopleDesks";
 
@@ -84,6 +85,7 @@ export function DeskOriginalView({
   const known = state.names.length > 0;
   const tab = pickOriginalTab(tabs, chosen, deskTabName);
   const sheet = useMemo(() => (tab?.sheet && phone ? fitForPhone(tab.sheet) : (tab?.sheet ?? null)), [tab, phone]);
+  const cash = useMemo(() => deskOriginalCash(state.tabs), [state.tabs]);
   const person = members.find((m) => m.uid === state.person) ?? null;
   const personName = person ? personLabel(person) : null;
   const columnWord = state.kind === "os" ? "столбце ОС" : "столбце технаря";
@@ -348,7 +350,9 @@ export function DeskOriginalView({
       {isOwner && (
         <MonthSheetsNotice key={ws} workspaceId={ws} shown={all.map((t) => t.name)} setupOpen={setupOpen} onSetup={() => setSetupOpen(true)} />
       )}
-      <div className="flex min-h-0 flex-1 flex-col items-stretch overflow-y-auto">{body}</div>
+      {/* Заказов мало — итоги стоят сразу под ними, а не у нижнего края экрана. */}
+      <div className={cn("flex min-h-0 flex-col items-stretch overflow-y-auto", !(known && cash) && "flex-1")}>{body}</div>
+      {known && cash && <DeskOriginalTotals cash={cash} current={tab?.name ?? null} />}
       {cellText && (
         <div className="flex shrink-0 items-start gap-2 rounded-lg border border-border bg-card px-3 py-2" data-desk-original-cell>
           <div className="min-w-0 flex-1">

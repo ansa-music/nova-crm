@@ -8,6 +8,8 @@
  */
 
 import { formatCount } from "@/utils/format";
+import { sumMinor, toMinor } from "@/utils/money";
+import { parseLooseNumber } from "@/utils/numberInput";
 import { OS_SHEET_MAX_TABS, parseOsSheetRow, parseOsSheetTabMeta, type OsSheetTab } from "@/utils/osSheet";
 
 export type DeskOriginalKind = "os" | "tech";
@@ -249,18 +251,20 @@ export function sheetRowsWord(name: string, n: number): string {
   return formatCount(n, isUpsellSheet(name) ? ["апсейл", "апсейла", "апсейлов"] : ["заказ", "заказа", "заказов"]);
 }
 
+/** Вид листа: 0 — оформление, 1 — апсейлы, 2 — остатки, 3 — другой. */
+function sheetRank(name: string): number {
+  if (/оформлен/i.test(name)) return 0;
+  if (isUpsellSheet(name)) return 1;
+  return /остат/i.test(name) ? 2 : 3;
+}
+
 /**
  * Листы одного месяца из всех листов таблицы, по видам: оформление, апсейлы,
  * остатки («Декабрь оформление», «Апсейлы ОС Декабрь», «Остатки заказов до
  * Декабря»). `month` — 0…11.
  */
 function monthSheets(sheets: string[], month: number): string[][] {
-  const rank = (name: string) => {
-    if (/оформлен/i.test(name)) return 0;
-    if (isUpsellSheet(name)) return 1;
-    return /остат/i.test(name) ? 2 : 3;
-  };
-  return [0, 1, 2].map((kind) => sheets.filter((name) => MONTHS[month].test(name.toLowerCase()) && rank(name) === kind));
+  return [0, 1, 2].map((kind) => sheets.filter((name) => MONTHS[month].test(name.toLowerCase()) && sheetRank(name) === kind));
 }
 
 /**
@@ -309,4 +313,59 @@ export function newestMonthSheets(sheets: string[], month: number): string[] {
     if (found.length > 0) return found;
   }
   return [];
+}
+
+// ---------------------------------------------------------------------------
+// Итоги под листами (просьба 23.12.2026): касса каждого листа и всех вместе.
+
+/** Что складываем: кассу с учётом рассрочки, а где такого столбца нет (остатки) — «Чистую кассу». */
+const CASH_TITLES = ["чистая касса с учетом рассрочки", "чистая касса"];
+const SHORT_NAMES = ["Оформление", "Апсейлы", "Остатки"];
+const titleKey = (t: string) => t.replace(/[\s\u00a0\u202f]+/g, " ").trim().toLowerCase().replace(/ё/g, "е");
+
+export interface SheetCash {
+  name: string;
+  /** «Оформление» — а если листы разных месяцев или видов, имя листа целиком. */
+  label: string;
+  /** Название столбца, как в таблице; null — такого столбца на листе нет. */
+  column: string | null;
+  /** Сумма в тиынах. */
+  sum: number;
+  /** Ячеек, где вместо числа что-то другое: в сумму они не вошли. */
+  skipped: number;
+}
+
+export interface DeskCash {
+  sheets: SheetCash[];
+  /** Общая сумма в тиынах. */
+  total: number;
+}
+
+/** Касса своих заказов по листам — по тем же числам, что на экране. Складывать нечего или заказов нет — null. */
+export function deskOriginalCash(tabs: DeskOriginalTab[] | null): DeskCash | null {
+  const sheets: SheetCash[] = [];
+  if (!tabs?.some((t) => t.count > 0)) return null;
+  for (const tab of tabs) {
+    if (!tab.sheet) continue;
+    const [head, ...body] = tab.sheet.rows;
+    const titles = (head?.cells ?? []).map(titleKey);
+    const col = CASH_TITLES.map((want) => titles.indexOf(want)).find((c) => c >= 0) ?? -1;
+    // Прайс и сводка кассы и не обещают; на листе заказов её нет — об этом надо сказать.
+    if (col < 0 && sheetRank(tab.name) === 3) continue;
+    const sums: number[] = [];
+    let skipped = 0;
+    for (const row of col < 0 ? [] : body) {
+      const text = (row?.cells[col] ?? "").trim();
+      if (/^[-–—]*$/.test(text)) continue;
+      const n = parseLooseNumber(text);
+      if (n === null) skipped++;
+      else sums.push(toMinor(n));
+    }
+    sheets.push({ name: tab.name, label: tab.name, column: col < 0 ? null : (head?.cells[col] ?? "").replace(/\s+/g, " ").trim(), sum: sumMinor(sums), skipped });
+  }
+  if (!sheets.some((s) => s.column !== null)) return null;
+  const ranks = sheets.map((s) => sheetRank(s.name));
+  const oneMonth = new Set(sheets.map((s) => sheetMonth(s.name))).size === 1;
+  if (oneMonth && !ranks.includes(3) && new Set(ranks).size === ranks.length) sheets.forEach((s, i) => (s.label = SHORT_NAMES[ranks[i]]));
+  return { sheets, total: sumMinor(sheets.map((s) => s.sum)) };
 }
