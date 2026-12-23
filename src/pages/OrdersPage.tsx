@@ -9,6 +9,7 @@ import { IssueOrderDialog, type IssueOrderForm } from "@/components/orders/Issue
 import { OsDeskIssueDialog } from "@/components/orders/OsDeskIssueDialog";
 import { useSendOsRowToExchange } from "@/hooks/useSendOsRowToExchange";
 import { osNickLabel } from "@/services/memberService";
+import { settleDeskRowOrder } from "@/services/rows/osExchange";
 import { addOsDeskOrderRow, fetchOsDeskTabRows, openOsDeskCurrentTab } from "@/services/rows/osDeskIssue";
 import { deskOrderExtraCells } from "@/utils/osDeskOrder";
 import { paymentMethodsOf } from "@/utils/payment";
@@ -21,7 +22,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { bigOrderRowKey, noteBigQueuePick, useBigOrderQueue } from "@/services/bigOrderQueueService";
 import { useUrlState } from "@/hooks/useUrlState";
-import { deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
+import { deskFromLocation, deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
 import { useCurrentPeriodKey } from "@/hooks/useCurrentPeriodKey";
 import { useOrderAssignment, type RandomRequest } from "@/hooks/useOrderAssignment";
 import { RandomModeChooser } from "@/components/orders/RandomModeChooser";
@@ -218,11 +219,18 @@ export default function OrdersPage() {
    * кандидатов по живому снимку опустошил бы колесо на середине.
    */
   const [wheel, setWheel] = useState<{ order: WorkOrder; pool: WheelCandidate[]; winner: OrderCandidate; among: string | null } | null>(null);
+  /** Барабаны, закрытые раньше ответа базы: окна уже нет — итог записи покажет тост. */
+  const wheelsClosedEarly = useRef(new WeakSet<object>());
   const [busyId, setBusyId] = useState<string | null>(null);
   const [ordersError, setOrdersError] = useState(false);
   /** Список заказов подтверждён сервером (не снимок из кэша на диске). */
   const [ordersSynced, setOrdersSynced] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  /**
+   * Заказы, ушедшие с биржи, пока страница открыта: "pending" — узнаём куда,
+   * null — удалён. По ним панель заказа не держит кнопок вчерашнего состояния.
+   */
+  const [leftLive, setLeftLive] = useState<ReadonlyMap<string, WorkOrder | null | "pending">>(() => new Map());
   /** История («В столах» + «Отменённые»); null — ещё не читали. */
   const [history, setHistory] = useState<WorkOrder[] | null>(null);
   const [historyHasMore, setHistoryHasMore] = useState(false);
@@ -263,6 +271,8 @@ export default function OrdersPage() {
   // диалог выдачи и стираем хэш, чтобы F5 не открывал его снова.
   const location = useLocation();
   const navigate = useNavigate();
+  /** «Назад» со стола — на этот же адрес: та же вкладка заказов, а не всегда «В столах». */
+  const backHere = deskNavState({ ...deskFromLocation(location), label: sectionTitle });
   useEffect(() => {
     if (location.hash !== "#new" || !canIssue) return;
     openIssue();
@@ -364,6 +374,7 @@ export default function OrdersPage() {
     setHistoryLoading(false);
     setHistoryError(null);
     setHistoryCounts(UNKNOWN_HISTORY_COUNTS);
+    setLeftLive(new Map());
   }, [activeWorkspaceId, ordersBackend]);
 
   useEffect(() => {
@@ -383,9 +394,13 @@ export default function OrdersPage() {
      */
     function onLeftLive(order: WorkOrder) {
       const gen = historyGenRef.current;
+      setLeftLive((prev) => new Map(prev).set(order.id, "pending"));
       fetchOrder(workspaceId, order.id).then(
         (fresh) => {
-          if (gen !== historyGenRef.current || !fresh || !isHistoryOrderStatus(fresh.status)) return;
+          if (gen !== historyGenRef.current) return;
+          // Вернулся на биржу, пока ждали ответ, — живой снимок свежее.
+          setLeftLive((prev) => (prev.has(order.id) ? new Map(prev).set(order.id, fresh) : prev));
+          if (!fresh || !isHistoryOrderStatus(fresh.status)) return;
           const status = fresh.status;
           setHistoryCounts((counts) => bumpHistoryCount(counts, status, 1));
           setHistory((prev) => (prev === null ? prev : mergeHistory(prev, [fresh])));
@@ -396,6 +411,12 @@ export default function OrdersPage() {
 
     /** Заказ появился на бирже: новый — историю не трогает, вернули из отменённых — убираем оттуда. */
     function onEnteredLive(order: WorkOrder) {
+      setLeftLive((prev) => {
+        if (!prev.has(order.id)) return prev;
+        const next = new Map(prev);
+        next.delete(order.id);
+        return next;
+      });
       const was = historyRef.current?.find((o) => o.id === order.id);
       if (was) {
         setHistory((prev) => (prev === null ? prev : prev.filter((o) => o.id !== order.id)));
@@ -529,12 +550,14 @@ export default function OrdersPage() {
   // График отклик больше не закрывает — ссылка «попросить отметку» у заказа не нужна.
   const myScheduleBlock: string | null = null;
 
-  async function withBusy(id: string, fn: () => Promise<void>, fail: string) {
+  /** true — сделано; false — отказ базы или человек передумал (`fn` вернула false). */
+  async function withBusy(id: string, fn: () => Promise<void | false>, fail: string): Promise<boolean> {
     setBusyId(id);
     try {
-      await fn();
+      return (await fn()) !== false;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : fail);
+      return false;
     } finally {
       setBusyId(null);
     }
@@ -590,10 +613,27 @@ export default function OrdersPage() {
     [orders, ordersError, ordersSynced]
   );
 
+  /** Строки столов ОС, чей заказ сейчас на «Заказах», — и без метки `orderId` на строке. */
+  const liveRowIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const o of orders ?? []) if (o.osSource) ids.add(o.osSource.rowId);
+    return ids;
+  }, [orders]);
+  /** «Новый заказ» лёг на стол, а на «Заказы» не ушёл — окно выдачи перечитывает стол. */
+  const [deskReloadKey, setDeskReloadKey] = useState(0);
+
   /** «Новый заказ» у ОС: строкой на свой стол ОС, оттуда — на «Заказы». */
   async function handleDeskNewOrder(form: IssueOrderForm) {
     if (!activeWorkspaceId || !profile) return;
-    let placed = false;
+    let placed: Parameters<typeof settleDeskRowOrder>[0] | null = null;
+    const statusOptions = ensureApprovalStatus(ensureDoneStatus(activeWorkspace?.statusOptions ?? DEFAULT_STATUS_OPTIONS));
+    const onExchange = () => {
+      setTab("open");
+      setDeskIssueOpen(false);
+      toast.success(`${form.client.trim() || "Заказ"} — на «Заказах»`, {
+        description: "Заказ лёг и на ваш стол ОС. Технари получили уведомление.",
+      });
+    };
     try {
       const tab = await openOsDeskCurrentTab({
         workspaceId: activeWorkspaceId,
@@ -617,27 +657,31 @@ export default function OrdersPage() {
           minutes: parseOptionalNumber(form.minutes),
           deadline: deadlineMillis(form.deadline),
         },
-        statusOptions: ensureApprovalStatus(ensureDoneStatus(activeWorkspace?.statusOptions ?? DEFAULT_STATUS_OPTIONS)),
+        statusOptions,
         // Апсейл и способы оплаты — как в форме стола ОС: на «Заказы» уйдёт
         // «Итого» за вычетом комиссии (`sendOsRowToExchange` считает по строке).
         extraCells: deskOrderExtraCells(form, tab.keys, paymentMethodsOf(activeWorkspace), tab.columns),
       });
-      placed = true;
+      placed = { workspaceId: activeWorkspaceId, pageId: tab.page.id, tabId: tab.tabId, row, keys: tab.keys, statusOptions };
       await sendOsRowToExchange({ row, pageId: tab.page.id, tabId: tab.tabId, keys: tab.keys, urgency: form.urgency });
-      setTab("open");
-      setDeskIssueOpen(false);
-      toast.success(`${form.client.trim() || "Заказ"} — на «Заказах»`, {
-        description: "Заказ лёг и на ваш стол ОС. Технари получили уведомление.",
-      });
     } catch (error) {
-      toast.error(
-        placed
-          ? "Заказ лёг на ваш стол ОС, но на «Заказы» не ушёл — выдайте его со стола или отсюда"
-          : firestoreErrorText(error, error instanceof Error ? error.message : "Не удалось завести заказ"),
-        placed ? { description: firestoreErrorText(error, error instanceof Error ? error.message : "") } : undefined
-      );
-      throw error;
+      if (!placed) {
+        toast.error(firestoreErrorText(error, error instanceof Error ? error.message : "Не удалось завести заказ"));
+        throw error;
+      }
+      // Строка уже на столе: форму закрываем (ошибку дальше не бросаем), иначе
+      // второе «Выдать» положило бы вторую строку с той же суммой. Заказ мог
+      // лечь и на «Заказы» — оборвался только ответ: тогда всё получилось.
+      const landed = await settleDeskRowOrder(placed);
+      if (!landed) {
+        toast.error("Заказ лёг на ваш стол ОС, но на «Заказы» не ушёл — выдайте его со стола", {
+          description: firestoreErrorText(error, error instanceof Error ? error.message : ""),
+        });
+        setDeskReloadKey((n) => n + 1);
+        return;
+      }
     }
+    onExchange();
   }
 
   async function handleAssign(order: WorkOrder, candidate: OrderCandidate, opts: { silent?: boolean } = {}) {
@@ -696,9 +740,9 @@ export default function OrdersPage() {
     });
   }
 
-  async function handleTake(order: WorkOrder) {
-    if (!activeWorkspaceId || !profile || !myDesk || myDeskClosed) return;
-    await withBusy(
+  async function handleTake(order: WorkOrder): Promise<boolean> {
+    if (!activeWorkspaceId || !profile || !myDesk || myDeskClosed) return false;
+    return withBusy(
       order.id,
       async () => {
         await takeOrderToDesk({ workspaceId: activeWorkspaceId, order, page: myDesk, workspace: activeWorkspace, members, monthKey, me: { uid: profile.uid, name: myName } });
@@ -843,8 +887,8 @@ export default function OrdersPage() {
     void withBusy(order.id, () => (activeWorkspaceId ? unassignOrder(activeWorkspaceId, order, { uid, name: myName }) : Promise.resolve()), "Не удалось отозвать");
   }
 
-  async function handleCancel(order: WorkOrder) {
-    if (!activeWorkspaceId) return;
+  async function handleCancel(order: WorkOrder): Promise<boolean> {
+    if (!activeWorkspaceId) return false;
     // У выданного заказа технарь мог уже начать заезд:
     // строка в его столе останется, убрать её мы не
     // можем — в чужой стол пишет только он сам.
@@ -855,8 +899,20 @@ export default function OrdersPage() {
         description: `Заказ уже выдан${order.assignedName ? ` (${nameOf(order.assignedUid, order.assignedName)})` : ""}. Если он успел приехать в стол, строку оттуда уберёт только сам ${studio ? "менеджер" : "технарь"}.`,
       }))
     )
-      return;
-    void withBusy(order.id, () => setOrderCancelled(activeWorkspaceId, order, true), "Не удалось отменить");
+      return false;
+    return withBusy(
+      order.id,
+      async () => {
+        await setOrderCancelled(activeWorkspaceId, order, true);
+        toast.success("Заказ отменён", {
+          // Прежнего исполнителя база при возврате не помнит — говорим сразу.
+          description: order.status === "assigned" ? "Если вернуть, он станет «Открыт» — выдать нужно будет заново." : undefined,
+          action: { label: "Вернуть", onClick: () => handleRestore(order) },
+          duration: 8000,
+        });
+      },
+      "Не удалось отменить"
+    );
   }
 
   function handleRestore(order: WorkOrder) {
@@ -891,8 +947,8 @@ export default function OrdersPage() {
     );
   }
 
-  async function handleDelete(order: WorkOrder) {
-    if (!activeWorkspaceId) return;
+  async function handleDelete(order: WorkOrder): Promise<boolean> {
+    if (!activeWorkspaceId) return false;
     const inDesk = Boolean(order.takenPageId);
     if (
       !(await confirmDialog({
@@ -901,8 +957,8 @@ export default function OrdersPage() {
         destructive: true,
       }))
     )
-      return;
-    void withBusy(
+      return false;
+    return withBusy(
       order.id,
       async () => {
         // Сначала строка у технаря, потом заказ: право убрать её
@@ -921,7 +977,7 @@ export default function OrdersPage() {
               description: `${firestoreErrorText(error, error instanceof Error && error.message ? error.message : "Ошибка базы")}. Удалить заказ всё равно? Строку тогда уберёт Owner.`,
               destructive: true,
             });
-            if (!anyway) return;
+            if (!anyway) return false;
           }
         }
         await deleteOrder(activeWorkspaceId, order);
@@ -965,6 +1021,9 @@ export default function OrdersPage() {
       counts,
       visible,
       liveOrders: orders ?? [],
+      liveReady: orders !== null || ordersError,
+      leftLive,
+      fetchOrder: (id) => (activeWorkspaceId ? fetchOrder(activeWorkspaceId, id) : Promise.resolve(null)),
       history,
       loading: historyTab ? history === null && historyError === null : orders === null && !ordersError,
       error: historyTab
@@ -995,12 +1054,12 @@ export default function OrdersPage() {
       randomStatsOf,
       randomPick: handleRandomPick,
       unassign: handleUnassign,
-      cancel: (order) => void handleCancel(order),
+      cancel: handleCancel,
       restore: handleRestore,
       edit: (order) => setEditId(order.id),
       reissue: (order) => void handleReissue(order),
-      remove: (order) => void handleDelete(order),
-      take: (order) => void handleTake(order),
+      remove: handleDelete,
+      take: handleTake,
       claimRequestsOn,
       myClaimRequest: myClaimRequestFor,
       requestClaim: handleRequestClaim,
@@ -1085,6 +1144,8 @@ export default function OrdersPage() {
             open={deskIssueOpen}
             onOpenChange={setDeskIssueOpen}
             liveOrderIds={liveOrderIds}
+            liveRowIds={liveRowIds}
+            reloadKey={deskReloadKey}
             onNewOrder={() => setDeskNewOpen(true)}
             // Любой ОС выдаёт заказ и за другого ОС (просьба Nurba 12.10.2026) —
             // раньше «мимо стола» было только у руководства. В окне выдачи
@@ -1133,9 +1194,21 @@ export default function OrdersPage() {
         modeLabel={wheel?.among ?? null}
         onAssign={async () => {
           if (!wheel) return;
-          await handleAssign(wheel.order, wheel.winner, { silent: true });
+          try {
+            await handleAssign(wheel.order, wheel.winner, { silent: true });
+          } catch (error) {
+            // «Уже выдан» тостом говорит сам handleAssign.
+            if (wheelsClosedEarly.current.has(wheel) && !(error instanceof OrderAlreadyIssuedError)) {
+              toast.error(`Заказ «${wheel.order.client}» не выдан`, { description: firestoreErrorText(error, "База не ответила") });
+            }
+            throw error;
+          }
+          if (wheelsClosedEarly.current.has(wheel)) toast.success(`Заказ «${wheel.order.client}» выдан: ${wheel.winner.name}`);
         }}
-        onClose={() => setWheel(null)}
+        onClose={(pending) => {
+          if (pending && wheel) wheelsClosedEarly.current.add(wheel);
+          setWheel(null);
+        }}
       />
     </>
   );
@@ -1469,7 +1542,7 @@ export default function OrdersPage() {
                               ? deskRowHref(order.takenPageId, order.takenSubPageId, order.takenRowId)
                               : deskHref(order.takenPageId, order.takenSubPageId)
                           }
-                          state={deskNavState({ to: "/orders?status=taken", label: sectionTitle })}
+                          state={backHere}
                           className="inline-flex items-center gap-1 text-primary hover:underline"
                         >
                           открыть стол <ExternalLink className="h-3 w-3" />
@@ -1649,7 +1722,7 @@ export default function OrdersPage() {
                       <Button asChild size="sm" variant="outline" className="h-8 gap-1.5">
                         <Link
                           to={deskRowHref(order.osSource.pageId, order.osSource.tabId, order.osSource.rowId)}
-                          state={deskNavState({ to: "/orders?status=taken", label: sectionTitle })}
+                          state={backHere}
                           title="Заказ выдан со стола ОС: там снимите технаря и нажмите «Всем технарям — на „Заказы“»"
                         >
                           <Undo2 className="h-3.5 w-3.5" /> Перевыдать на столе ОС

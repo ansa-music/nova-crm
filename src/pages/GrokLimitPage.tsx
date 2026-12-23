@@ -834,7 +834,9 @@ export default function GrokLimitPage() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") setQuery("");
+                  if (e.key !== "Escape" || !query) return;
+                  e.preventDefault();
+                  setQuery("");
                 }}
                 placeholder="Найти во всех разделах  ( / )"
                 className="h-9 pl-8 pr-8"

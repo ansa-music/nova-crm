@@ -54,6 +54,9 @@ import { ColumnTypeIcon, columnTypeLabel } from "@/components/table/ColumnTypeIc
 import { promptDialog } from "@/utils/appDialog";
 import type { ColumnType, PageColumn, SortState } from "@/types";
 
+/** По этой метке таблица отличает столбец от строки при перетаскивании. Константа: новый объект на рендер пересобирал бы dnd-kit. */
+export const COLUMN_DRAG_DATA = { kind: "column" } as const;
+
 interface ColumnHeaderCellProps {
   column: PageColumn;
   sortState: SortState;
@@ -134,10 +137,13 @@ export function ColumnHeaderCell({
   compactChrome,
   hint,
 }: ColumnHeaderCellProps) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging, isOver, activeIndex, index } = useSortable({
     id: column.id,
+    data: COLUMN_DRAG_DATA,
     disabled: !canReorder,
   });
+  // Куда ляжет столбец: тащат вправо — после этого, влево — перед ним.
+  const dropEdge = isOver && !isDragging && activeIndex >= 0 && activeIndex !== index ? (activeIndex < index ? "right" : "left") : null;
 
   const { activeWorkspace } = useWorkspace();
   const permissions = usePermissions();
@@ -259,7 +265,8 @@ export function ColumnHeaderCell({
             minWidth: column.width,
             top: 0,
             left: stickyLeft,
-            transform: isDragging ? CSS.Transform.toString(transform) : undefined,
+            // Только вбок: вниз столбец не едет — там ему ложиться некуда.
+            transform: isDragging && transform ? CSS.Transform.toString({ ...transform, y: 0 }) : undefined,
             transition: isDragging ? transition : undefined,
             opacity: isDragging ? 0.6 : 1,
           }}
@@ -455,6 +462,12 @@ export function ColumnHeaderCell({
               </button>
             )}
           </div>
+          {dropEdge && (
+            <span
+              aria-hidden
+              className={cn("pointer-events-none absolute inset-y-0 z-20 w-0.5 bg-primary", dropEdge === "right" ? "right-0" : "left-0")}
+            />
+          )}
           {onResizeStart && (
             <div
               onPointerDown={(e) => {

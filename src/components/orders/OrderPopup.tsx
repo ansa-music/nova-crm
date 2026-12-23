@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
 import { ArrowRight, ClipboardList, PackageCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,8 +17,10 @@ import type { Notification } from "@/types";
  * `showOrderPopup`): «Вам выдан заказ» — крупно, «Новый заказ» (на бирже) —
  * тоже. Висит, пока не нажмут «Перейти» или «Позже»; второе окно за это время
  * встаёт в очередь. Не модальное: под ним можно продолжать работать, Escape
- * убирает. Живёт в `AppLayout` (`OrderPopupHost`) — там же, где остальные
- * мосты уведомлений.
+ * убирает — если его не забрал тот, в ком человек работает (форма, правка
+ * ячейки, меню). Открытую форму «Позже» и крестик не закрывают
+ * (`data-over-dialog`, см. ui/dialog.tsx). Живёт в `AppLayout`
+ * (`OrderPopupHost`) — там же, где остальные мосты уведомлений.
  */
 export interface OrderPopupItem {
   id: string;
@@ -128,7 +131,9 @@ export function OrderPopupHost() {
   useEffect(() => {
     if (!current) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") dismissOrderPopup(current.id);
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      dismissOrderPopup(current.id);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -136,7 +141,8 @@ export function OrderPopupHost() {
 
   if (!current) return null;
   const Icon = current.assigned ? PackageCheck : ClipboardList;
-  return (
+  // В body: внутри #root (свой слой, z-index: 1) затемнение диалога закрывало окно.
+  return createPortal(
     <div
       role="status"
       aria-live="assertive"
@@ -149,6 +155,7 @@ export function OrderPopupHost() {
       )}
     >
       <div
+        data-over-dialog=""
         className={cn(
           "pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-xl border bg-popover p-3.5 text-popover-foreground shadow-lg sm:p-4",
           current.assigned ? "border-success/50 shadow-[0_0_0_4px_hsl(var(--success)/0.15)]" : "border-primary/45 shadow-[0_0_0_4px_hsl(var(--primary)/0.12)]"
@@ -169,6 +176,8 @@ export function OrderPopupHost() {
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button
               size="sm"
+              // Уводит на другой экран — диалог под окном закрывается.
+              data-closes-dialog=""
               className={cn("min-h-11 gap-1.5 sm:min-h-9", current.assigned && "bg-success text-success-foreground hover:bg-success/90")}
               onClick={() => {
                 dismissOrderPopup(current.id);
@@ -192,6 +201,7 @@ export function OrderPopupHost() {
           <X className="h-4 w-4" />
         </button>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

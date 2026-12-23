@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { Check, X } from "lucide-react";
 import { Toaster as Sonner } from "sonner";
 import { useIsMobile } from "@/hooks/useMediaQuery";
@@ -27,7 +28,9 @@ export function Toaster() {
   const mobile = useIsMobile();
   // «Строгая» — тёмная, «Живая» — светлая: системные цвета тостов по теме.
   const { theme } = useUiTheme();
-  return (
+  // В body, а не в #root: у #root свой слой (z-index: 1), и затемнение диалога
+  // закрывало тост вместе с его кнопкой — «Вернуть» и «Открыть» было не нажать.
+  return createPortal(
     <Sonner
       theme={theme === "live" ? "light" : "dark"}
       className="toaster group"
@@ -46,7 +49,8 @@ export function Toaster() {
           cancelButton: "group-[.toast]:bg-muted group-[.toast]:text-muted-foreground",
         },
       }}
-    />
+    />,
+    document.body
   );
 }
 

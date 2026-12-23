@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { ShiftField } from "@/components/schedule/ShiftField";
 import { CELL_KIND_LOOK, initialsName, QUICK_WEEKS, type ScheduleRow } from "@/components/schedule/scheduleShared";
+import { useDirtyClose } from "@/hooks/useDirtyClose";
 import { cn } from "@/utils/cn";
 import { matchesPersonQuery } from "@/utils/weekTemplate";
 import { WEEK_DOW_SHORT, WEEK_DOWS, type ScheduleHours, type ScheduleShiftPreset, type WeekCell } from "@/types";
@@ -29,6 +30,9 @@ const HOURS_MODES: Array<{ value: HoursMode; label: string; hint: string }> = [
   { value: "full", label: "Весь день", hint: "Смены в рабочие дни снимаются" },
   { value: "shift", label: "Одна смена", hint: "Всем выбранным — одна и та же смена в рабочие дни" },
 ];
+
+/** Выходные, с которыми окно открывается. */
+const START_OFF: readonly number[] = [6, 0];
 
 function sameSet(a: ReadonlySet<number>, b: readonly number[]): boolean {
   return a.size === b.length && b.every((dow) => a.has(dow));
@@ -58,10 +62,12 @@ export function BulkWeekDialog({
   onApply: (list: BulkWeekResult[]) => void;
 }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [off, setOff] = useState<ReadonlySet<number>>(new Set([6, 0]));
+  const [off, setOff] = useState<ReadonlySet<number>>(new Set(START_OFF));
   const [hoursMode, setHoursMode] = useState<HoursMode>("keep");
   const [shift, setShift] = useState<ScheduleHours | null>(null);
   const [query, setQuery] = useState("");
+  // Отмеченное не пропадает от клика мимо; Esc, крестик и «Отмена» — выход.
+  const { onInteractOutside } = useDirtyClose(picked.size > 0 || !sameSet(off, START_OFF) || hoursMode !== "keep", onClose);
 
   const everyone = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
   const searching = query.trim().length > 0;
@@ -139,6 +145,7 @@ export function BulkWeekDialog({
           event.preventDefault();
           (event.currentTarget as HTMLElement | null)?.focus();
         }}
+        onInteractOutside={onInteractOutside}
       >
         <DialogHeader>
           <DialogTitle>Обычная неделя — нескольким сразу</DialogTitle>

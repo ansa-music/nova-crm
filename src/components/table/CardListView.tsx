@@ -1,5 +1,5 @@
 import { carriedLabel } from "@/utils/carryOver";
-import { useMemo, useState, type ReactNode, type SyntheticEvent } from "react";
+import { useMemo, useState, type ReactNode, type Ref, type SyntheticEvent } from "react";
 import { CalendarClock, CalendarDays, ChevronRight, Copy, Phone, Plus } from "lucide-react";
 import { toast } from "@/components/ui/sonner";
 import { useUiBeta } from "@/config/uiBeta";
@@ -28,6 +28,8 @@ export interface CardDeadline {
 const PAGE_SIZE = 40;
 
 interface CardListViewProps {
+  /** Окно прокрутки списка — таблица помнит место на вкладке. */
+  scrollerRef?: Ref<HTMLDivElement>;
   columns: PageColumn[];
   rows: PageRow[];
   canEdit: boolean;
@@ -118,7 +120,7 @@ function CopyPhoneButton({ phone }: { phone: string }) {
   );
 }
 
-export function CardListView({ columns, rows, canEdit, onOpenRow, onAddOrder, renderMeta, renderFooter, emptyText, tabNames, deadlineOf }: CardListViewProps) {
+export function CardListView({ scrollerRef, columns, rows, canEdit, onOpenRow, onAddOrder, renderMeta, renderFooter, emptyText, tabNames, deadlineOf }: CardListViewProps) {
   const fields = useMemo(() => pickRowCardColumns(columns), [columns]);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const uiBeta = useUiBeta();
@@ -143,7 +145,7 @@ export function CardListView({ columns, rows, canEdit, onOpenRow, onAddOrder, re
   }, [orders, fields.currency]);
 
   return (
-    <div className="card-list-view min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background p-3 pb-[max(env(safe-area-inset-bottom,0px),12px)] scrollbar-thin max-sm:pb-20">
+    <div ref={scrollerRef} className="card-list-view min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background p-3 pb-[max(env(safe-area-inset-bottom,0px),12px)] scrollbar-thin max-sm:pb-20">
       {/* На телефоне число заказов и сумму уже показывает полоса итогов под
           списком — вторая такая строка над ним только отнимала место. Без суммы
           (нет денежного столбца) полосы итогов нет, и строка остаётся. */}

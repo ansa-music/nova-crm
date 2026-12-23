@@ -25,6 +25,11 @@ export interface CellActionView {
   busy?: boolean;
   /** Только показ (✓, «едет»): не кнопка, нажатие уходит в саму ячейку. */
   passive?: boolean;
+  /**
+   * Мышью подпись видна, пока курсор на строке, иначе — один значок: подпись
+   * лежит поверх ячейки и в столбце обычной ширины закрывала сам статус.
+   */
+  labelOnHover?: boolean;
 }
 
 export function sameCellAction(a: CellActionView | null | undefined, b: CellActionView | null | undefined): boolean {
@@ -36,7 +41,8 @@ export function sameCellAction(a: CellActionView | null | undefined, b: CellActi
     a.tone === b.tone &&
     a.icon === b.icon &&
     Boolean(a.busy) === Boolean(b.busy) &&
-    Boolean(a.passive) === Boolean(b.passive)
+    Boolean(a.passive) === Boolean(b.passive) &&
+    Boolean(a.labelOnHover) === Boolean(b.labelOnHover)
   );
 }
 
@@ -83,7 +89,9 @@ export function CellActionButton({
   const content = (
     <>
       {Icon ? <Icon className={cn("h-3 w-3 shrink-0", coarsePointer && "h-3.5 w-3.5", view.busy && "animate-spin")} /> : null}
-      {view.label ? <span className="max-w-[7rem] truncate">{view.label}</span> : null}
+      {view.label ? (
+        <span className={cn("max-w-[7rem] truncate", view.labelOnHover && !coarsePointer && "hidden group-hover/row:inline")}>{view.label}</span>
+      ) : null}
     </>
   );
   if (view.passive) {

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Lock, Search, UsersRound } from "lucide-react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { EmptyState } from "@/components/common/EmptyState";
 import { RequestDeskViewButton } from "@/components/pagesnav/RequestDeskViewButton";
@@ -14,7 +14,7 @@ import { usePresenceMap } from "@/hooks/usePresenceMap";
 import { useUrlState } from "@/hooks/useUrlState";
 import { useViewRequests } from "@/hooks/useViewRequests";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { deskHref, deskNavState } from "@/utils/deskLinks";
+import { deskFromLocation, deskHref, deskNavState } from "@/utils/deskLinks";
 import { myDisplayName } from "@/utils/displayName";
 import { canOpenDesk, groupDeskSubtitle, personLabel } from "@/utils/peopleDesks";
 import { getPresenceStatus, PRESENCE_DOT_COLOR } from "@/utils/presence";
@@ -62,6 +62,7 @@ function RoleBadge({ role }: { role: Role }) {
 export default function PeoplePage() {
   const t = useTerms();
   const navigate = useNavigate();
+  const location = useLocation();
   const { profile } = useAuth();
   const { peopleGroups, isLoadingWorkspaceData, selectPerson, ownerUid } = usePeopleDesks({
     syncPersonSelection: true,
@@ -241,7 +242,7 @@ export default function PeoplePage() {
                   type="button"
                   onClick={() => {
                     selectPerson(group.key);
-                    navigate(deskHref(openPage.id), { state: deskNavState({ to: "/people", label: "Люди" }) });
+                    navigate(deskHref(openPage.id), { state: deskNavState(deskFromLocation(location)) });
                   }}
                   className={cn(rowClass, "transition-colors hover:border-primary/55 hover:bg-primary/[0.06] active:scale-[0.99]")}
                 >

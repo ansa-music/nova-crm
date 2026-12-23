@@ -16,7 +16,16 @@ import { RESERVED_CELL_KEY_ERROR, isReservedCellKey } from "@/utils/reservedCell
 import { generateId } from "@/utils/id";
 import { hasRowExtras } from "@/utils/rowExtras";
 import { ymdPartsInTimeZone } from "@/utils/date";
-import { ROW_REORDER_CHUNK, corePagesOnSupabase, rowsToRenumber, stripUndefined, rowCopyOf, writePageDoc } from "@/services/pageService";
+import {
+  ROW_REORDER_CHUNK,
+  corePagesOnSupabase,
+  rowCopyOf,
+  rowForRestore,
+  rowRestoreError,
+  rowsToRenumber,
+  stripUndefined,
+  writePageDoc,
+} from "@/services/pageService";
 import type { PageColumn, PageIconName, PageRow, StatusOption, SubPage } from "@/types";
 import { assertRowsWritable, usesSupabaseRows } from "@/services/rows/rowsBackend";
 import { toFirestoreData } from "@/services/sb/docStore";
@@ -582,6 +591,19 @@ export async function deleteSubPageRow(workspaceId: string, pageId: string, subP
   assertRowsWritable(workspaceId);
   if (usesSupabaseRows(workspaceId)) await sbDeleteRow(workspaceId, pageId, subPageId, rowId);
   else await deleteDoc(paths.subPageRow(workspaceId, pageId, subPageId, rowId));
+}
+
+/** Вернуть удалённую строку вкладки (Ctrl+Z) — см. rowForRestore в pageService. */
+export async function restoreSubPageRow(workspaceId: string, pageId: string, subPageId: string, row: PageRow, osDesk = false) {
+  if (!db) return;
+  const restored = rowForRestore(row, subPageId, osDesk);
+  assertRowsWritable(workspaceId);
+  try {
+    if (usesSupabaseRows(workspaceId)) await sbPutRow(workspaceId, pageId, subPageId, restored);
+    else await setDoc(paths.subPageRow(workspaceId, pageId, subPageId, row.id), stripUndefined(restored));
+  } catch (error) {
+    throw rowRestoreError(error, row);
+  }
 }
 
 export async function duplicateSubPageRow(

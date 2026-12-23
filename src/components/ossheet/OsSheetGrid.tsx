@@ -61,6 +61,8 @@ export function OsSheetGrid({
   const [view, setView] = useState({ top: 0, height: 600 });
   const [sel, setSel] = useState<Cell | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
+  /** Ячейка была выбрана ещё до этого нажатия — значит, оно второе и открывает правку. */
+  const wasSelectedRef = useRef(false);
   const listId = useId();
 
   // Свои ждущие правки и отказы — по ячейкам этого листа.
@@ -168,7 +170,7 @@ export function OsSheetGrid({
 
   const beginEdit = (cell: Cell, draft?: string) => {
     if (!editable(cell.r, cell.c)) {
-      if (canEdit && isFormulaCell(tab, cell.r, cell.c)) toast.info("Это формула — она считается в таблице сама");
+      if (canEdit && isFormulaCell(tab, cell.r, cell.c)) toast.info("Это формула — она считается в таблице сама", { id: "os-sheet-formula" });
       return;
     }
     const col = tab.meta.cols[cell.c];
@@ -227,6 +229,8 @@ export function OsSheetGrid({
       return;
     }
     if (e.key === "Escape") {
+      // Esc потрачен на выбор: страница под таблицей (полный экран) его не берёт.
+      e.preventDefault();
       setSel(null);
       return;
     }
@@ -330,13 +334,22 @@ export function OsSheetGrid({
               colSpan={span && span.colSpan > 1 ? span.colSpan : undefined}
               title={failed ? `Не применилось: ${failed}` : formula ? "Формула — считается в таблице сама" : value.length > 14 ? value : undefined}
               onMouseDown={(e) => {
+                wasSelectedRef.current = !isEditing && selected;
                 if (isEditing) return;
                 e.preventDefault();
                 focusBox();
                 if (selected && !header && e.detail === 1 && col?.kind === "b") beginEdit({ r, c });
                 setSel({ r, c });
               }}
-              onDoubleClick={() => !header && beginEdit({ r, c })}
+              // Второе касание по выбранной ячейке — правка, как на столе: двойного
+              // клика на телефоне нет. Галочку переключает само нажатие (выше).
+              onClick={() => {
+                const again = wasSelectedRef.current;
+                wasSelectedRef.current = false;
+                if (!again || isEditing || header || col?.kind === "b") return;
+                beginEdit({ r, c });
+              }}
+              onDoubleClick={() => !header && !isEditing && beginEdit({ r, c })}
               className={cn(
                 "relative overflow-hidden text-ellipsis whitespace-nowrap border-b border-r border-border/60 px-2 tabular-nums",
                 sticky && "sticky",

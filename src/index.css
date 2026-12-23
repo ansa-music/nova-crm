@@ -2,6 +2,14 @@
 @tailwind components;
 @tailwind utilities;
 
+/* «Живая»: розовый --primary как ТЕКСТ — 3,4–4,4:1 на светлом, ниже порога
+   WCAG AA. Текст акцента — чернильным тоном (≥4,9:1), заливки и рамки прежние.
+   :where() обнуляет вес, а стоит правило сразу за утилитами: перебивает только
+   саму .text-primary, но не hover:/group-hover: и не правила компонентов ниже. */
+:where(html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx])) .text-primary {
+  color: var(--beta-accent-ink);
+}
+
 @layer base {
   /*
     Токены — «один акцент, плоско» (макет «C — плотный по статусам»):
@@ -858,6 +866,15 @@
    навигации это снова давало дыру. Вес (0,3,0) перебивает правило выше. */
 .has-bottom-nav .has-table-totals .bulk-action-bar {
   bottom: calc(32px + 0.5rem);
+}
+
+/* Тосты лежат поверх диалогов. Открыта панель справа — уходят в левый угол,
+   иначе накрывали бы её нижние кнопки. На телефоне тосты сверху. */
+@media (min-width: 640px) {
+  body:has([data-sheet-side="right"][data-state="open"]) [data-sonner-toaster][data-x-position="right"] {
+    right: auto;
+    left: 32px;
+  }
 }
 
 /* iOS: Radix scroll-lock must not freeze the sheet or leak clicks through the overlay. */
@@ -2330,15 +2347,17 @@ html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) [data-size].bg-prim
     align-self: stretch;
     margin: 8px 12px 0;
     max-width: none;
+    padding: 2px 2px 2px 10px;
     border-radius: 14px;
-    flex-wrap: wrap;
   }
   .nova-th-txt {
-    flex-basis: calc(100% - 110px);
+    flex: 1;
+    min-width: 0;
   }
   .nova-th-go {
     min-height: 44px;
-    flex: 1;
+    flex-shrink: 0;
+    border-radius: 12px;
   }
   .nova-th-x {
     width: 44px;

@@ -3,7 +3,7 @@ import { CellActionButton, sameCellAction, type CellActionView } from "@/compone
 import { CSS } from "@dnd-kit/utilities";
 import { motion } from "framer-motion";
 import { memo, useEffect, useReducer, useRef, useState } from "react";
-import { Copy, GripVertical, Lightbulb, LightbulbOff, MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpToLine, Copy, GripVertical, Lightbulb, LightbulbOff, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { TableCell } from "@/components/table/TableCell";
 import { rowExtrasSummary } from "@/utils/rowExtras";
 import { carriedLabel } from "@/utils/carryOver";
@@ -21,7 +21,10 @@ import type { CellAddress, PageColumn, PageRow } from "@/types";
 import type { DeskLink } from "@/utils/personDeskLinks";
 import type { DeadlineTone } from "@/utils/studioDeadline";
 
-const ROW_GUTTER_WIDTH = 56;
+const ROW_GUTTER_WIDTH = 82;
+
+/** Куда переставить строку из меню или Alt+↑/↓. */
+export type RowMove = "up" | "down" | "start";
 
 interface TableRowProps {
   row: PageRow;
@@ -43,6 +46,8 @@ interface TableRowProps {
   pickerKeys?: readonly string[];
   onOpenCellPicker?: (rowId: string, colKey: string) => void;
   canReorder: boolean;
+  /** Есть ли строка выше: номер в гаттере — внутри страницы, по нему не понять. */
+  canMoveUp?: boolean;
   isRowFullySelected: boolean;
   isChecked: boolean;
   pinnedKeys: string[];
@@ -77,6 +82,8 @@ interface TableRowProps {
   onMarkDone?: (rowId: string) => void;
   onInsertRowAbove?: (rowId: string) => void;
   onInsertRowBelow?: (rowId: string) => void;
+  /** Переставить строку; пункты видны, только когда порядок ручной (`canReorder`). */
+  onMoveRow?: (rowId: string, where: RowMove) => void;
   onCopyRow?: (rowId: string) => void;
   expandedColKey?: string | null;
   gutterWidth?: number;
@@ -224,6 +231,7 @@ function TableRowInner({
   pickerKeys,
   onOpenCellPicker,
   canReorder,
+  canMoveUp = true,
   isRowFullySelected,
   isChecked,
   pinnedKeys,
@@ -251,6 +259,7 @@ function TableRowInner({
   onMarkDone,
   onInsertRowAbove,
   onInsertRowBelow,
+  onMoveRow,
   onCopyRow,
   expandedColKey,
   gutterWidth = ROW_GUTTER_WIDTH,
@@ -342,6 +351,19 @@ function TableRowInner({
               <DropdownMenuItem onClick={() => onInsertRowBelow?.(row.id)} disabled={!canEdit}>
                 Вставить строку ниже
               </DropdownMenuItem>
+              {canReorder && onMoveRow && (
+                <>
+                  <DropdownMenuItem onClick={() => onMoveRow(row.id, "up")} disabled={!canMoveUp}>
+                    <ArrowUp className="h-3.5 w-3.5" /> Переместить выше
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onMoveRow(row.id, "down")}>
+                    <ArrowDown className="h-3.5 w-3.5" /> Переместить ниже
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onMoveRow(row.id, "start")} disabled={!canMoveUp}>
+                    <ArrowUpToLine className="h-3.5 w-3.5" /> В начало
+                  </DropdownMenuItem>
+                </>
+              )}
               <DropdownMenuItem onClick={() => onCopyRow?.(row.id)}>
                 Копировать строку
               </DropdownMenuItem>
@@ -420,7 +442,7 @@ function TableRowInner({
         )}
         style={{ width: gutterWidth, minWidth: gutterWidth }}
       >
-        <div className="relative flex h-full w-full items-center justify-center gap-0.5 px-0.5">
+        <div className="relative flex h-full w-full items-center justify-center gap-px px-0.5">
           {!isExpanded && (
             <motion.div
               layoutId={rowCardLayoutId(row.id)}
@@ -637,6 +659,7 @@ function tableRowEqual(prev: TableRowProps, next: TableRowProps) {
     prev.pickerKeys !== next.pickerKeys ||
     prev.onOpenCellPicker !== next.onOpenCellPicker ||
     prev.canReorder !== next.canReorder ||
+    prev.canMoveUp !== next.canMoveUp ||
     prev.isRowFullySelected !== next.isRowFullySelected ||
     prev.isChecked !== next.isChecked ||
     prev.pinnedKeys !== next.pinnedKeys ||

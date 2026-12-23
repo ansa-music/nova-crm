@@ -180,7 +180,7 @@ export function OrderCard({ order, model, onOpen, index }: OrderCardProps) {
             className={ACT_BTN}
             disabled={busy || !model.hasMyDesk || model.myDeskClosed}
             title={!model.hasMyDesk ? "У вас нет своего стола — заказ некуда положить" : model.myDeskClosed ? "Стол закрыт Owner — заказ положит Owner" : undefined}
-            onClick={() => model.take(order)}
+            onClick={() => void model.take(order)}
           >
             <Inbox className="h-3.5 w-3.5" /> {model.hasMyDesk ? "Забрать в стол" : "Нет своего стола"}
           </Button>

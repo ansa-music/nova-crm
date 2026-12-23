@@ -1098,6 +1098,7 @@ export default function SchedulePage() {
       }
       if (event.key === "Escape") {
         if (paletteOpen) return; // палитру закроет сама всплывашка
+        event.preventDefault();
         selection.clear();
         return;
       }
@@ -1890,7 +1891,11 @@ export default function SchedulePage() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") setQuery("");
+                  // Стёрли поиск — этот Esc потрачен: окно заказа сверху не трогает.
+                  if (e.key === "Escape" && query) {
+                    e.preventDefault();
+                    setQuery("");
+                  }
                   // Один найденный — Enter открывает его: неделю у того, кто её
                   // правит, иначе весь месяц человека.
                   if (e.key === "Enter" && foundCount === 1) onNameClick(flatRows[0]);
@@ -2070,6 +2075,7 @@ export default function SchedulePage() {
               density={density}
               meUid={uid}
               canEdit={canEdit && (isPattern ? templateReady : scheduleReady)}
+              ownLetterKeys={canEdit && selection.selected.size > 0}
               selection={selection}
               pending={pendingKeys}
               onSelectColumn={selectColumn}

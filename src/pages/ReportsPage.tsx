@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link } from "react-router";
 import { Download, HardHat, Trophy, UserRound } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -6,11 +6,12 @@ import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
 import { formatMoneyCompact, ordersWord } from "@/components/overview/OverviewParts";
 import { ScoreMeter } from "@/components/technicians/ScoreRating";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/hooks/useAuth";
 import { useCurrentPeriodKey, usePeriodSettings } from "@/hooks/useCurrentPeriodKey";
-import { useDeskLoadHistory, useDeskLoads, useOrderRatingTotals } from "@/hooks/useDeskLoads";
+import { useDeskLoadHistoryState, useDeskLoads, useOrderRatingTotals } from "@/hooks/useDeskLoads";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useUrlState } from "@/hooks/useUrlState";
 import { useWorkspace } from "@/hooks/useWorkspace";
@@ -20,7 +21,7 @@ import { buildOsAbs, sortOsAbs, type OsAbsRow } from "@/utils/absStats";
 import { cn } from "@/utils/cn";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { downloadCsv } from "@/utils/csv";
-import { formatCurrency, formatNumber } from "@/utils/format";
+import { formatCurrency, formatNumber, maskAmount } from "@/utils/format";
 import { bonusForPlace, buildOverview, rankByDone, type OverviewTechnician } from "@/utils/overviewStats";
 import { osPayOf, techBonusesOf } from "@/utils/payment";
 import { periodLabel, periodNoun, periodRange, periodShortLabel, recentPeriodKeys } from "@/utils/periods";
@@ -33,6 +34,8 @@ const NO_OPTIONS: StatusOption[] = [];
 const PERIODS_SHOWN = 12;
 const VIEWS = ["techs", "os"] as const;
 type View = (typeof VIEWS)[number];
+/** Апсейлы ОС не прочитались: «—» и 0 читались бы как «апсейлов не было». */
+const UNREAD = "не прочиталось";
 
 /**
  * «Отчёты» — итоги прошлых периодов (просьба Nurba 26.09.2026: «оставить
@@ -59,7 +62,7 @@ export default function ReportsPage() {
   const range = useMemo(() => periodRange(selected, periods), [selected, periods]);
 
   const { loads, failed: loadsFailed } = useDeskLoads(activeWorkspaceId, enabled && isCurrent);
-  const history = useDeskLoadHistory(activeWorkspaceId, keys[0], enabled);
+  const { history, status: archiveStatus, retry: retryArchive } = useDeskLoadHistoryState(activeWorkspaceId, keys[0], enabled);
   const { totals: ratingTotals } = useOrderRatingTotals(activeWorkspaceId, selected, enabled && view === "techs");
 
   // Столы — все, включая неактуальные: стол, ушедший в архив в октябре, в
@@ -109,6 +112,8 @@ export default function ReportsPage() {
 
   // Апсейлы ОС — сводки столов ОС за диапазон периода (кэш 15 мин на диапазон).
   const [osStats, setOsStats] = useState<Record<string, OsDeskMonthStats | "error">>({});
+  // «Повторить»: удачные чтения в кэше, заново читаются только неудачные столы.
+  const [statsAttempt, setStatsAttempt] = useState(0);
   const osDeskKey = osDesks.map((d) => d.id).join(",");
   useEffect(() => {
     setOsStats({});
@@ -125,7 +130,7 @@ export default function ReportsPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeWorkspaceId, osDeskKey, view, range]);
+  }, [activeWorkspaceId, osDeskKey, view, range, statsAttempt]);
 
   const osRows = useMemo(
     () =>
@@ -151,13 +156,23 @@ export default function ReportsPage() {
       ),
     [members, pages, periodLoads, selected, currentTabOf, statusOptions, kinds, osPay, osStats]
   );
+  const upsellFailed = useMemo(
+    () => new Set(osRows.filter((r) => osStats[r.member.uid] === "error").map((r) => r.member.uid)),
+    [osRows, osStats]
+  );
 
   const label = periodLabel(selected, periods);
   const noun = periodNoun(selected);
   const counted = periodLoads.length > 0;
+  // «Счётчиков нет» — только когда чтение удалось: пока грузится или не
+  // прочиталось, это было бы неправдой.
+  const waiting = !isCurrent && archiveStatus === "loading";
+  const unread = isCurrent ? loadsFailed : archiveStatus === "failed";
   const loadingUpsell = osDesks.some((d) => d.responsibleUserId && !osStats[d.responsibleUserId]);
 
   const exportCsv = () => {
+    // «Скрыть суммы»: в файле те же «•••», что на экране. Пустое остаётся пустым.
+    const sum = (value: number) => maskAmount(String(value));
     const file = `otchet-${selected}-${view}.csv`;
     if (view === "techs") {
       downloadCsv(
@@ -168,29 +183,32 @@ export default function ReportsPage() {
           personLabel(t.member),
           t.counted ? String(t.summary.total) : "",
           t.counted ? String(t.summary.done) : "",
-          t.counted ? String(t.doneTotal) : "",
-          t.counted ? String(t.grandTotal) : "",
-          t.counted ? String(t.paymentTotal) : "",
+          t.counted ? sum(t.doneTotal) : "",
+          t.counted ? sum(t.grandTotal) : "",
+          t.counted ? sum(t.paymentTotal) : "",
           t.ratingAvg !== null ? formatScore(t.ratingAvg) : "",
           String(t.ratingCount),
-          String(bonusForPlace(bonuses, i, t.doneTotal)),
+          sum(bonusForPlace(bonuses, i, t.doneTotal)),
         ])
       );
     } else {
       downloadCsv(
         file,
         ["ОС", "Заказов", "Готово", "KPI, %", "Апсейл после комиссии", "% от апсейла", "Порог KPI", "Топ-1 KPI", "Итого доплат"],
-        osRows.map((r) => [
-          personLabel(r.member),
-          String(r.summary.total),
-          String(r.done),
-          r.kpiPct === null ? "" : String(r.kpiPct),
-          r.upsellNet === null ? "" : String(r.upsellNet),
-          String(r.upsellPay),
-          r.tier ? String(r.tier.amount) : "",
-          String(r.kpiTopPay),
-          String(r.totalPay),
-        ])
+        osRows.map((r) => {
+          const failed = upsellFailed.has(r.member.uid);
+          return [
+            personLabel(r.member),
+            String(r.summary.total),
+            String(r.done),
+            r.kpiPct === null ? "" : String(r.kpiPct),
+            failed ? UNREAD : r.upsellNet === null ? "" : sum(r.upsellNet),
+            failed ? UNREAD : sum(r.upsellPay),
+            r.tier ? sum(r.tier.amount) : "",
+            sum(r.kpiTopPay),
+            failed ? UNREAD : sum(r.totalPay),
+          ];
+        })
       );
     }
   };
@@ -213,7 +231,7 @@ export default function ReportsPage() {
         title="Отчёты за периоды"
         description="Касса и «Готово» технарей, KPI и апсейлы ОС — по каждому периоду. Прошлые периоды берутся из архива счётчиков, текущий — вживую."
         actions={
-          <Button variant="outline" className="min-h-11 gap-1.5 sm:min-h-9" onClick={exportCsv} disabled={view === "techs" ? techRanked.length === 0 : osRows.length === 0}>
+          <Button variant="outline" className="min-h-11 gap-1.5 sm:min-h-9" onClick={exportCsv} disabled={!counted || (view === "techs" ? techRanked.length === 0 : osRows.length === 0)}>
             <Download className="h-4 w-4" /> Скачать CSV
           </Button>
         }
@@ -257,7 +275,37 @@ export default function ReportsPage() {
         </p>
       )}
 
-      {!counted ? (
+      {unread && !isCurrent && (
+        <Alert
+          tone="error"
+          title="Архив счётчиков не прочитался"
+          action={
+            <Button size="sm" variant="outline" onClick={retryArchive}>
+              Повторить
+            </Button>
+          }
+        >
+          Есть ли цифры за этот период — пока неизвестно.
+        </Alert>
+      )}
+
+      {counted && view === "os" && upsellFailed.size > 0 && (
+        <Alert
+          tone="warning"
+          title="Апсейлы части ОС не прочитались — доплаты занижены"
+          action={
+            <Button size="sm" variant="outline" onClick={() => setStatsAttempt((n) => n + 1)}>
+              Повторить
+            </Button>
+          }
+        >
+          В строках этих ОС — «{UNREAD}», в «Итого» их апсейлов нет.
+        </Alert>
+      )}
+
+      {waiting ? (
+        <Skeleton className="h-96 rounded-2xl" />
+      ) : unread && !counted ? null : !counted ? (
         <EmptyState
           eyebrow={label}
           title={isCurrent ? "Счётчиков за этот период ещё нет" : "За этот период счётчики не архивированы"}
@@ -271,7 +319,7 @@ export default function ReportsPage() {
       ) : view === "techs" ? (
         <TechTable ranked={techRanked} bonuses={bonuses} myUid={uid} noun={noun} />
       ) : (
-        <OsTable rows={osRows} settings={osPay} myUid={uid} noun={noun} loadingUpsell={loadingUpsell} />
+        <OsTable rows={osRows} settings={osPay} myUid={uid} noun={noun} loadingUpsell={loadingUpsell} upsellFailed={upsellFailed} />
       )}
 
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
@@ -288,6 +336,19 @@ const th = "px-2 py-2 text-left text-[10.5px] font-semibold uppercase tracking-w
 const thNum = cn(th, "text-right");
 const td = "px-2 py-2 align-middle";
 const tdNum = cn(td, "text-right font-mono text-[12.5px] tabular-nums");
+
+// На телефоне таблицу листают вбок: имя стоит у левого края, иначе не видно, чьи
+// это цифры. Фон у липкой клетки непрозрачный и того же тона, что у строки, —
+// иначе цифры просвечивают сквозь имя. Черты строк — на клетках (border-separate):
+// общие черты collapse остаются под липкой клеткой.
+const TABLE =
+  "w-full border-separate border-spacing-0 text-sm [&_tbody>tr+tr>td]:border-t [&_tbody>tr+tr>td]:border-border/60 [&_tfoot_td]:border-t [&_tfoot_td]:border-border [&_thead_th]:border-b [&_thead_th]:border-border";
+const NAME_CELL = "sticky left-0 z-[1] w-[9rem] max-w-[9rem] sm:w-auto sm:max-w-none";
+const tinted = (tone: string): CSSProperties => ({ background: `linear-gradient(${tone}, ${tone}), hsl(var(--card))` });
+const HEAD_BG = tinted("hsl(var(--muted) / 0.4)");
+const FOOT_BG = tinted("hsl(var(--muted) / 0.3)");
+const ME_BG = tinted("hsl(var(--primary) / 0.06)");
+const ROW_BG: CSSProperties = { background: "hsl(var(--card))" };
 
 function money(value: number) {
   return <span title={formatCurrency(value)}>{formatMoneyCompact(value)}</span>;
@@ -307,12 +368,12 @@ function TechTable({ ranked, bonuses, myUid, noun }: { ranked: OverviewTechnicia
     bonus: ranked.slice(0, 3).reduce((n, t, i) => n + bonusForPlace(bonuses, i, t.doneTotal), 0),
   };
   return (
-    <div className="overflow-x-auto rounded-xl border border-border">
-      <table className="w-full min-w-[760px] border-collapse text-sm">
-        <thead className="border-b border-border bg-muted/40">
+    <div className="overflow-x-auto rounded-xl border border-border bg-card">
+      <table className={cn(TABLE, "min-w-[760px]")}>
+        <thead className="bg-muted/40">
           <tr>
             <th className={cn(th, "w-10")}>#</th>
-            <th className={th}>Технарь</th>
+            <th className={cn(th, NAME_CELL)} style={HEAD_BG}>Технарь</th>
             <th className={thNum}>Заказов</th>
             <th className={thNum}>Готово, шт.</th>
             <th className={thNum}>Касса «Готово»</th>
@@ -322,18 +383,18 @@ function TechTable({ ranked, bonuses, myUid, noun }: { ranked: OverviewTechnicia
             <th className={thNum}>Премия</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-border/60">
+        <tbody>
           {ranked.map((t, i) => {
             const me = t.member.uid === myUid;
             const bonus = bonusForPlace(bonuses, i, t.doneTotal);
             return (
               <tr key={t.member.uid} className={cn(me && "bg-primary/[0.06]")}>
                 <td className={cn(td, "text-muted-foreground tabular-nums")}>{i + 1}</td>
-                <td className={td}>
+                <td className={cn(td, NAME_CELL)} style={me ? ME_BG : ROW_BG}>
                   <span className="flex min-w-0 items-center gap-2">
                     <MemberAvatar id={t.member.uid} name={t.member.name} nickname={t.member.nickname} photoURL={t.member.photoURL} className="h-6 w-6 shrink-0" />
                     <span className="truncate font-medium">{personLabel(t.member)}</span>
-                    {me ? <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">вы</span> : null}
+                    {me ? <span className="shrink-0 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">вы</span> : null}
                   </span>
                 </td>
                 {t.counted ? (
@@ -357,9 +418,10 @@ function TechTable({ ranked, bonuses, myUid, noun }: { ranked: OverviewTechnicia
             );
           })}
         </tbody>
-        <tfoot className="border-t border-border bg-muted/30 font-medium">
+        <tfoot className="bg-muted/30 font-medium">
           <tr>
-            <td className={td} colSpan={2}>
+            <td className={td} />
+            <td className={cn(td, NAME_CELL)} style={FOOT_BG}>
               Итого · {counted.length} из {ranked.length}
             </td>
             <td className={tdNum}>{formatNumber(totals.orders)}</td>
@@ -382,12 +444,15 @@ function OsTable({
   myUid,
   noun,
   loadingUpsell,
+  upsellFailed,
 }: {
   rows: OsAbsRow[];
   settings: ReturnType<typeof osPayOf>;
   myUid: string;
   noun: string;
   loadingUpsell: boolean;
+  /** ОС, чей стол не прочитался: апсейл неизвестен, а не ноль. */
+  upsellFailed: ReadonlySet<string>;
 }) {
   if (rows.length === 0) {
     return <EmptyState eyebrow="ОС" title="Нет ОС с ником" description="KPI считается по нику ОС в заказах: закрепите ник ОС на «Команде»." bordered />;
@@ -400,11 +465,11 @@ function OsTable({
     pay: rows.reduce((n, r) => n + r.totalPay, 0),
   };
   return (
-    <div className="overflow-x-auto rounded-xl border border-border">
-      <table className="w-full min-w-[820px] border-collapse text-sm">
-        <thead className="border-b border-border bg-muted/40">
+    <div className="overflow-x-auto rounded-xl border border-border bg-card">
+      <table className={cn(TABLE, "min-w-[820px]")}>
+        <thead className="bg-muted/40">
           <tr>
-            <th className={th}>ОС</th>
+            <th className={cn(th, NAME_CELL)} style={HEAD_BG}>ОС</th>
             <th className={thNum}>Заказов</th>
             <th className={thNum}>Готово</th>
             <th className={thNum}>KPI</th>
@@ -415,17 +480,18 @@ function OsTable({
             <th className={thNum}>Итого доплат</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-border/60">
+        <tbody>
           {rows.map((r) => {
             const me = r.member.uid === myUid;
+            const failed = upsellFailed.has(r.member.uid);
             return (
               <tr key={r.member.uid} className={cn(me && "bg-primary/[0.06]")}>
-                <td className={td}>
+                <td className={cn(td, NAME_CELL)} style={me ? ME_BG : ROW_BG}>
                   <span className="flex min-w-0 items-center gap-2">
                     <MemberAvatar id={r.member.uid} name={r.member.name} nickname={r.member.nickname} photoURL={r.member.photoURL} className="h-6 w-6 shrink-0" />
                     <span className="truncate font-medium">{personLabel(r.member)}</span>
-                    {me ? <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">вы</span> : null}
-                    {r.kpiPlace && r.kpiPlace <= 3 ? <span className="text-[10px] text-muted-foreground">#{r.kpiPlace} KPI</span> : null}
+                    {me ? <span className="shrink-0 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">вы</span> : null}
+                    {r.kpiPlace && r.kpiPlace <= 3 ? <span className="hidden shrink-0 text-[10px] text-muted-foreground sm:inline">#{r.kpiPlace} KPI</span> : null}
                   </span>
                 </td>
                 <td className={tdNum}>{formatNumber(r.summary.total)}</td>
@@ -434,19 +500,24 @@ function OsTable({
                   {r.kpiPct === null ? "—" : `${r.kpiPct}%`}
                 </td>
                 <td className={tdNum} title={r.upsellGross !== null ? `вписано ${formatCurrency(r.upsellGross)}` : undefined}>
-                  {r.upsellNet === null ? (loadingUpsell ? "…" : "—") : money(r.upsellNet)}
+                  {failed ? <span className="whitespace-nowrap text-destructive">{UNREAD}</span> : r.upsellNet === null ? (loadingUpsell ? "…" : "—") : money(r.upsellNet)}
                 </td>
-                <td className={tdNum}>{money(r.upsellPay)}</td>
+                <td className={tdNum}>{failed ? "—" : money(r.upsellPay)}</td>
                 <td className={tdNum}>{r.tier ? money(r.tier.amount) : "—"}</td>
                 <td className={tdNum}>{r.kpiTopPay > 0 ? money(r.kpiTopPay) : "—"}</td>
-                <td className={cn(tdNum, "font-semibold text-success")}>{money(r.totalPay)}</td>
+                <td className={cn(tdNum, "font-semibold text-success")}>
+                  {money(r.totalPay)}
+                  {failed ? <span className="block text-[10px] font-normal text-destructive">без апсейла</span> : null}
+                </td>
               </tr>
             );
           })}
         </tbody>
-        <tfoot className="border-t border-border bg-muted/30 font-medium">
+        <tfoot className="bg-muted/30 font-medium">
           <tr>
-            <td className={td}>Итого за {noun}</td>
+            <td className={cn(td, NAME_CELL)} style={FOOT_BG}>
+              Итого за {noun}
+            </td>
             <td className={tdNum}>{formatNumber(totals.orders)}</td>
             <td className={tdNum}>{formatNumber(totals.done)}</td>
             <td className={tdNum}>{totals.orders ? `${Math.round((totals.done / totals.orders) * 100)}%` : "—"}</td>

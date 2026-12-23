@@ -201,7 +201,8 @@ export default function OsDesksPage() {
               <Tile label={`За ${monthName}`} value={String(totals.month)} hint="заказов у всех" />
               <Tile label="Цена" value={formatCurrency(totals.price)} hint="за месяц" />
               <Tile label="Апсейл" value={formatCurrency(totals.upsell)} hint="за месяц" />
-              <Tile label="Касса" value={formatCurrency(totals.net)} hint="за вычетом комиссий" />
+              {/* Пятая плитка: на телефоне — во всю ширину, иначе рядом с ней дыра. */}
+              <Tile label="Касса" value={formatCurrency(totals.net)} hint="за вычетом комиссий" className="max-sm:col-span-2" />
             </div>
           )}
           <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr))]">
@@ -385,9 +386,9 @@ function nameOf(owner: WorkspaceMember | null, page: WorkspacePage): string {
   return owner ? displayNameOf(owner) : page.name;
 }
 
-function Tile({ label, value, hint }: { label: string; value: string; hint: string }) {
+function Tile({ label, value, hint, className }: { label: string; value: string; hint: string; className?: string }) {
   return (
-    <div className="min-w-0 rounded-xl border border-border/70 bg-card/60 p-3">
+    <div className={cn("min-w-0 rounded-xl border border-border/70 bg-card/60 p-3", className)}>
       <p className="truncate text-[11px] uppercase tracking-[0.12em] text-muted-foreground">{label}</p>
       <p className="mt-0.5 truncate text-lg font-semibold tabular-nums">{value}</p>
       <p className="truncate text-[11px] text-muted-foreground">{hint}</p>

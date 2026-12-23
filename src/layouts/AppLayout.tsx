@@ -1,5 +1,5 @@
 // PATH: src/layouts/AppLayout.tsx  (REPLACES EXISTING)
-import { memo, useCallback, useState, useEffect } from "react";
+import { memo, useCallback, useState, useEffect, useRef } from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
 import { Building2, Lock, Plus } from "lucide-react";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -68,6 +68,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useTableDiagWatch } from "@/hooks/useTableDiagWatch";
 import { useIsMobile, useIsTablet } from "@/hooks/useMediaQuery";
+import { useMainScroll } from "@/hooks/useMainScroll";
 import { useUiStore } from "@/store/uiStore";
 import { SkinPromoBanner } from "@/components/layout/SkinPromoBanner";
 import { MiniGameHost } from "@/components/common/MiniGameHost";
@@ -313,13 +314,21 @@ const AppChrome = memo(function AppChrome({
   const openCreatePage = useCallback(() => setCreatePageOpen(true), [setCreatePageOpen]);
   const openCreateWorkspace = useCallback(() => setCreateWorkspaceOpen(true), [setCreateWorkspaceOpen]);
 
+  // Прокрутка <main>: новый раздел — с начала, «Назад» — на прежнее место.
+  const mainRef = useRef<HTMLElement>(null);
+  useMainScroll(mainRef);
+
+  // Из полного экрана выводит только «пустой» Esc: первый Esc отменяет правку
+  // ячейки, снимает выделение или закрывает открытое окно — и карточку нового
+  // заказа (`data-over-dialog`): она поверх стола и закрывается своим Esc.
   useEffect(() => {
     if (!chromeHidden) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.code === "Escape") {
-        setTableFullscreen(false);
-        setTableImmersive(false);
-      }
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [data-radix-popper-content-wrapper], [data-over-dialog]')) return;
+      e.preventDefault();
+      setTableFullscreen(false);
+      setTableImmersive(false);
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -361,7 +370,7 @@ const AppChrome = memo(function AppChrome({
         {/* overflow-x задан явно: один `overflow-y-auto` даёт и горизонтальный
             скролл, и широкие страницы ездили бы вместе с рейкой; вбок
             прокручиваются только их собственные контейнеры. */}
-        <main className={`flex min-h-0 flex-1 flex-col ${isOnTablePage ? "overflow-hidden" : "overflow-x-hidden overflow-y-auto"} scrollbar-thin`}>
+        <main ref={mainRef} className={`flex min-h-0 flex-1 flex-col ${isOnTablePage ? "overflow-hidden" : "overflow-x-hidden overflow-y-auto"} scrollbar-thin`}>
           <PageShell>
             <ErrorBoundary compact key={amountsHidden ? `${location.pathname}#amounts-hidden` : location.pathname}>
               <Outlet />

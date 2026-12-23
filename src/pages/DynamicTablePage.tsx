@@ -46,7 +46,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AccessDenied } from "@/components/common/AccessDenied";
-import { DataTable } from "@/components/table/DataTable";
+import { DataTable, forgetTabViews } from "@/components/table/DataTable";
 import { TableChromeExit } from "@/components/table/TableChromeExit";
 import { SubPageTabs } from "@/components/table/SubPageTabs";
 import { SubPageStats } from "@/components/table/SubPageStats";
@@ -63,6 +63,7 @@ import { useDeskOriginalMode } from "@/hooks/useDeskOriginal";
 import { useAmountsHidden } from "@/hooks/useAmountsHidden";
 import { hasFullAccess } from "@/utils/permissions";
 import { useCarryOver } from "@/hooks/useCarryOver";
+import { dropCarryCandidates } from "@/services/rows/carryOver";
 import { useStudioMode, useStudioSaved } from "@/config/studio";
 import { toast } from "@/components/ui/sonner";
 import { RequestDeskViewButton } from "@/components/pagesnav/RequestDeskViewButton";
@@ -743,7 +744,8 @@ export default function DynamicTablePage() {
 
   function goBack() {
     if (cameFrom) {
-      navigate(cameFrom.to);
+      // Вернуть и место в списке, откуда пришли (см. useMainScroll).
+      navigate(cameFrom.to, { state: { restoreScroll: true } });
       return;
     }
     // `idx` в history.state ставит роутер: 0 — эта запись первая в вкладке,
@@ -1783,6 +1785,9 @@ export default function DynamicTablePage() {
     responsibleOptions: activeWorkspace?.responsibleOptions,
   });
 
+  // Поиск, фильтры и прокрутка по вкладкам живут, пока открыт этот стол.
+  useEffect(() => () => forgetTabViews(), [pageId]);
+
   // Перенос незавершённых заказов из прошлого периода — плашка над столом и
   // окно выбора (просьба Nurba 26.09.2026).
   const carry = useCarryOver({
@@ -1797,6 +1802,13 @@ export default function DynamicTablePage() {
     canEdit: Boolean(page && permissions.canEditPageData(page)),
     toTabRows: subPageRows,
   });
+  // Ушли со вкладки — в ней могли закрыть или дописать заказы: «осталось N»
+  // на плашке следующего периода посчитается заново, а не из памяти.
+  const deskWorkspaceId = page?.workspaceId;
+  useEffect(() => {
+    if (!deskWorkspaceId || !pageId || !activeSubPageId) return;
+    return () => dropCarryCandidates(deskWorkspaceId, pageId, activeSubPageId);
+  }, [deskWorkspaceId, pageId, activeSubPageId]);
   // Имена вкладок по id — подпись «перенесён из «16–30 сен»» у строк.
   const tabNames = useMemo(
     () => Object.fromEntries(subPages.map((s) => [s.id, s.name])) as Record<string, string>,
@@ -1981,6 +1993,7 @@ export default function DynamicTablePage() {
       title: "Заказ ведёт ОС. Попросить его поставить «Готово» или другой статус",
       tone: "neutral",
       icon: "hand",
+      labelOnHover: true,
     };
   }
 

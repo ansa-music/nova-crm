@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { formChanged, useDirtyClose } from "@/hooks/useDirtyClose";
 import { addOsSheetRow, osSheetErrorText } from "@/services/osSheetService";
 import { formatDate } from "@/utils/date";
-import { checkOsSheetValue, columnTitle, osEditReasonText, type OsSheetTab } from "@/utils/osSheet";
+import { checkOsSheetValue, columnTitle, followColumns, osEditReasonText, type OsSheetTab } from "@/utils/osSheet";
 
 /**
  * Новая строка в конец листа «Таблицы ОС»: поле на каждый видимый столбец,
@@ -33,7 +34,13 @@ export function OsSheetAddRowDialog({
       .filter(({ c, col }) => !col.formula && !hidden.has(c));
   }, [tab]);
   const [values, setValues] = useState<Record<number, string>>({});
+  /** С чем форма открылась (дата и свой ник) — это ещё не «заполнено». */
+  const [initialValues, setInitialValues] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState(false);
+  /** Подписи полей, под которыми сейчас лежат `values` (они хранятся по номеру столбца). */
+  const titlesKey = JSON.stringify(fields.map((f) => [f.c, f.title]));
+  const seededTitles = useRef(titlesKey);
+  const guard = useDirtyClose(formChanged(values, initialValues), () => onOpenChange(false), busy);
 
   useEffect(() => {
     if (!open) return;
@@ -50,7 +57,41 @@ export function OsSheetAddRowDialog({
       }
     }
     setValues(initial);
-  }, [open, fields, myName]);
+    setInitialValues(initial);
+    seededTitles.current = titlesKey;
+    // Только на открытии: `fields` — новый массив на каждом опросе таблицы, и
+    // форма стирала сама себя раз в 20 секунд.
+  }, [open]);
+
+  // Пока форма открыта, в самой Google-таблице могли вставить или убрать столбец:
+  // набранное переезжает за своей подписью, а не остаётся под чужой.
+  useEffect(() => {
+    if (!open || seededTitles.current === titlesKey) return;
+    const before = JSON.parse(seededTitles.current) as Array<[number, string]>;
+    seededTitles.current = titlesKey;
+    const moved = followColumns(
+      before,
+      fields.map((f): [number, string] => [f.c, f.title])
+    );
+    const follow = (prev: Record<number, string>) => {
+      const next: Record<number, string> = {};
+      for (const [key, value] of Object.entries(prev)) {
+        const to = moved.get(Number(key));
+        if (to !== undefined) next[to] = value;
+      }
+      return next;
+    };
+    const lost = before
+      .filter(([c]) => !moved.has(c) && (values[c] ?? "").trim() && values[c] !== initialValues[c])
+      .map(([c, title]) => `${title}: ${values[c]}`);
+    setValues(follow);
+    setInitialValues(follow);
+    if (lost.length) {
+      toast.warning("В таблице убрали столбец, который вы заполнили", { description: lost.join(" · "), duration: 20_000 });
+    } else toast.info("Столбцы в таблице изменились — проверьте поля перед отправкой");
+    // `values` и `initialValues` — те, что на экране в момент смены столбцов.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, titlesKey, fields]);
 
   const submit = async () => {
     const cells: Array<[number, string]> = [];
@@ -82,7 +123,7 @@ export function OsSheetAddRowDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg" data-os-sheet-add>
+      <DialogContent className="max-w-lg" data-os-sheet-add {...guard}>
         <DialogHeader>
           <DialogTitle>Новая строка</DialogTitle>
           <DialogDescription>

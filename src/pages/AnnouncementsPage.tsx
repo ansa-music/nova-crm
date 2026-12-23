@@ -21,6 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAnnouncements } from "@/hooks/useAnnouncements";
 import { archiveAnnouncement, deleteAnnouncement, togglePinAnnouncement } from "@/services/announcementService";
 import { formatDate } from "@/utils/date";
+import { firestoreErrorText } from "@/utils/dbError";
 import { cn } from "@/utils/cn";
 import type { Announcement, AnnouncementPriority } from "@/types";
 import { confirmDialog } from "@/utils/appDialog";
@@ -76,17 +77,32 @@ export default function AnnouncementsPage() {
   if (!activeWorkspaceId) return null;
 
   async function handleTogglePin(a: Announcement) {
-    await togglePinAnnouncement(activeWorkspaceId!, a.id, !a.pinned);
+    try {
+      await togglePinAnnouncement(activeWorkspaceId!, a.id, !a.pinned);
+    } catch (error) {
+      toast.error(firestoreErrorText(error, a.pinned ? "Не удалось открепить объявление" : "Не удалось закрепить объявление"));
+      return;
+    }
     void reload();
   }
   async function handleArchive(a: Announcement) {
-    await archiveAnnouncement(activeWorkspaceId!, a.id, !a.isArchived);
+    try {
+      await archiveAnnouncement(activeWorkspaceId!, a.id, !a.isArchived);
+    } catch (error) {
+      toast.error(firestoreErrorText(error, a.isArchived ? "Не удалось вернуть из архива" : "Не удалось убрать в архив"));
+      return;
+    }
     void reload();
     toast.success(a.isArchived ? "Объявление восстановлено" : "Объявление в архиве");
   }
   async function handleDelete(a: Announcement) {
     if (!(await confirmDialog({ title: `Удалить объявление «${a.title}»?`, destructive: true }))) return;
-    await deleteAnnouncement(activeWorkspaceId!, a.id);
+    try {
+      await deleteAnnouncement(activeWorkspaceId!, a.id);
+    } catch (error) {
+      toast.error(firestoreErrorText(error, "Не удалось удалить объявление"));
+      return;
+    }
     void reload();
     toast.success("Объявление удалено");
   }

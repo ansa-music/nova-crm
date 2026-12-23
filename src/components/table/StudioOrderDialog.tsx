@@ -6,6 +6,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { formChanged, useDirtyClose } from "@/hooks/useDirtyClose";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { STUDIO_CUSTOM_FIELDS, STUDIO_PAY_BANK_FIELD_ID, STUDIO_WORK_TYPE_FIELD_ID } from "@/config/studio";
 import { isOptionColumn } from "@/utils/columnOptions";
@@ -78,6 +79,7 @@ export function StudioOrderDialog({ open, onOpenChange, columns, onSave }: Studi
   const banks = useMemo(() => choicesFor(targets.payBank, STUDIO_PAY_BANK_FIELD_ID), [targets.payBank]);
   const [form, setForm] = useState<StudioOrderForm>(EMPTY);
   const [saving, setSaving] = useState(false);
+  const guard = useDirtyClose(formChanged(form, EMPTY), () => onOpenChange(false), saving);
   const clientRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -275,7 +277,7 @@ export function StudioOrderDialog({ open, onOpenChange, columns, onSave }: Studi
   if (mobile) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" className="flex flex-col gap-3">
+        <SheetContent side="bottom" className="flex flex-col gap-3" {...guard}>
           <SheetHeader className="pr-10">
             <SheetTitle>Новый заказ</SheetTitle>
             <SheetDescription>{description}</SheetDescription>
@@ -287,7 +289,7 @@ export function StudioOrderDialog({ open, onOpenChange, columns, onSave }: Studi
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md gap-3 p-5">
+      <DialogContent className="max-w-md gap-3 p-5" {...guard}>
         <DialogHeader>
           <DialogTitle>Новый заказ</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

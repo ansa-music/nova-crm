@@ -119,13 +119,13 @@ export function ChanceRulesEditor({ compact = false }: { compact?: boolean }) {
 
 /**
  * Кнопка «Шансы» на «Заказах» (просьба владельца 10.12.2026: «панель не
- * должна мешать»): маленькая круглая кнопка у левого нижнего края списка
- * (справа — «Наверх»), по нажатию — окошко с правилами; на телефоне — лист
- * снизу. Свёрнуто всегда. Owner здесь видит ТО ЖЕ, что руководство: только
+ * должна мешать»): маленькая круглая кнопка в строке над списком, по нажатию —
+ * окошко с правилами; на телефоне — лист снизу. Раньше она плавала у левого
+ * нижнего края и ложилась на «Выдать» у карточек. Свёрнуто всегда. Owner здесь видит ТО ЖЕ, что руководство: только
  * правила, без процентов и весов — и никаких запросов шансов с этого экрана.
  * Точечная подкрутка Owner — «Настройки → Рандом».
  */
-export function ChancesCornerButton() {
+export function ChancesButton() {
   const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const { activeWorkspaceId } = useWorkspace();
@@ -141,41 +141,35 @@ export function ChancesCornerButton() {
       data-chances-button
       onClick={mobile ? () => setOpen(true) : undefined}
       className={cn(
-        "pointer-events-auto relative flex h-11 w-11 items-center justify-center rounded-full border border-border bg-popover text-foreground hover:text-primary",
+        "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-popover text-foreground hover:text-primary sm:h-9 sm:w-9",
         open && "text-primary"
       )}
     >
-      <Dices className="h-5 w-5" aria-hidden />
-      {active ? <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary" aria-hidden /> : null}
+      <Dices className="h-5 w-5 sm:h-4 sm:w-4" aria-hidden />
+      {active ? <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary sm:right-0.5 sm:top-0.5" aria-hidden /> : null}
     </button>
   );
 
-  return (
-    <div className="pointer-events-none sticky bottom-4 z-10 h-0" data-chances-corner>
-      <div className="absolute bottom-0 left-0">
-        {mobile ? (
-          <>
-            {trigger}
-            <Sheet open={open} onOpenChange={setOpen}>
-              <SheetContent side="bottom" className="flex flex-col gap-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
-                <SheetTitle className="text-base">Шансы «Фортуны»</SheetTitle>
-                <SheetDescription className="sr-only">Правила шансов для всех, кто выдаёт</SheetDescription>
-                <div className="min-h-0 overflow-y-auto">
-                  <ChanceRulesEditor compact />
-                </div>
-              </SheetContent>
-            </Sheet>
-          </>
-        ) : (
-          <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-            <PopoverContent side="top" align="start" className="w-[340px] max-w-[calc(100vw-2rem)] p-3">
-              <p className="mb-2 text-[13px] font-medium">Шансы «Фортуны»</p>
-              <ChanceRulesEditor compact />
-            </PopoverContent>
-          </Popover>
-        )}
-      </div>
-    </div>
+  return mobile ? (
+    <>
+      {trigger}
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent side="bottom" className="flex flex-col gap-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <SheetTitle className="text-base">Шансы «Фортуны»</SheetTitle>
+          <SheetDescription className="sr-only">Правила шансов для всех, кто выдаёт</SheetDescription>
+          <div className="min-h-0 overflow-y-auto">
+            <ChanceRulesEditor compact />
+          </div>
+        </SheetContent>
+      </Sheet>
+    </>
+  ) : (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent side="bottom" align="start" className="w-[340px] max-w-[calc(100vw-2rem)] p-3">
+        <p className="mb-2 text-[13px] font-medium">Шансы «Фортуны»</p>
+        <ChanceRulesEditor compact />
+      </PopoverContent>
+    </Popover>
   );
 }

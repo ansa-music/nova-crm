@@ -1,12 +1,36 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import { useBackCloses } from "@/hooks/useBackCloses";
 import { cn } from "@/utils/cn";
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogPortal = DialogPrimitive.Portal;
 export const DialogClose = DialogPrimitive.Close;
+
+/** Событие «нажали или ушли фокусом мимо окна» у DialogContent и SheetContent. */
+export type OutsideInteraction = Parameters<
+  NonNullable<React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>["onInteractOutside"]>
+>[0];
+
+/**
+ * Окно заказа (`data-over-dialog`) и тосты лежат поверх диалога, но вне его: для
+ * Radix нажатие на них — «мимо окна», и «Позже» закрывало форму под ним вместе с
+ * введённым. `data-closes-dialog` — кнопка, которая уводит на другой экран: под
+ * ней диалог закрывается, иначе он остался бы поверх новой страницы.
+ */
+export function keepOpenUnderPopup(e: OutsideInteraction) {
+  if (!(e.target instanceof Element)) return;
+  if (!e.target.closest("[data-over-dialog], [data-sonner-toaster], [data-sonner-toast]")) return;
+  if (!e.target.closest("[data-closes-dialog]")) e.preventDefault();
+}
+
+/** «Назад» на Android закрывает окно. Отдельным компонентом: содержимое есть, только пока окно открыто. */
+export function CloseOnBack() {
+  useBackCloses();
+  return null;
+}
 
 export const DialogOverlay = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Overlay>,
@@ -28,7 +52,7 @@ DialogOverlay.displayName = "DialogOverlay";
 export const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, onInteractOutside, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -44,8 +68,13 @@ export const DialogContent = React.forwardRef<
         "nova-dialog animate-glass-pop fixed left-[50%] top-[50%] z-[310] grid max-h-[85vh] w-[calc(100%-2rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-lg",
         className
       )}
+      onInteractOutside={(e) => {
+        keepOpenUnderPopup(e);
+        onInteractOutside?.(e);
+      }}
       {...props}
     >
+      <CloseOnBack />
       {children}
       {/* На телефоне крестик — единственный способ закрыть карточку, а сама
           иконка 16×16: кнопке нужен тач-размер. На десктопе (sm+) всё как было. */}

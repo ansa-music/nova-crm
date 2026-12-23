@@ -33,7 +33,11 @@ export function deskRowHref(pageId: string, subPageId: string | null | undefined
   return `/page/${pageId}?${params.toString()}`;
 }
 
-/** Откуда пришли на стол — для кнопки «Назад» в его шапке. */
+/**
+ * Откуда пришли на стол — для кнопки «Назад» в его шапке. `to` — ТЕКУЩИЙ адрес
+ * вместе с `?…` (`deskFromLocation`), а не записанный в коде: «Назад» вернёт
+ * те же фильтры, и по этому же адресу `useMainScroll` вернёт место в списке.
+ */
 export interface DeskFrom {
   to: string;
   label: string;
@@ -59,8 +63,13 @@ const PATH_LABELS: Array<[prefix: string, label: string]> = [
   ["/orders", "Заказы"],
   ["/technicians", "Технари"],
   ["/people", "Люди"],
+  ["/team", "Команда"],
+  ["/leads", "Общая таблица"],
   ["/os-desks", "Столы ОС"],
   ["/os-dispatch", "Выдачи ОС"],
+  ["/os-queue", "Очередь ОС"],
+  ["/os-sheet", "Таблица ОС"],
+  ["/reports", "Отчёты"],
   ["/desks", "Столы"],
   ["/schedule", "График"],
   ["/abs", "ABS"],

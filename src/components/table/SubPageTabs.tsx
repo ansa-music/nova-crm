@@ -70,6 +70,7 @@ import { useIsMobile } from "@/hooks/useMediaQuery";
 import { setDefaultSubPage } from "@/services/pageService";
 import { snapshotSubPage, restoreSubPageSnapshot } from "@/services/pageSnapshotService";
 import { pushUndoCommand, undo } from "@/utils/undoStore";
+import { firestoreErrorText } from "@/utils/dbError";
 import type { SubPage, WorkspacePage } from "@/types";
 import { confirmDialog, promptDialog } from "@/utils/appDialog";
 
@@ -196,19 +197,35 @@ export function SubPageTabs({
   async function handleRename(sub: SubPage) {
     const name = await promptDialog({ title: "Переименовать вкладку", label: "Название", defaultValue: sub.name, maxLength: 60 });
     if (!name || !name.trim() || name.trim() === sub.name) return;
-    await renameSubPage(workspaceId, page.id, sub.id, name.trim());
+    try {
+      await renameSubPage(workspaceId, page.id, sub.id, name.trim());
+    } catch (error) {
+      toast.error(firestoreErrorText(error, "Не удалось переименовать вкладку"));
+    }
   }
 
   async function handleArchiveToggle(sub: SubPage) {
-    await archiveSubPage(workspaceId, page.id, sub.id, !sub.isArchived);
+    try {
+      await archiveSubPage(workspaceId, page.id, sub.id, !sub.isArchived);
+    } catch (error) {
+      toast.error(firestoreErrorText(error, sub.isArchived ? "Не удалось восстановить вкладку" : "Не удалось архивировать вкладку"));
+      return;
+    }
     if (activeSubPageId === sub.id) selectAwayFrom(sub.id);
     toast.success(sub.isArchived ? "Вкладка восстановлена" : "Вкладка архивирована");
   }
 
   async function handleDelete(sub: SubPage) {
     if (!(await confirmDialog({ title: `Удалить вкладку «${sub.name}»?`, description: "Вкладка удаляется вместе со всеми строками. Сразу после удаления действие можно отменить через Ctrl+Z.", destructive: true }))) return;
-    const snapshot = await snapshotSubPage(workspaceId, page.id, sub.id);
-    await deleteSubPage(workspaceId, page.id, sub.id);
+    let snapshot: Awaited<ReturnType<typeof snapshotSubPage>>;
+    try {
+      snapshot = await snapshotSubPage(workspaceId, page.id, sub.id);
+      await deleteSubPage(workspaceId, page.id, sub.id);
+    } catch (error) {
+      // В ошибке — причина: например, во вкладке ещё есть заказы от ОС.
+      toast.error(firestoreErrorText(error, "Не удалось удалить вкладку"));
+      return;
+    }
     if (activeSubPageId === sub.id) selectAwayFrom(sub.id);
     toast("Вкладка удалена", { action: { label: "Отменить", onClick: () => undo() } });
     pushUndoCommand({
@@ -237,14 +254,23 @@ export function SubPageTabs({
     }
   }
 
-  function handleDragEnd(event: DragEndEvent) {
+  async function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
     const oldIndex = visible.findIndex((s) => s.id === active.id);
     const newIndex = visible.findIndex((s) => s.id === over.id);
     if (oldIndex === -1 || newIndex === -1) return;
-    const reordered = arrayMove(visible, oldIndex, newIndex);
-    reorderSubPages(workspaceId, page.id, reordered.map((s) => s.id));
+    const before = visible.map((s) => s.id);
+    const after = arrayMove(before, oldIndex, newIndex);
+    try {
+      await reorderSubPages(workspaceId, page.id, after);
+      pushUndoCommand({
+        undo: () => reorderSubPages(workspaceId, page.id, before),
+        redo: () => reorderSubPages(workspaceId, page.id, after),
+      });
+    } catch (error) {
+      toast.error(firestoreErrorText(error, "Не удалось переставить вкладки"));
+    }
   }
 
   const isDefaultMain = !page.defaultSubPageId;

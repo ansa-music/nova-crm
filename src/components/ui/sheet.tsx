@@ -2,6 +2,7 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cva, type VariantProps } from "class-variance-authority";
 import { X } from "lucide-react";
+import { CloseOnBack, keepOpenUnderPopup } from "@/components/ui/dialog";
 import { cn } from "@/utils/cn";
 
 export const Sheet = DialogPrimitive.Root;
@@ -56,15 +57,22 @@ interface SheetContentProps
 export const SheetContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   SheetContentProps
->(({ side = "left", className, children, hideClose = false, hideHandle = false, ...props }, ref) => (
+>(({ side = "left", className, children, hideClose = false, hideHandle = false, onInteractOutside, ...props }, ref) => (
   <SheetPortal>
     <SheetOverlay />
     <DialogPrimitive.Content
       ref={ref}
       className={cn(sheetVariants({ side }), className)}
+      data-sheet-side={side}
       onCloseAutoFocus={(e) => e.preventDefault()}
+      // Окно заказа и тосты поверх шторки её не закрывают (см. dialog.tsx).
+      onInteractOutside={(e) => {
+        keepOpenUnderPopup(e);
+        onInteractOutside?.(e);
+      }}
       {...props}
     >
+      <CloseOnBack />
       {/* Ручка нижней шторки: подсказывает, что панель можно смахнуть, и
           отделяет её от контента под ней — рамки сверху для этого мало. */}
       {side === "bottom" && !hideHandle && (

@@ -31,12 +31,16 @@ interface RandomWheelDialogProps {
    * («Заказ уже выдан: …») показывается под колесом.
    */
   onAssign?: () => Promise<void>;
-  onClose: () => void;
+  /** `pending` — закрыли, не дождавшись базы: итог записи покажет тот, кто открыл барабан. */
+  onClose: (pending?: boolean) => void;
   /** Смотрим чужой спин: кто крутит. */
   watch?: { byName: string } | null;
   /** «среди откликнувшихся» / «среди свободных» / «своя рулетка» — в подписи. */
   modeLabel?: string | null;
 }
+
+/** Сколько ждём базу после остановки колеса, прежде чем дать закрыть окно. */
+const SLOW_WRITE_MS = 9_000;
 
 const SIZE = 300;
 const R = SIZE / 2;
@@ -190,6 +194,8 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
   const [landed, setLanded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  /** Колесо давно стоит, а база молчит — держать человека в окне дальше незачем. */
+  const [slow, setSlow] = useState(false);
   const [soundOn, setSoundOn] = useState(wheelSoundOn);
   /** Номер показа: «Ещё раз» крутит тот же бросок заново. */
   const [run, setRun] = useState(0);
@@ -224,6 +230,7 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
     let alive = true;
     setError(null);
     setSaved(false);
+    setSlow(false);
     void (onAssign ? onAssign() : Promise.resolve())
       .then(() => alive && setSaved(true))
       .catch((e) => alive && setError(e instanceof Error ? e.message : "Не удалось выдать заказ"));
@@ -280,6 +287,15 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, winnerUid, run]);
 
+  // Ответ базы может не прийти вовсе (связь пропала): крутим — окно заперто,
+  // но после остановки ждём недолго. Повтора записи нет — она ещё может дойти.
+  const waiting = landed && !saved && !error && !watch;
+  useEffect(() => {
+    if (!open || !waiting) return;
+    const timer = window.setTimeout(() => setSlow(true), SLOW_WRITE_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, waiting]);
+
   // Победа — когда колесо встало И заказ записан: при отказе праздновать нечего.
   useEffect(() => {
     if (!open || !landed || error || !saved) return;
@@ -316,10 +332,11 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
 
   const done = landed && (saved || error);
   // Зритель закрывает когда угодно: заказ пишет не он.
-  const closable = Boolean(done || watch);
+  const givenUp = waiting && slow;
+  const closable = Boolean(done || watch || givenUp);
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && closable && onClose()}>
+    <Dialog open={open} onOpenChange={(next) => !next && closable && onClose(givenUp)}>
       <DialogContent
         className="max-w-sm"
         // Пока крутится — не закрываем ни Esc, ни кликом мимо: заказ в этот
@@ -337,6 +354,8 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
               : landed
               ? error
                 ? "Колесо остановилось, но выдать заказ не удалось."
+                : givenUp
+                ? `${orderClient} — ждём ответ базы.`
                 : `${orderClient} — заказ уходит в стол.`
               : `${orderClient} · ${pool.length} чел.${modeLabel ? ` · ${modeLabel}` : ""}`}
           </DialogDescription>
@@ -434,6 +453,12 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
           )}
         </div>
 
+        {givenUp && (
+          <p role="status" className="text-sm text-warning">
+            База долго не отвечает. Проверьте заказ в «Выданных», прежде чем крутить снова.
+          </p>
+        )}
+
         <div className="flex w-full gap-2">
           <Button
             variant="outline"
@@ -456,8 +481,8 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
               <RotateCcw className="h-4 w-4" /> Ещё раз
             </Button>
           )}
-          <Button className="min-h-11 flex-1 sm:min-h-10" disabled={!closable} onClick={onClose}>
-            {done ? "Готово" : watch ? "Закрыть" : (
+          <Button className="min-h-11 flex-1 sm:min-h-10" disabled={!closable} onClick={() => onClose(givenUp)}>
+            {done ? "Готово" : watch || givenUp ? "Закрыть" : (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" /> Крутится…
               </>

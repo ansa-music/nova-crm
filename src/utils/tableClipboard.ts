@@ -1,3 +1,4 @@
+import { cellDateForExport } from "@/utils/parseCellDate";
 import type { ColumnType } from "@/types";
 
 export interface TableClipboardColumn {
@@ -10,6 +11,7 @@ export type TableClipboardKind = "range" | "row" | "column";
 export interface TableClipboardPayload {
   /** Ровно тот текст, что ушёл в системный буфер — по нему узнаём свою копию. */
   text: string;
+  /** Значения как в базе: даты — миллисекунды (в тексте они «15.10.2026»). */
   matrix: string[][];
   /** Подписи и типы столбцов источника, по одному на столбец матрицы. */
   columns: TableClipboardColumn[];
@@ -28,6 +30,15 @@ let payload: TableClipboardPayload | null = null;
  */
 export function setTableClipboard(next: Omit<TableClipboardPayload, "at">) {
   payload = { ...next, at: Date.now() };
+}
+
+/**
+ * Матрица, понятная снаружи: даты — «15.10.2026», а не миллисекунды. Так они
+ * уходят в Excel и так же ложатся в другой столбец или стол.
+ */
+export function readableMatrix(matrix: string[][], columns: readonly { type: ColumnType }[]): string[][] {
+  if (!columns.some((c) => c.type === "date")) return matrix;
+  return matrix.map((line) => line.map((value, i) => (columns[i]?.type === "date" ? cellDateForExport(value) : value)));
 }
 
 export function peekTableClipboard(): TableClipboardPayload | null {

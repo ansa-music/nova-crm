@@ -295,7 +295,8 @@ export default function OsSheetPage() {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    // Поля — как у остальных разделов: без них текст и кнопки стояли вплотную к краю.
+    <div className="flex w-full min-w-0 flex-col gap-4 p-4 sm:p-6">
       {header}
       {body}
       {isOwner && ws && <OsSheetSetupDialog workspaceId={ws} open={setupOpen} onOpenChange={setSetupOpen} />}

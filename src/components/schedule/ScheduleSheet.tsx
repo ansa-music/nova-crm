@@ -69,6 +69,7 @@ export function ScheduleSheet({
   density,
   meUid,
   canEdit,
+  ownLetterKeys,
   selection,
   pending,
   onSelectColumn,
@@ -89,6 +90,8 @@ export function ScheduleSheet({
   density: ScheduleDensity;
   meUid?: string;
   canEdit: boolean;
+  /** Буквы В/Р/О/П сейчас ставят отметку — переходы «G …» их не перехватывают. */
+  ownLetterKeys: boolean;
   selection: GridSelection;
   /** Клетки, запись которых ещё не подтверждена. */
   pending: ReadonlySet<string>;
@@ -142,6 +145,7 @@ export function ScheduleSheet({
     <div
       ref={scrollerRef}
       data-schedule-grid
+      data-own-letter-keys={ownLetterKeys ? "" : undefined}
       className="relative overflow-auto md:max-h-[calc(100dvh-8.5rem)]"
     >
       <table className={cn("border-separate border-spacing-0", mode === "week" ? "w-full min-w-[36rem]" : "")}>

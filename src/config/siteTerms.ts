@@ -119,6 +119,15 @@ export function termLower(key: TermKey, form: "one" | "many" = "many", config: S
   return word.length > 1 && word === word.toUpperCase() ? word : word.charAt(0).toLowerCase() + word.slice(1);
 }
 
+/**
+ * Название раздела `/desk-editing`: «Правка столов». Родительный падеж своего
+ * слова компании взять неоткуда (в настройке только «один» и «много»), поэтому
+ * с переименованным «Стол» — через двоеточие: «Правка: доски».
+ */
+export function deskEditingTitle(config: SiteConfig = effective): string {
+  return override("desk", "many", config) ? `Правка: ${termLower("desk", "many", config)}` : "Правка столов";
+}
+
 /** Название компании в меню и во вкладке (или «Nova»). */
 export function brandName(config: SiteConfig = effective): string {
   return config.brand?.name || "Nova";

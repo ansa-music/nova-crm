@@ -8,9 +8,12 @@ import {
   useState,
 } from "react";
 import {
+  closestCenter,
+  type CollisionDetection,
   DndContext,
   type DragEndEvent,
   PointerSensor,
+  rectIntersection,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
@@ -21,7 +24,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { CheckCheck, Copy, CopyPlus, Filter, FilterX, Lightbulb, LightbulbOff, Maximize2, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpToLine, CheckCheck, Copy, CopyPlus, Filter, FilterX, Lightbulb, LightbulbOff, Maximize2, Plus, Trash2 } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { LayoutGroup } from "framer-motion";
 import { useTableDiagWatch } from "@/hooks/useTableDiagWatch";
@@ -36,8 +39,8 @@ import {
   ContextMenuShortcut,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { ColumnHeaderCell } from "@/components/table/ColumnHeaderCell";
-import { TableRow, createCellActionPulse } from "@/components/table/TableRow";
+import { COLUMN_DRAG_DATA, ColumnHeaderCell } from "@/components/table/ColumnHeaderCell";
+import { ROW_GUTTER_WIDTH, TableRow, createCellActionPulse, type RowMove } from "@/components/table/TableRow";
 import { GroupHeaderRow } from "@/components/table/GroupHeaderRow";
 import { TableToolbar } from "@/components/table/TableToolbar";
 import { QuickOrderDialog } from "@/components/table/QuickOrderDialog";
@@ -86,6 +89,7 @@ import {
   addRow as addRowServiceBase,
   deleteRow as deleteRowServiceBase,
   duplicateRow as duplicateRowServiceBase,
+  restoreRow as restoreRowServiceBase,
   reorderRows as reorderRowsBase,
   updateRowCell as updateRowCellBase,
   updateRowCellsBulk as updateRowCellsBulkBase,
@@ -99,6 +103,8 @@ import {
   deleteColumn as deleteColumnServiceBase,
   setRowHighlights,
   applyColumnLayout,
+  fetchPageDoc,
+  flushPageColumnsLayouts,
   schedulePageColumnsLayout,
   type ColumnLayoutPatch,
 } from "@/services/pageService";
@@ -106,11 +112,13 @@ import {
   addSubPageRow,
   deleteSubPageRow,
   duplicateSubPageRow,
+  restoreSubPageRow,
   reorderSubPageRows,
   updateSubPageRowCell,
   updateSubPageRowCellsBulk,
   updateSubPageRowHeight,
   updateSubPageColumns,
+  fetchSubPage,
   setTabRowOrderManual,
   addSubPageColumn,
   renameSubPageColumn,
@@ -134,7 +142,7 @@ import { useUiStore } from "@/store/uiStore";
 import { updateResponsibleOptions, updateCustomFieldOptions, updateStatusOptions } from "@/services/workspaceService";
 import { APP_CURRENCY, formatCount, formatCurrency, formatCurrencyCell, formatNumber, downloadCsv } from "@/utils";
 import { AMOUNTS_HIDDEN, maskAmount } from "@/utils/format";
-import { formatOrderDate } from "@/utils/date";
+import { cellDateLabel, parseCellDate } from "@/utils/parseCellDate";
 import { isSummableColumn, sumNumericCells } from "@/utils/tableAggregates";
 import { isBlankRow, isFilledCellValue } from "@/utils/blankRow";
 import {
@@ -166,6 +174,7 @@ import { isHttpUrl, parseHttpUrl } from "@/utils/httpUrl";
 import { parseClipboardMatrix } from "@/utils/clipboardMatrix";
 import {
   peekTableClipboard,
+  readableMatrix,
   readTableClipboard,
   setTableClipboard,
   type TableClipboardKind,
@@ -195,6 +204,9 @@ const DENSITY_ROW_HEIGHT: Record<"compact" | "default" | "comfortable", number> 
   comfortable: 48,
 };
 
+/** Сколько ждём только что заведённую строку, прежде чем забыть про неё. */
+const ENTRY_WAIT_MS = 3000;
+
 type CellValue = string | number | null | undefined;
 
 // Настройки датчика перетаскивания — константа модуля. Объект прямо в
@@ -202,6 +214,64 @@ type CellValue = string | number | null | undefined;
 // а за ними контекст DndContext, и КАЖДАЯ строка (useSortable) и шапка
 // столбца перерисовывались на любой рендер таблицы мимо memo.
 const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 4 } };
+
+/**
+ * Столбец ложится только среди столбцов, строка — среди строк: DndContext у них
+ * один, и столбец, съехавший на строку вниз, улетал в конец таблицы. Константа
+ * модуля — по той же причине, что и датчик выше.
+ */
+const isColumnDrag = (data: { current?: Record<string, unknown> | undefined }) => data.current?.kind === COLUMN_DRAG_DATA.kind;
+const tableCollisionDetection: CollisionDetection = (args) => {
+  const column = isColumnDrag(args.active.data);
+  const droppableContainers = args.droppableContainers.filter((container) => isColumnDrag(container.data) === column);
+  return (column ? closestCenter : rectIntersection)({ ...args, droppableContainers });
+};
+
+/** Что человек настроил и где стоял на вкладке. */
+interface TabView {
+  filters: Record<string, Set<string>>;
+  search: string;
+  status: string | null;
+  date: { colKey: string; preset: DatePreset } | null;
+  mine: boolean;
+  pageSize: number;
+  pageIndex: number;
+  scrollTop: number;
+}
+
+/**
+ * Поиск, фильтры и место по вкладкам ОДНОГО стола: заглянул в прошлый период,
+ * вернулся — всё как было. На модуле, а не в state: пока грузятся строки
+ * другой вкладки, таблица размонтирована. Другой стол начинается с чистого
+ * листа, уход со стола память стирает (`forgetTabViews` у страницы стола).
+ */
+const tabViews = { pageId: "", byTab: new Map<string, TabView>() };
+
+export function forgetTabViews() {
+  tabViews.byTab.clear();
+}
+
+function tabViewsOf(pageId: string): Map<string, TabView> {
+  if (tabViews.pageId !== pageId) {
+    tabViews.pageId = pageId;
+    tabViews.byTab.clear();
+  }
+  return tabViews.byTab;
+}
+
+/** Запомненный вид вкладки — без столбцов, которых в ней уже нет, и без страницы, которой больше нет. */
+function readTabView(pageId: string, tabKey: string, columns: readonly PageColumn[], rowCount: number): TabView | null {
+  const saved = tabViewsOf(pageId).get(tabKey);
+  if (!saved) return null;
+  const known = new Set(columns.map((c) => c.key));
+  const lastPage = Number.isFinite(saved.pageSize) ? Math.max(0, Math.ceil(rowCount / saved.pageSize) - 1) : 0;
+  return {
+    ...saved,
+    filters: Object.fromEntries(Object.entries(saved.filters).filter(([key]) => known.has(key))),
+    date: saved.date && known.has(saved.date.colKey) ? saved.date : null,
+    pageIndex: Math.min(saved.pageIndex, lastPage),
+  };
+}
 
 /** Высота заголовка группы до замера (GroupHeaderRow: 44 на узком экране, ~30 на ПК). */
 const GROUP_HEADER_ESTIMATE_PX = 30;
@@ -664,6 +734,11 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   const duplicateRowService = subPageId
     ? (wsId: string, pId: string, row: PageRow, order: number) => duplicateSubPageRow(wsId, pId, subPageId, row, order)
     : duplicateRowServiceBase;
+  /** Отмена удаления: та же строка целиком, а не новая с одними ячейками. */
+  const restoreRowService = (row: PageRow) =>
+    subPageId
+      ? restoreSubPageRow(workspaceId, page.id, subPageId, row, Boolean(page.osDesk))
+      : restoreRowServiceBase(workspaceId, page.id, row, Boolean(page.osDesk));
   const reorderRows = subPageId
     ? (wsId: string, pId: string, orderedIds: string[], currentOrders?: ReadonlyMap<string, number>) =>
         reorderSubPageRows(wsId, pId, subPageId, orderedIds, currentOrders)
@@ -734,17 +809,30 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   const [editingCell, setEditingCell] = useState<CellAddress | null>(null);
   useUnsavedGuard(Boolean(editingCell));
   const pendingWrites = usePendingCellWrites();
+  // Свой ввод лежит поверх снимка, только пока снимок его не показал: иначе
+  // чужая правка той же ячейки не была бы видна до перезагрузки.
+  const settlePendingWrites = pendingWrites.settle;
+  useEffect(() => settlePendingWrites(rows), [rows, settlePendingWrites]);
   const [editValue, setEditValue] = useState("");
   const [sortState, setSortState] = useState<SortState>(() => readPersistedSortState(tableViewKey));
   const [orderMode, setOrderMode] = useState<RowOrderMode>(() => readPersistedOrderMode(tableViewKey));
-  const [filters, setFilters] = useState<Record<string, Set<string>>>({});
+  // Ссылка `?row=` на строку этой вкладки сильнее памяти: фильтр мог бы её спрятать.
+  const [initialView] = useState(() =>
+    focusRowId && rows.some((r) => r.id === focusRowId) ? null : readTabView(page.id, tableViewKey, columns, rows.length)
+  );
+  /** Чьи сейчас поиск и фильтры в state: сразу после смены вкладки они ещё от прошлой. */
+  const tabViewOwner = `${page.id}:${tableViewKey}`;
+  const [viewOwner, setViewOwner] = useState(tabViewOwner);
+  /** Прокрутка, которую осталось вернуть; null — вернули или нечего. */
+  const restoreScrollRef = useRef<number | null>(initialView?.scrollTop ?? null);
+  const [filters, setFilters] = useState<Record<string, Set<string>>>(initialView?.filters ?? {});
   const [filterPopover, setFilterPopover] = useState<{ colKey: string; x: number; y: number } | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState(initialView?.search ?? "");
+  const [statusFilter, setStatusFilter] = useState<string | null>(initialView?.status ?? null);
   // Quick date-period filter on one date column ("Сегодня", "Эта неделя", …).
-  const [dateFilter, setDateFilter] = useState<{ colKey: string; preset: DatePreset } | null>(null);
+  const [dateFilter, setDateFilter] = useState<{ colKey: string; preset: DatePreset } | null>(initialView?.date ?? null);
   // "Мои": only rows whose Ответственный matches the signed-in person.
-  const [mineOnly, setMineOnly] = useState(false);
+  const [mineOnly, setMineOnly] = useState(initialView?.mine ?? false);
   // Drag-to-fill (the little square on the selection corner).
   const fillDragRef = useRef<{
     colKeys: string[];
@@ -790,6 +878,11 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   });
   function handleViewModeChange(next: TableViewMode) {
     setViewMode(next);
+    // В «Карточках» и «Канбане» выделенной ячейки не видно — клавиши не
+    // должны править то, чего человек не видит.
+    setActiveCell(null);
+    setRangeAnchor(null);
+    setEditingCell(null);
     window.localStorage.setItem(`nova-crm:view-mode:${subPageId ?? page.id}`, next);
   }
   const [addColumnOpen, setAddColumnOpen] = useState(false);
@@ -812,14 +905,20 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(new Set());
   const [quickOrderOpen, setQuickOrderOpen] = useState(false);
   const [quickOrderStatus, setQuickOrderStatus] = useState<string | null>(null);
-  const [pageIndex, setPageIndex] = useState(0);
+  const [pageIndex, setPageIndex] = useState(initialView?.pageIndex ?? 0);
+  // Строка, в которую надо встать: заведённая сейчас или пустой слот. Её может
+  // ещё не быть на экране (другая страница, свёрнутая группа) — поэтому
+  // выделяет и открывает редактор эффект ниже, когда строка видна: редактор в
+  // невидимой строке глушил всю клавиатуру стола.
+  const [entryTarget, setEntryTarget] = useState<{ rowId: string; colKey: string; edit: boolean } | null>(null);
   // Row ids in the order of a drop that's still being written.
   const [optimisticRowOrder, setOptimisticRowOrder] = useState<string[] | null>(null);
+  const rowMoveTokenRef = useRef(0);
   // Default to showing every row the page actually has — pagination exists
   // for people who WANT to chunk a big table, not as a hidden cap that
   // silently hides the last few rows (e.g. 26 rows defaulting to a 25 page
   // size). Virtualized rendering below means "Все" costs nothing extra.
-  const [pageSize, setPageSize] = useState(Infinity);
+  const [pageSize, setPageSize] = useState(initialView?.pageSize ?? Infinity);
   const [resizePreview, setResizePreview] = useState<
     | { type: "col"; colKey: string; width: number }
     | { type: "row"; rowId: string; height: number }
@@ -906,6 +1005,10 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [columns, resizePreview, responsibleOptions, sharedStatusOptions, customFields, activeWorkspace]);
 
+  const kanbanStatusColumn = displayColumns.find((c) => c.type === "status") ?? null;
+  // Рисуется ли сетка: канбан без столбца-статуса показывает ту же таблицу.
+  const gridShown = !(viewMode === "cards" || (viewMode === "kanban" && kanbanStatusColumn));
+
   const quickOrderCols = useMemo(() => findQuickOrderColumns(displayColumns), [displayColumns]);
   const extrasHintKey = quickOrderCols.client?.key ?? null;
   const quickOrderOsOptions =
@@ -967,6 +1070,8 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     [pinnedKeys, displayColumns]
   );
   const containerRef = useRef<HTMLDivElement>(null);
+  /** Окно прокрутки «Карточек» — отдельно от сетки: по `containerRef` её узнают клавиши. */
+  const cardsScrollRef = useRef<HTMLDivElement>(null);
   const [hFade, setHFade] = useState({ left: false, right: false });
   const isSelectingRef = useRef(false);
   // Set on mousedown over the ALREADY-selected text cell; the click that
@@ -1012,25 +1117,82 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     }
   }, [canManageVariants]);
 
-  // Reset transient selection whenever the page changes.
+  // Reset transient selection whenever the page changes. Поиск, фильтры и
+  // место у вкладки свои — возвращаем их, если на ней уже были.
   useEffect(() => {
+    const linked =
+      Boolean(focusRowId) && appliedFocusRowIdRef.current !== focusRowId && rowsRef.current.some((r) => r.id === focusRowId);
+    const saved = linked ? null : readTabView(page.id, tableViewKey, columnsRef.current, rowsRef.current.length);
+    restoreScrollRef.current = saved?.scrollTop ?? 0;
+    setViewOwner(`${page.id}:${tableViewKey}`);
     setActiveCell(null);
     setRangeAnchor(null);
     setEditingCell(null);
     setSortState(readPersistedSortState(tableViewKey));
     setOrderMode(readPersistedOrderMode(tableViewKey));
-    setFilters({});
-    setSearchQuery("");
-    setStatusFilter(null);
+    setFilters(saved?.filters ?? {});
+    setSearchQuery(saved?.search ?? "");
+    setStatusFilter(saved?.status ?? null);
     setGroupByKey(readPersistedGroupBy(tableViewKey, columnsRef.current));
     setCollapsedGroups(new Set());
     setSavedViews(loadSavedTableViews(tableViewKey));
     setColumnAggregates(loadColumnAggregates(tableViewKey));
     setSelectedRowIds(new Set());
-    setDateFilter(null);
-    setMineOnly(false);
-    setPageIndex(0);
+    setDateFilter(saved?.date ?? null);
+    setMineOnly(saved?.mine ?? false);
+    setPageIndex(saved?.pageIndex ?? 0);
+    if (saved) setPageSize(saved.pageSize);
+    // Только при смене вкладки: `focusRowId` читаем на этот момент.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page.id, tableViewKey]);
+
+  // Помним вид вкладки, пока на ней стоят (а не при уходе: на размонтировании
+  // прокрутки уже нет).
+  useEffect(() => {
+    if (viewOwner !== tabViewOwner) return;
+    const views = tabViewsOf(page.id);
+    views.set(tableViewKey, {
+      filters,
+      search: searchQuery,
+      status: statusFilter,
+      date: dateFilter,
+      mine: mineOnly,
+      pageSize,
+      pageIndex,
+      scrollTop: views.get(tableViewKey)?.scrollTop ?? 0,
+    });
+  }, [viewOwner, tabViewOwner, page.id, tableViewKey, filters, searchQuery, statusFilter, dateFilter, mineOnly, pageSize, pageIndex]);
+
+  // Прокрутка: сначала один раз вернуть, дальше — запоминать.
+  useEffect(() => {
+    if (viewOwner !== tabViewOwner) return undefined;
+    let raf = 0;
+    let tries = 0;
+    const scroller = () => containerRef.current ?? cardsScrollRef.current;
+    const remember = () => {
+      const el = scroller();
+      const saved = tabViewsOf(page.id).get(tableViewKey);
+      if (el && saved && restoreScrollRef.current === null) saved.scrollTop = el.scrollTop;
+    };
+    const restore = () => {
+      const top = restoreScrollRef.current;
+      if (top === null) return;
+      const el = scroller();
+      if (el) el.scrollTop = top;
+      tries += 1;
+      // Высоту строк виртуализатор узнаёт не сразу — даём несколько кадров.
+      if (!el || Math.abs(el.scrollTop - top) <= 1 || tries >= 20) restoreScrollRef.current = null;
+      else raf = window.requestAnimationFrame(restore);
+    };
+    restore();
+    remember();
+    const el = scroller();
+    el?.addEventListener("scroll", remember, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      el?.removeEventListener("scroll", remember);
+    };
+  }, [viewOwner, tabViewOwner, page.id, tableViewKey, viewMode, gridShown]);
 
   const [coarsePointer, setCoarsePointer] = useState(false);
   useEffect(() => {
@@ -1045,7 +1207,10 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   const rowHeight = coarsePointer ? Math.max(52, DENSITY_ROW_HEIGHT[density]) : DENSITY_ROW_HEIGHT[density];
   // На таче в гаттере только номер (без «⋯»), поэтому он уже — ширина
   // достаётся имени клиента в липком первом столбце.
-  const gutterWidth = coarsePointer ? 40 : 56;
+  // Мышью — сразу с местом под ручку, галочку и «⋯», которые видны при
+  // наведении: при узкой колонке вся таблица прыгала вбок под курсором, и клик
+  // по значку карточки попадал мимо.
+  const gutterWidth = coarsePointer ? 40 : ROW_GUTTER_WIDTH;
 
   const [gridFocused, setGridFocused] = useState(false);
   const [expandedTextCell, setExpandedTextCell] = useState<CellAddress | null>(null);
@@ -1063,10 +1228,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       if (isOptionColumn(column.type)) {
         return getColumnOptions(column, activeWorkspace).find((o) => o.value === str)?.label ?? str;
       }
-      if (column.type === "date") {
-        const n = Number(str);
-        return Number.isFinite(n) && n > 0 ? formatOrderDate(n) : str;
-      }
+      if (column.type === "date") return cellDateLabel(str);
       return str;
     },
     [activeWorkspace]
@@ -1081,12 +1243,18 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [statusFilter, rows]
   );
-  // Everything that can hide a row; `q` is the lowercased search query.
-  const rowPassesFilters = useCallback(
+  /**
+   * Всё, что прячет строку, КРОМЕ чипа статуса: поиск, фильтры столбцов,
+   * «Период» и «Мои». Одно правило и для списка, и для чисел на чипах
+   * статусов — иначе чип обещает «5», а за ним две строки.
+   */
+  const rowPassesBase = useCallback(
     (row: PageRow, q: string) => {
       if (q) {
         const matches = columns.some((c) => {
           if (c.hidden) return false;
+          // «Скрыть суммы»: по сырому числу сумму тоже не найти.
+          if (c.type === "currency" && AMOUNTS_HIDDEN) return false;
           const raw = String(row.cells[c.key] ?? "").toLowerCase();
           if (raw.includes(q)) return true;
           const shown = cellDisplayText(row, c).toLowerCase();
@@ -1101,6 +1269,19 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
           if (excluded.has(val)) return false;
         }
       }
+      if (dateFilter && !isInDatePreset(row.cells[dateFilter.colKey], dateFilter.preset)) return false;
+      if (mineOnly && myResponsibleValues.length > 0) {
+        const respCol = columns.find((c) => c.type === "responsible");
+        if (respCol && !myResponsibleValues.includes(String(row.cells[respCol.key] ?? ""))) return false;
+      }
+      return true;
+    },
+    [columns, filters, cellDisplayText, dateFilter, mineOnly, myResponsibleValues]
+  );
+  // Everything that can hide a row; `q` is the lowercased search query.
+  const rowPassesFilters = useCallback(
+    (row: PageRow, q: string) => {
+      if (!rowPassesBase(row, q)) return false;
       if (statusFilter) {
         const statusCol = columns.find((c) => c.type === "status");
         if (statusCol) {
@@ -1120,14 +1301,9 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
           }
         }
       }
-      if (dateFilter && !isInDatePreset(row.cells[dateFilter.colKey], dateFilter.preset)) return false;
-      if (mineOnly && myResponsibleValues.length > 0) {
-        const respCol = columns.find((c) => c.type === "responsible");
-        if (respCol && !myResponsibleValues.includes(String(row.cells[respCol.key] ?? ""))) return false;
-      }
       return true;
     },
-    [columns, filters, statusFilter, hotClock, activeWorkspace, cellDisplayText, dateFilter, mineOnly, myResponsibleValues]
+    [columns, statusFilter, hotClock, activeWorkspace, rowPassesBase]
   );
 
   const processedRows = useMemo(() => {
@@ -1169,8 +1345,8 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   const filledProcessedRows = useMemo(() => processedRows.filter((row) => !isBlankRow(row)), [processedRows]);
   const filledRowCount = useMemo(() => rows.reduce((n, row) => n + (isBlankRow(row) ? 0 : 1), 0), [rows]);
 
-  // Per-status row counts for the toolbar chips (respecting search + column
-  // filters, but NOT the status chip itself — otherwise every other chip
+  // Per-status row counts for the toolbar chips (respecting every other
+  // filter, but NOT the status chip itself — otherwise every other chip
   // would read 0 the moment one is active).
   const statusCounts = useMemo(() => {
     const statusCol = columns.find((c) => c.type === "status");
@@ -1183,20 +1359,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     let waiting = 0;
     const clock = deadlineClock();
     for (const row of rows) {
-      if (isBlankRow(row)) continue;
-      if (q) {
-        const matches = columns.some((c) => !c.hidden && cellDisplayText(row, c).toLowerCase().includes(q));
-        if (!matches) continue;
-      }
-      let excludedByFilter = false;
-      for (const colKey of Object.keys(filters)) {
-        const excluded = filters[colKey];
-        if (excluded && excluded.size > 0 && excluded.has(String(row.cells[colKey] ?? ""))) {
-          excludedByFilter = true;
-          break;
-        }
-      }
-      if (excludedByFilter) continue;
+      if (isBlankRow(row) || !rowPassesBase(row, q)) continue;
       const raw = String(row.cells[statusCol.key] ?? "");
       counts[raw] = (counts[raw] ?? 0) + 1;
       const opt = options.find((o) => o.value === raw);
@@ -1208,7 +1371,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     counts[HOT_STATUS_FILTER] = hot;
     counts[WAITING_STATUS_FILTER] = waiting;
     return counts;
-  }, [rows, columns, searchQuery, filters, activeWorkspace, cellDisplayText]);
+  }, [rows, columns, searchQuery, activeWorkspace, rowPassesBase]);
 
   // Filters that can HIDE rows (sort/group only reorder).
   const hasNarrowingFilters =
@@ -1254,12 +1417,13 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   }
 
   /**
-   * Where new data goes first: the topmost blank row the table would show
-   * once the search box is cleared — instead of one more row appended under
-   * the blank ones.
+   * Where new data goes first: the topmost blank row — instead of one more
+   * row appended under the blank ones. Фильтры не смотрим: под «Мои» или
+   * статусом пустой слот не виден, и каждая попытка заводила бы ещё одну
+   * строку-пустышку.
    */
   function firstBlankRow(): PageRow | null {
-    const blanks = rows.filter((row) => isBlankRowNow(row) && rowPassesFilters(row, ""));
+    const blanks = rows.filter((row) => isBlankRowNow(row));
     if (blanks.length === 0) return null;
     blanks.sort(!sortState.colKey && orderMode === "manual" ? compareRowsByOrder : compareRowsByCreatedAt);
     return blanks[0];
@@ -1268,26 +1432,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   /** Selects the first column of that row and opens the editor there (text-like columns), scrolling it into view. */
   function startEntryInRow(rowId: string) {
     const firstCol = displayColumns[0];
-    if (!firstCol) return;
-    const addr = { rowId, colKey: firstCol.key };
-    if (Number.isFinite(pageSize) && pageSize > 0 && !searchQuery) {
-      const idx = processedRows.findIndex((r) => r.id === rowId);
-      if (idx >= 0) setPageIndex(Math.floor(idx / pageSize));
-    }
-    pendingScrollRowIdRef.current = rowId;
-    requestAnimationFrame(() => {
-      setActiveCell(addr);
-      setRangeAnchor(addr);
-      if (!isOptionColumn(firstCol.type) && firstCol.type !== "date") {
-        setEditingCell(addr);
-        setEditValue("");
-      }
-      const idx = visibleRowsRef.current.findIndex((r) => r.id === rowId);
-      if (idx >= 0) {
-        pendingScrollRowIdRef.current = null;
-        revealCell(rowId, firstCol.key, idx);
-      }
-    });
+    if (firstCol) setEntryTarget({ rowId, colKey: firstCol.key, edit: true });
   }
 
   async function persistManualOrder(orderedIds: string[]) {
@@ -1407,8 +1552,6 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   // SortableContext от этого не дёргаются (иначе перерисовывался весь стол).
   const rowIdsKey = useMemo(() => visibleRows.map((r) => r.id).join("\n"), [visibleRows]);
   const rowIds = useMemo(() => (rowIdsKey ? rowIdsKey.split("\n") : []), [rowIdsKey]);
-  const visibleRowsRef = useRef(visibleRows);
-  visibleRowsRef.current = visibleRows;
   // Row-card prev/next/"N of total" must walk the full filtered+sorted view,
   // not just the current pagination page — `rowIds` above is intentionally
   // page-scoped for the grid itself, but the card's own row lookup already
@@ -1513,7 +1656,12 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     if (!focusRowId) return;
     if (appliedFocusRowIdRef.current === focusRowId) return;
     const idx = processedRows.findIndex((r) => r.id === focusRowId);
-    if (idx < 0) return;
+    if (idx < 0) {
+      // Строка доехала позже запомненных фильтров вкладки, и они её прячут:
+      // человек пришёл по ссылке именно к ней.
+      if (hasNarrowingFilters && rows.some((r) => r.id === focusRowId)) clearNarrowingFilters();
+      return;
+    }
     appliedFocusRowIdRef.current = focusRowId;
     if (Number.isFinite(pageSize) && pageSize > 0) {
       setPageIndex(Math.floor(idx / pageSize));
@@ -1525,7 +1673,64 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       setRangeAnchor({ rowId: focusRowId, colKey });
     }
     if (focusOpenCard) setExpandedRowId(focusRowId);
-  }, [focusRowId, focusOpenCard, processedRows, pageSize, displayColumns]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRowId, focusOpenCard, rows, processedRows, hasNarrowingFilters, pageSize, displayColumns]);
+
+  // Довести человека до строки из `entryTarget`: своя страница, раскрытая
+  // группа, потом выделение и редактор.
+  useEffect(() => {
+    if (!entryTarget) return undefined;
+    const { rowId, colKey, edit } = entryTarget;
+    const giveUp = window.setTimeout(() => setEntryTarget(null), ENTRY_WAIT_MS);
+    const cancel = () => window.clearTimeout(giveUp);
+    if (!gridShown) {
+      // В «Карточках» и «Канбане» пустой строки не видно — заполняют её в карточке.
+      if (rows.some((r) => r.id === rowId)) {
+        setEntryTarget(null);
+        setExpandedRowId(rowId);
+      }
+      return cancel;
+    }
+    const visibleIdx = rowIds.indexOf(rowId);
+    if (visibleIdx < 0) {
+      if (groups) {
+        const label = groups.entries.find(([, list]) => list.some((r) => r.id === rowId))?.[0];
+        if (label !== undefined && collapsedGroups.has(label)) {
+          setCollapsedGroups((prev) => new Set([...prev].filter((item) => item !== label)));
+        }
+      } else if (Number.isFinite(pageSize) && pageSize > 0) {
+        const idx = processedRows.findIndex((r) => r.id === rowId);
+        if (idx >= 0) setPageIndex(Math.floor(idx / pageSize));
+      }
+      return cancel;
+    }
+    setEntryTarget(null);
+    const addr = { rowId, colKey };
+    setActiveCell(addr);
+    setRangeAnchor(addr);
+    const col = displayColumns.find((c) => c.key === colKey);
+    if (edit && col && !isOptionColumn(col.type) && col.type !== "date") {
+      setEditingCell(addr);
+      setEditValue("");
+    }
+    revealCell(rowId, colKey, visibleIdx);
+    return cancel;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryTarget, rows, processedRows, rowIds, groups, collapsedGroups, pageSize, gridShown]);
+
+  // Страховка: правка в строке, которой на экране нет (спрятал фильтр,
+  // страница, другой вид), — закрываем её, иначе стол не слышит клавиш. Строки
+  // ещё нет в снимке — даём ей время доехать.
+  useEffect(() => {
+    if (!editingCell) return undefined;
+    if (gridShown && rowIds.includes(editingCell.rowId)) return undefined;
+    if (!gridShown || rows.some((r) => r.id === editingCell.rowId)) {
+      setEditingCell(null);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setEditingCell((cur) => (cur === editingCell ? null : cur)), 1500);
+    return () => window.clearTimeout(timer);
+  }, [editingCell, rowIds, rows, gridShown]);
 
   // ---- Selection bounds ----
   const getSelectionBounds = useCallback(() => {
@@ -1814,6 +2019,13 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     throw firstError;
   }
 
+  // Последняя строка НА ЭКРАНЕ — не последняя в столе: под фильтром или на
+  // непоследней странице Enter/Tab новую строку не заводит — её не было бы
+  // видно, и пустышки копились бы в базе.
+  const newRowWouldHide =
+    hasNarrowingFilters ||
+    (!groups && Number.isFinite(pageSize) && (pageIndex + 1) * pageSize < processedRows.length);
+
   async function moveActiveAfterCommit(direction: "down" | "right" | "left" | "none", rowIsBlank = false) {
     if (direction === "none" || !activeCell) return;
     const navCols = displayColumns;
@@ -1831,17 +2043,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
           addRowService(workspaceId, page.id, cells, nextRowOrder());
         },
       });
-      const nextAddr = { rowId: newRow.id, colKey };
-      requestAnimationFrame(() => {
-        setActiveCell(nextAddr);
-        setRangeAnchor(nextAddr);
-        const col = navCols.find((c) => c.key === nextAddr.colKey);
-        if (col && !isOptionColumn(col.type) && col.type !== "date") {
-          setEditingCell(nextAddr);
-          setEditValue("");
-        }
-        containerRef.current?.scrollTo({ top: containerRef.current.scrollHeight });
-      });
+      setEntryTarget({ rowId: newRow.id, colKey, edit: true });
     }
 
     // Enter on the last row: auto-create a fresh empty row and jump straight
@@ -1853,12 +2055,12 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     // ввод, а не просит новую строку. Новая строка там заводилась бы на каждое
     // «Готово» с открытым редактором (и клавиатурой) — строки-пустышки.
     if (direction === "down" && rIdx === rowIds.length - 1) {
-      if (!rowIsBlank && !coarsePointer) await createRowAndGo(activeCell.colKey);
+      if (!rowIsBlank && !coarsePointer && !newRowWouldHide) await createRowAndGo(activeCell.colKey);
       return;
     }
 
     if (direction === "right" && cIdx >= navCols.length - 1 && rIdx === rowIds.length - 1) {
-      if (!rowIsBlank) await createRowAndGo(navCols[0]?.key ?? activeCell.colKey);
+      if (!rowIsBlank && !newRowWouldHide) await createRowAndGo(navCols[0]?.key ?? activeCell.colKey);
       return;
     }
 
@@ -2094,7 +2296,10 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
           continue;
         }
         const raw = String(rowData.cells[col.key] ?? "");
-        if (isOptionColumn(col.type)) {
+        if (col.type === "currency" && AMOUNTS_HIDDEN) {
+          // «Скрыть суммы»: копия — тот же способ вынести их в Excel.
+          line.push("");
+        } else if (isOptionColumn(col.type)) {
           line.push(col.statusOptions?.find((o) => o.value === raw)?.label ?? "");
         } else {
           line.push(raw);
@@ -2107,7 +2312,10 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
 
   /** Единственный вход в буфер: и системный, и свой — со схемой столбцов. */
   function pushClipboard(matrix: string[][], cols: PageColumn[], kind: TableClipboardKind) {
-    const text = matrix.map((line) => line.join("\t")).join("\n");
+    // В тексте даты — «15.10.2026»: Excel получал миллисекунды.
+    const text = readableMatrix(matrix, cols)
+      .map((line) => line.join("\t"))
+      .join("\n");
     setTableClipboard({
       text,
       matrix,
@@ -2148,7 +2356,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     const payload = peekTableClipboard();
     if (!payload || payload.matrix.length === 0) return;
     const col = displayColumns.find((c) => c.key === colKey);
-    await applyMatrixPasteAt(payload.matrix, 0, 0, { colKeys: [colKey] });
+    await applyMatrixPasteAt(readableMatrix(payload.matrix, payload.columns), 0, 0, { colKeys: [colKey] });
     toast.success(`Вставлено в «${col?.label ?? ""}» — ${payload.matrix.length} знач.`);
   }
 
@@ -2231,6 +2439,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     // meant a single Ctrl+Z after a multi-cell paste only restored the
     // LAST cell touched, leaving the rest of the pasted block in place.
     const edits: { rowId: string; colKey: string; oldValue: string; newValue: string }[] = [];
+    let unreadDates = 0;
     matrix.forEach((line, ri) => {
       const rowId = effectiveRowIds[startRowIdx + ri];
       if (!rowId) return;
@@ -2244,14 +2453,24 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
         if (isOptionColumn(col.type)) {
           const match = col.statusOptions?.find((o) => o.label.toLowerCase() === val.trim().toLowerCase());
           newValue = match ? match.value : oldValue;
+        } else if (col.type === "currency" && AMOUNTS_HIDDEN && !val.trim()) {
+          // Скрытая сумма копируется пустой — пустота значит «не трогали».
+          newValue = oldValue;
         } else if (col.type === "number" || col.type === "currency") {
           newValue = normalizeNumericInput(val);
+        } else if (col.type === "date" && val.trim()) {
+          const ms = parseCellDate(val);
+          if (ms === null) unreadDates += 1;
+          newValue = ms === null ? oldValue : String(ms);
         } else if (col.type !== "text") {
           newValue = val.trim();
         }
         if (newValue !== oldValue) edits.push({ rowId, colKey: col.key, oldValue, newValue });
       });
     });
+    if (unreadDates > 0) {
+      toast.warning(`Не распознано дат: ${unreadDates}`, { description: "В этих ячейках осталось прежнее значение." });
+    }
     if (edits.length === 0) return;
     // Одна запись на строку, а не на ячейку — см. persistCellEdits. Тост об
     // ошибке она показывает сама.
@@ -2274,7 +2493,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     // запрета на запись в системный буфер Ctrl+V не делал бы ничего вообще.
     const internal = readTableClipboard(text && text.trim() ? text : null);
     if (internal) {
-      await startPaste(internal.matrix, internal);
+      await startPaste(readableMatrix(internal.matrix, internal.columns), internal);
       return;
     }
     if (!text) return;
@@ -2555,7 +2774,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       revealCell(next.rowId, next.colKey, rIdx + 1);
       return;
     }
-    if (!canEdit) return;
+    if (!canEdit || newRowWouldHide) return;
     const lastRow = rows.find((r) => r.id === activeCell.rowId);
     if (lastRow && isBlankRowNow(lastRow)) return;
     const cells: Record<string, string | number | null> = {};
@@ -2567,12 +2786,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
         addRowService(workspaceId, page.id, cells, nextRowOrder());
       },
     });
-    const nextAddr = { rowId: newRow.id, colKey: displayColumns[0]?.key ?? columns[0].key };
-    requestAnimationFrame(() => {
-      setActiveCell(nextAddr);
-      setRangeAnchor(nextAddr);
-      containerRef.current?.scrollTo({ top: containerRef.current.scrollHeight });
-    });
+    setEntryTarget({ rowId: newRow.id, colKey: displayColumns[0]?.key ?? columns[0].key, edit: false });
   }
 
   // The handler closes over lots of per-render state (activeCell, columns,
@@ -2715,6 +2929,9 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       // Esc closes) — grid shortcuts must not fire underneath it.
       if (expandedRowId) return;
       if (e.key === "Escape" && !editingCellRef.current) {
+        if (e.defaultPrevented) return;
+        // Фокус в открытом окне — Esc закрывает его, а не снимает выделение под ним.
+        if (!filterPopover && document.activeElement?.closest("[role=dialog], [role=alertdialog]")) return;
         const pop = document.querySelector("[data-radix-popper-content-wrapper], [role=listbox], [data-radix-select-content]");
         if (pop) return;
         if (filterPopover) {
@@ -2722,7 +2939,8 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
           setFilterPopover(null);
           return;
         }
-        if (activeCell) {
+        // В карточках и канбане выделения не видно — Esc на него не тратим.
+        if (activeCell && gridShown) {
           e.preventDefault();
           setActiveCell(null);
           setRangeAnchor(null);
@@ -2741,11 +2959,14 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
         if (document.activeElement !== document.body && document.activeElement !== containerRef.current) return;
       }
       // Ctrl+F: focus the table search instead of the browser's find bar.
-      if (isCtrl && !e.shiftKey && !e.altKey && e.code === "KeyF" && viewMode === "table") {
+      if (isCtrl && !e.shiftKey && !e.altKey && e.code === "KeyF" && gridShown) {
         e.preventDefault();
         setFocusSearchToken((n) => n + 1);
         return;
       }
+      // Дальше — клавиши сетки. В карточках и канбане её нет: Delete или
+      // буква правили бы невидимую ячейку.
+      if (!gridShown) return;
       if (!activeCell) return;
 
       if (isCtrl && !e.shiftKey && !e.altKey && e.code === "KeyA") {
@@ -2826,6 +3047,25 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
         movePage(e.key === "PageUp" ? "up" : "down", e.shiftKey);
         return;
       }
+      // Alt+↑/↓ — переставить строку. Удержание не считаем: каждый шаг —
+      // запись порядка всей вкладки.
+      if (e.altKey && !isCtrl && !e.shiftKey && canReorderRows && (arrowCode === "up" || arrowCode === "down")) {
+        e.preventDefault();
+        if (e.repeat) return;
+        const toIndex = rowMoveTarget(activeCell.rowId, arrowCode);
+        if (toIndex === -1) return;
+        void moveRow(activeCell.rowId, toIndex);
+        const paged = Number.isFinite(pageSize) && pageSize > 0;
+        const toPage = paged ? Math.floor(toIndex / pageSize) : pageIndex;
+        if (toPage !== pageIndex) {
+          // Строка ушла на соседнюю страницу — идём за ней.
+          pendingScrollRowIdRef.current = activeCell.rowId;
+          setPageIndex(toPage);
+        } else {
+          revealCell(activeCell.rowId, activeCell.colKey, paged ? toIndex % pageSize : toIndex);
+        }
+        return;
+      }
       if (arrowCode || e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
         const dir = arrowCode ?? (e.key === "ArrowUp" ? "up" : e.key === "ArrowDown" ? "down" : e.key === "ArrowLeft" ? "left" : "right");
@@ -2895,8 +3135,9 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
    * (schedulePageColumnsLayout склеивает серию подгонов в одну запись), а до
    * записи раскладка держится на экране здесь (layoutOverlay). Во вкладке —
    * как раньше, сразу: документ вкладки слушают только те, кто её открыл.
+   * Ответ — записалось ли что-нибудь; об ошибке тост уже показан.
    */
-  function saveColumnLayout(patch: Record<string, ColumnLayoutPatch>): Promise<void> {
+  function saveColumnLayout(patch: Record<string, ColumnLayoutPatch>): Promise<boolean> {
     const changed: Record<string, ColumnLayoutPatch> = {};
     for (const col of columns) {
       const p = patch[col.key];
@@ -2906,8 +3147,14 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       if (p.order !== undefined && p.order !== col.order) diff.order = p.order;
       if (diff.width !== undefined || diff.order !== undefined) changed[col.key] = diff;
     }
-    if (Object.keys(changed).length === 0) return Promise.resolve();
-    if (subPageId) return updatePageColumns(workspaceId, page.id, applyColumnLayout(columns, changed));
+    if (Object.keys(changed).length === 0) return Promise.resolve(false);
+    const failed = (error: unknown) => {
+      toast.error("Не удалось сохранить ширину или порядок столбцов", {
+        description: error instanceof Error ? error.message : undefined,
+      });
+      return false;
+    };
+    if (subPageId) return updatePageColumns(workspaceId, page.id, applyColumnLayout(columns, changed)).then(() => true, failed);
     const pageId = page.id;
     const scheduledFrom = page.columns;
     const token = ++layoutTokenRef.current;
@@ -2921,16 +3168,50 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       return main && main.pageId === pageId ? main.columns : scheduledFrom;
     };
     return schedulePageColumnsLayout(workspaceId, pageId, changed, freshColumns)
-      .catch((error) => {
-        toast.error("Не удалось сохранить ширину или порядок столбцов", {
-          description: error instanceof Error ? error.message : undefined,
-        });
-      })
+      .then(() => true, failed)
       .finally(() => {
         // Снимаем раскладку, только если после неё ничего не добавили: иначе
         // более поздняя правка на миг откатилась бы до своей записи.
         setLayoutOverlay((prev) => (prev && prev.token === token ? null : prev));
       });
+  }
+
+  /**
+   * Новый порядок столбцов с одной отменой: раньше Ctrl+Z после сдвига столбца
+   * отменял предыдущую правку ячейки. Отмена меняет только порядок и поверх
+   * СВЕЖИХ столбцов — за это время столбец могли переименовать или добавить, а
+   * человек — уйти на другую вкладку.
+   */
+  async function saveColumnOrder(ordered: readonly PageColumn[]) {
+    const after: Record<string, ColumnLayoutPatch> = {};
+    const before: Record<string, ColumnLayoutPatch> = {};
+    ordered.forEach((c, i) => {
+      after[c.key] = { order: i };
+      before[c.key] = { order: c.order };
+    });
+    if (ordered.every((c, i) => c.order === i)) return;
+    const pageId = page.id;
+    const saved = saveColumnLayout(after);
+    const apply = async (layout: Record<string, ColumnLayoutPatch>) => {
+      if (subPageId) {
+        const tab = await fetchSubPage(workspaceId, pageId, subPageId);
+        if (!tab) throw new Error("Вкладки больше нет");
+        await updatePageColumns(workspaceId, pageId, applyColumnLayout(tab.columns, layout));
+        return;
+      }
+      // Сам сдвиг мог ещё ждать своей паузы — дожимаем его, иначе отмена легла бы
+      // раньше. Столбцы — из базы: команда живёт дольше этой таблицы, и по её
+      // памяти отмена стёрла бы столбец, добавленный позже.
+      await flushPageColumnsLayouts();
+      await saved;
+      const fresh = await fetchPageDoc(workspaceId, pageId);
+      if (!fresh) throw new Error("Стола больше нет");
+      await schedulePageColumnsLayout(workspaceId, pageId, layout, () => fresh.columns, 0);
+    };
+    // На «Основной» запись идёт с паузой, и отмену кладём сразу: Ctrl+Z в эти
+    // полторы секунды отменял бы прошлую правку ячейки, а не сдвиг.
+    if (subPageId && !(await saved)) return;
+    pushCommand({ undo: () => apply(before), redo: () => apply(after) });
   }
 
   // ---- Resize ----
@@ -3152,11 +3433,18 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     Boolean(sortState.colKey) ||
     Object.values(filters).some((set) => set.size > 0);
 
-  function resetAllFilters() {
+  /** Снять всё, что прячет строки; порядок и группы остаются. */
+  function clearNarrowingFilters() {
     setSearchQuery("");
     setStatusFilter(null);
     setDateFilter(null);
     setMineOnly(false);
+    setFilters({});
+    setFilterPopover(null);
+  }
+
+  function resetAllFilters() {
+    clearNarrowingFilters();
     // К умолчанию (без групп) — и забываем запомненный выбор.
     setGroupByKey(defaultGroupKey);
     setCollapsedGroups(new Set());
@@ -3165,11 +3453,9 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     } catch {
       // без хранилища — просто сброс в памяти
     }
-    setFilters({});
     setSortState({ colKey: null, direction: null });
     localStorage.removeItem(sortStorageKey(tableViewKey));
     setPageIndex(0);
-    setFilterPopover(null);
   }
 
   // Filter by value keyed on the STORED cell value (ids for option columns),
@@ -3199,6 +3485,11 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   }
 
   function handleFilterClick(colKey: string, e: React.MouseEvent) {
+    // Список значений фильтра показал бы те самые суммы, что скрыты.
+    if (AMOUNTS_HIDDEN && columns.find((c) => c.key === colKey)?.type === "currency") {
+      toast.info("Суммы скрыты — фильтр по ним недоступен");
+      return;
+    }
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     // FilterPopover renders as a fixed-position, fixed-width (224px) panel —
     // anchoring it to the button's raw left/bottom with no clamping sent it
@@ -3231,50 +3522,86 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       if (!canEditColumns) return;
       const oldIndex = columns.findIndex((c) => c.id === active.id);
       const newIndex = columns.findIndex((c) => c.id === over.id);
-      const patch: Record<string, ColumnLayoutPatch> = {};
-      arrayMove(columns, oldIndex, newIndex).forEach((c, i) => {
-        patch[c.key] = { order: i };
-      });
-      await saveColumnLayout(patch);
+      if (oldIndex === -1 || newIndex === -1) return;
+      await saveColumnOrder(arrayMove(columns, oldIndex, newIndex));
       return;
     }
 
-    // canReorderRows guarantees the plain view: processedRows is every row,
-    // in exactly the order on screen.
-    const visibleIds = processedRows.map((r) => r.id);
-    if (canReorderRows && visibleIds.includes(String(active.id)) && visibleIds.includes(String(over.id))) {
-      const reordered = arrayMove(visibleIds, visibleIds.indexOf(String(active.id)), visibleIds.indexOf(String(over.id)));
-      const before = visibleIds;
-      setOptimisticRowOrder(reordered);
-      try {
-        await persistManualOrder(reordered);
-        // Перетащили в «Новые снизу» — дальше у человека ручной порядок.
-        if (orderMode !== "manual") changeOrderMode("manual");
-        // Отмена и повтор — тоже полной перенумерацией: между ними мог
-        // случиться другой порядок, и частичная запись восстановила бы его
-        // лишь наполовину.
-        pushCommand({
-          undo: () => reorderRows(workspaceId, page.id, before),
-          redo: () => reorderRows(workspaceId, page.id, reordered),
-        });
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : "Не удалось переставить строку");
-      } finally {
-        setOptimisticRowOrder(null);
-      }
+    await moveRow(String(active.id), processedRows.findIndex((r) => r.id === String(over.id)));
+  }
+
+  /**
+   * Поставить строку на место `toIndex` — мышью, из меню или Alt+↑/↓.
+   * canReorderRows guarantees the plain view: processedRows is every row, in
+   * exactly the order on screen.
+   */
+  async function moveRow(rowId: string, toIndex: number) {
+    const before = processedRows.map((r) => r.id);
+    const fromIndex = before.indexOf(rowId);
+    if (!canReorderRows || fromIndex === -1 || toIndex < 0 || toIndex >= before.length || toIndex === fromIndex) return;
+    const reordered = arrayMove(before, fromIndex, toIndex);
+    const token = ++rowMoveTokenRef.current;
+    setOptimisticRowOrder(reordered);
+    try {
+      await persistManualOrder(reordered);
+      // Перетащили в «Новые снизу» — дальше у человека ручной порядок.
+      if (orderMode !== "manual") changeOrderMode("manual");
+      // Отмена и повтор — тоже полной перенумерацией: между ними мог
+      // случиться другой порядок, и частичная запись восстановила бы его
+      // лишь наполовину.
+      pushCommand({
+        undo: () => reorderRows(workspaceId, page.id, before),
+        redo: () => reorderRows(workspaceId, page.id, reordered),
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось переставить строку");
+    } finally {
+      // Alt+↓ жмут подряд: порядок следующего нажатия не гасим.
+      if (rowMoveTokenRef.current === token) setOptimisticRowOrder(null);
     }
+  }
+
+  /**
+   * Место, куда уйдёт строка на шаг выше/ниже или в начало, — среди тех, что
+   * человек видит: в «Карточках» и «Канбане» пустых слотов нет, а в канбане
+   * соседи — строки той же колонки. -1 — двигать некуда.
+   */
+  function rowMoveTarget(rowId: string, where: RowMove): number {
+    if (!canReorderRows) return -1;
+    const row = processedRows.find((r) => r.id === rowId);
+    if (!row) return -1;
+    let list = gridShown ? processedRows : filledProcessedRows;
+    if (!gridShown && viewMode === "kanban" && kanbanStatusColumn) {
+      const statusOf = (r: PageRow) => String(r.cells[kanbanStatusColumn.key] ?? "");
+      list = list.filter((r) => statusOf(r) === statusOf(row));
+    }
+    const at = list.findIndex((r) => r.id === rowId);
+    if (at === -1) return -1;
+    const neighbour = where === "start" ? (at > 0 ? list[0] : undefined) : list[where === "up" ? at - 1 : at + 1];
+    return neighbour ? processedRows.indexOf(neighbour) : -1;
+  }
+
+  function moveRowBy(rowId: string | null | undefined, where: RowMove) {
+    if (!rowId) return;
+    const toIndex = rowMoveTarget(rowId, where);
+    if (toIndex !== -1) void moveRow(rowId, toIndex);
   }
 
   // ---- Row-level actions ----
   async function handleAddRow() {
     // A blank row already waiting? Type there instead of adding one more.
     const blank = firstBlankRow();
-    setSearchQuery("");
+    // Пустая строка не проходит статус, «Мои», «Период» и поиск — новой строки
+    // не было бы видно. Чип «Не готово» её пропускает — тогда фильтр остаётся.
+    const sample: PageRow = blank ?? { id: "", pageId: "", cells: {}, order: 0, createdAt: 0, updatedAt: 0 };
+    if (hasNarrowingFilters && !rowPassesFilters(sample, searchQuery.trim().toLowerCase())) {
+      clearNarrowingFilters();
+      toast.info("Фильтры сняты, чтобы показать новую строку");
+    }
     if (blank) {
       startEntryInRow(blank.id);
       return;
     }
-    setPageIndex(0);
     const cells: Record<string, string | number | null> = {};
     columns.forEach((c) => (cells[c.key] = ""));
     const newRow = await addRowService(workspaceId, page.id, cells, nextRowOrder());
@@ -3286,16 +3613,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
         liveId = restored.id;
       },
     });
-    pendingScrollRowIdRef.current = newRow.id;
-    requestAnimationFrame(() => {
-      setActiveCell({ rowId: newRow.id, colKey: columns[0].key });
-      setRangeAnchor({ rowId: newRow.id, colKey: columns[0].key });
-      if (!isOptionColumn(columns[0].type)) {
-        setEditingCell({ rowId: newRow.id, colKey: columns[0].key });
-        setEditValue("");
-      }
-      containerRef.current?.scrollTo({ top: containerRef.current.scrollHeight, behavior: "smooth" });
-    });
+    startEntryInRow(newRow.id);
   }
 
   /** Ссылка из столбца-ссылки — чтобы визитка показывала её, даже если строку завели руками. */
@@ -3673,17 +3991,12 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       toast.error(lockedRow);
       return;
     }
-    // Recreating a deleted row always gets a brand-new id from Firestore —
-    // this holder tracks whichever id is currently "live" so repeated
-    // undo/redo toggles keep targeting the right doc instead of a stale one.
-    let liveId = rowId;
-    await deleteRowService(workspaceId, page.id, liveId);
+    await deleteRowService(workspaceId, page.id, rowId);
+    // Возвращается та же строка с тем же id — отмену и повтор можно гонять
+    // туда-обратно сколько угодно.
     pushCommand({
-      undo: async () => {
-        const restored = await addRowService(workspaceId, page.id, row.cells, row.order);
-        liveId = restored.id;
-      },
-      redo: () => deleteRowService(workspaceId, page.id, liveId),
+      undo: () => restoreRowService(row),
+      redo: () => deleteRowService(workspaceId, page.id, rowId),
     });
     toast("Строка удалена", { action: { label: "Отменить", onClick: () => undoLastCommand() } });
   }
@@ -3782,7 +4095,10 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   function handleCopySelectedRows() {
     const selected = selectedRowsInViewOrder();
     if (selected.length === 0) return;
-    const matrix = selected.map((row) => displayColumns.map((c) => cellDisplayText(row, c)));
+    // Даты — как в базе: в текст буфера pushClipboard сам кладёт «15.10.2026».
+    const matrix = selected.map((row) =>
+      displayColumns.map((c) => (c.type === "date" ? String(row.cells[c.key] ?? "") : cellDisplayText(row, c)))
+    );
     pushClipboard(matrix, displayColumns, "row");
     toast.success(`Скопировано строк: ${selected.length}`);
   }
@@ -3861,24 +4177,17 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     });
     if (!ok) return;
     const deletedRows = rows.filter((r) => selectedRowIds.has(r.id));
-    // liveIds[i] tracks whichever id currently exists for deletedRows[i] —
-    // recreating a row on undo always gets a fresh Firestore-generated id,
-    // so a naive redo() referencing the original id would target a doc that
-    // no longer exists after the first undo/redo cycle.
-    const liveIds = deletedRows.map((r) => r.id);
-    await Promise.all(liveIds.map((id) => deleteRowService(workspaceId, page.id, id)));
+    const deleteAll = async () => {
+      await Promise.all(deletedRows.map((r) => deleteRowService(workspaceId, page.id, r.id)));
+    };
+    await deleteAll();
     setSelectedRowIds(new Set());
     toast("Строки удалены", { action: { label: "Отменить", onClick: () => undoLastCommand() } });
     pushCommand({
       undo: async () => {
-        const restored = await Promise.all(
-          deletedRows.map((r) => addRowService(workspaceId, page.id, r.cells, r.order))
-        );
-        restored.forEach((r, i) => (liveIds[i] = r.id));
+        await Promise.all(deletedRows.map((r) => restoreRowService(r)));
       },
-      redo: async () => {
-        await Promise.all(liveIds.map((id) => deleteRowService(workspaceId, page.id, id)));
-      },
+      redo: deleteAll,
     });
   }
 
@@ -3952,8 +4261,6 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     toast.success("Тип столбца изменён");
   }
 
-  const kanbanStatusColumn = displayColumns.find((c) => c.type === "status") ?? null;
-
   const manageOptionsColumn = columns.find((c) => c.key === manageOptionsColKey) ?? null;
 
   async function handleSaveColumnOptions(options: StatusOption[]) {
@@ -4017,11 +4324,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     const tmp = swapped[index];
     swapped[index] = swapped[nextIndex];
     swapped[nextIndex] = tmp;
-    const patch: Record<string, ColumnLayoutPatch> = {};
-    swapped.forEach((c, i) => {
-      patch[c.key] = { order: i };
-    });
-    await saveColumnLayout(patch);
+    await saveColumnOrder(swapped);
   }
 
   async function handleDuplicateColumn(colKey: string) {
@@ -4298,7 +4601,9 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     if (!col) continue;
     const labels = Array.from(excluded).map((v) => {
       if (isOptionColumn(col.type)) return getColumnOptions(col, activeWorkspace).find((o) => o.value === v)?.label ?? v;
-      return v || "(пусто)";
+      if (!v) return "(пусто)";
+      if (col.type === "currency") return maskAmount(v);
+      return col.type === "date" ? cellDateLabel(v) : v;
     });
     activeFilterChips.push({
       id: `col:${colKey}`,
@@ -4429,6 +4734,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     fillStart: handleFillStart,
     findDuplicates: handleFindDuplicates,
     toggleHighlight: toggleRowHighlight,
+    moveRow: moveRowBy,
   };
   const rowHandlersRef = useRef(rowHandlerImpl);
   rowHandlersRef.current = rowHandlerImpl;
@@ -4456,6 +4762,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       onFillStart: (rowId: string, colKey: string, e: React.PointerEvent) => h().fillStart(rowId, colKey, e),
       onFindDuplicates: (rowId: string, colKey: string) => h().findDuplicates(rowId, colKey),
       onToggleHighlight: (rowId: string) => h().toggleHighlight(rowId),
+      onMoveRow: (rowId: string, where: RowMove) => h().moveRow(rowId, where),
     };
   }, []);
 
@@ -4506,6 +4813,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
         cellActionPulse={cellAction ? cellActionPulse : undefined}
         onCellAction={cellAction ? runCellAction : undefined}
         canReorder={canReorderRows}
+        canMoveUp={index > 0 || (Number.isFinite(pageSize) && pageIndex > 0)}
         isRowFullySelected={fullRowSelection ? index >= fullRowSelection.rowStart && index <= fullRowSelection.rowEnd : false}
         isChecked={selectedRowIds.has(row.id)}
         pinnedKeys={stickyKeys}
@@ -4538,6 +4846,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
         onMarkDone={rowHandlers.onMarkDone}
         onInsertRowAbove={rowHandlers.onInsertRowAbove}
         onInsertRowBelow={rowHandlers.onInsertRowBelow}
+        onMoveRow={rowHandlers.onMoveRow}
         onCopyRow={rowHandlers.onCopyRow}
         expandedColKey={expandedTextCell?.rowId === row.id ? expandedTextCell.colKey : null}
         searchQuery={searchQuery}
@@ -4711,17 +5020,18 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
           setPageIndex(0);
         }}
       />
-      {viewMode === "table" && (
-        <ActiveFiltersBar
-          chips={activeFilterChips}
-          visibleCount={filledProcessedRows.length}
-          totalCount={filledRowCount}
-          onClearAll={resetAllFilters}
-        />
-      )}
+      {/* Во всех видах: фильтр, вернувшийся вместе с вкладкой, не должен быть
+          невидимым. Группы есть только у таблицы. */}
+      <ActiveFiltersBar
+        chips={gridShown ? activeFilterChips : activeFilterChips.filter((chip) => chip.kind !== "group")}
+        visibleCount={filledProcessedRows.length}
+        totalCount={filledRowCount}
+        onClearAll={resetAllFilters}
+      />
 
       {viewMode === "cards" ? (
         <CardListView
+          scrollerRef={cardsScrollRef}
           columns={displayColumns}
           rows={filledProcessedRows}
           canEdit={canEdit}
@@ -4759,7 +5069,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
           }
         />
       ) : (
-      <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={tableCollisionDetection} onDragEnd={handleDragEnd}>
         <div className="relative min-h-0 flex-1">
         <div
           ref={containerRef}
@@ -4774,7 +5084,10 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
             if (!text || (!text.includes("\t") && !text.includes("\n"))) return;
             e.preventDefault();
             const internal = readTableClipboard(text);
-            void startPaste(internal ? internal.matrix : parseClipboardMatrix(text), internal);
+            void startPaste(
+              internal ? readableMatrix(internal.matrix, internal.columns) : parseClipboardMatrix(text),
+              internal
+            );
           }}
           className="table-grid-scroll absolute inset-0 overflow-auto overscroll-contain bg-background pb-[env(safe-area-inset-bottom,0px)] outline-none scrollbar-thin"
         >
@@ -4866,7 +5179,15 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
             </thead>
             <ContextMenu>
               <ContextMenuTrigger asChild>
-                <tbody>
+                <tbody
+                  onPointerDown={(e) => {
+                    // iPhone и iPad открывают меню долгим нажатием без события
+                    // contextmenu — без этого оно работало бы с прошлой строкой.
+                    if (e.pointerType === "mouse") return;
+                    const rowId = (e.target as HTMLElement).closest("tr[data-row-id]")?.getAttribute("data-row-id");
+                    if (rowId) contextRowIdRef.current = rowId;
+                  }}
+                >
                   {paddingTop > 0 && (
                     <tr>
                       <td colSpan={displayColumns.length + 1 + (canEditStructure ? 1 : 0)} style={{ height: paddingTop }} />
@@ -5015,6 +5336,21 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
                 >
                   Вставить строку снизу <ContextMenuShortcut>Ctrl+Enter</ContextMenuShortcut>
                 </ContextMenuItem>
+                {/* Только в «Вручную» без групп, фильтров и сортировки — иначе у
+                    строки нет своего места. */}
+                {canReorderRows && (
+                  <>
+                    <ContextMenuItem onClick={() => moveRowBy(contextRowIdRef.current ?? activeCell?.rowId, "up")}>
+                      <ArrowUp className="h-3.5 w-3.5" /> Переместить выше <ContextMenuShortcut>Alt+↑</ContextMenuShortcut>
+                    </ContextMenuItem>
+                    <ContextMenuItem onClick={() => moveRowBy(contextRowIdRef.current ?? activeCell?.rowId, "down")}>
+                      <ArrowDown className="h-3.5 w-3.5" /> Переместить ниже <ContextMenuShortcut>Alt+↓</ContextMenuShortcut>
+                    </ContextMenuItem>
+                    <ContextMenuItem onClick={() => moveRowBy(contextRowIdRef.current ?? activeCell?.rowId, "start")}>
+                      <ArrowUpToLine className="h-3.5 w-3.5" /> В начало
+                    </ContextMenuItem>
+                  </>
+                )}
                 <ContextMenuItem onClick={() => handleCopyDiskUrl()}>
                   Копировать ссылку Диск
                 </ContextMenuItem>
@@ -5039,7 +5375,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
             }
             const entries: FilterValueEntry[] = Array.from(counts.entries()).map(([raw, count]) => {
               const opt = col && isOptionColumn(col.type) ? col.statusOptions?.find((o) => o.value === raw) : undefined;
-              const label = col ? (opt?.label ?? (col.type === "date" && raw ? formatOrderDate(Number(raw)) : raw)) : raw;
+              const label = col ? (opt?.label ?? (col.type === "date" ? cellDateLabel(raw) : raw)) : raw;
               return { value: raw, label, count, color: opt?.color };
             });
             if (col && isOptionColumn(col.type)) {
@@ -5298,6 +5634,9 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
             : undefined
         }
         onDuplicate={(id) => void handleDuplicateRowById(id)}
+        onMoveRow={canReorderRows ? moveRowBy : undefined}
+        canMoveUp={expandedRowId ? rowMoveTarget(expandedRowId, "up") !== -1 : false}
+        canMoveDown={expandedRowId ? rowMoveTarget(expandedRowId, "down") !== -1 : false}
         onToggleHighlight={canEdit ? toggleRowHighlight : undefined}
         canHighlight={canLightRows}
         onDelete={

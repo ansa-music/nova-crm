@@ -6,6 +6,7 @@ import { flushHistory } from "@/services/historyService";
 import { sbWaitForPendingWrites } from "@/services/rows/supabaseRowStore";
 import { waitTechSyncIdle } from "@/services/rows/techSync";
 import { dbQuotaHit } from "@/utils/dbError";
+import { userIsBusy } from "@/utils/userIsBusy";
 import { useWorkspace } from "@/hooks/useWorkspace";
 
 /**
@@ -122,14 +123,6 @@ async function reloadSafely() {
     /* всё равно перезагружаем */
   }
   window.location.reload();
-}
-
-/** Человек сейчас что-то вводит или у него открыт диалог — не выдёргиваем страницу из-под рук. */
-function userIsBusy(): boolean {
-  const el = document.activeElement as HTMLElement | null;
-  const typing =
-    Boolean(el) && (el!.tagName === "INPUT" || el!.tagName === "TEXTAREA" || el!.tagName === "SELECT" || el!.isContentEditable);
-  return typing || Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
 }
 
 let scheduled = false;

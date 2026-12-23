@@ -79,6 +79,21 @@ type Filter = "all" | "free" | "busy" | "away" | "nodesk" | "mine";
 const FILTERS: readonly Filter[] = ["all", "free", "busy", "away", "nodesk", "mine"];
 /** ОС only: the technician cards, or their own orders as one list. */
 type View = "techs" | "orders";
+const VIEWS: readonly View[] = ["techs", "orders"];
+
+/**
+ * Поиск по «Моим заказам» переживает уход на стол и F5. В sessionStorage, а не
+ * в адресе: имя клиента в ссылке ни к чему, а поле, которым управляет адрес,
+ * теряет буквы при быстром наборе (роутер меняет адрес в transition).
+ */
+const ORDER_QUERY_KEY = "nova:technicians-order-query";
+function readOrderQuery(): string {
+  try {
+    return sessionStorage.getItem(ORDER_QUERY_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 interface TechnicianRow {
   member: WorkspaceMember;
@@ -128,8 +143,16 @@ export default function TechniciansPage() {
   const [osOrderDocs, setOsOrderDocs] = useState<OsOrders[]>([]);
   // Фильтр — в адресе (`?f=free`): F5 не сбрасывает, ссылку можно отдать.
   const [filter, setFilter] = useUrlState<Filter>("f", "all", { values: FILTERS });
-  const [view, setView] = useState<View>("techs");
-  const [orderQuery, setOrderQuery] = useState("");
+  const [viewParam, setView] = useUrlState<View>("v", "techs", { values: VIEWS });
+  const [orderQuery, setOrderQuery] = useState(readOrderQuery);
+  useEffect(() => {
+    try {
+      if (orderQuery) sessionStorage.setItem(ORDER_QUERY_KEY, orderQuery);
+      else sessionStorage.removeItem(ORDER_QUERY_KEY);
+    } catch {
+      /* без sessionStorage — поиск только на этот заход */
+    }
+  }, [orderQuery]);
   const [statusDialogOpen, setStatusDialogOpen] = useState(false);
 
   const canSee = permissions.canSeeTechnicians;
@@ -212,6 +235,8 @@ export default function TechniciansPage() {
   const myMember = useMemo(() => members.find((m) => m.uid === uid) ?? null, [members, uid]);
   const myOsValue = isOsViewer ? myMember?.osNickValue ?? null : null;
   const myOsNick = isOsViewer ? osNickLabel(myMember, responsibleOptions) : null;
+  // Чужая ссылка «?v=orders» у того, у кого «Моих заказов» нет, — карточки, а не пустой экран.
+  const view: View = viewParam === "orders" && myOsValue ? "orders" : "techs";
 
   // The ОС's own order lists, one doc per desk — only their nick's docs
   // are readable, so the query filters on exactly that. Где они лежат
@@ -540,19 +565,19 @@ export default function TechniciansPage() {
         {/* Owner: кто правит столы технарей — все, никто или выборочно. */}
         {(permissions.actsAsOwner) && <DeskEditAccessButton />}
         {isOsViewer && myOsValue && (
-          <div className="flex shrink-0 rounded-lg border border-border p-0.5" role="tablist" aria-label="Вид">
+          <div className="flex shrink-0 rounded-lg border border-border p-0.5 max-sm:!min-w-full" role="tablist" aria-label="Вид">
             <button
               type="button"
               role="tab"
               aria-selected={view === "techs"}
               onClick={() => setView("techs")}
               className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-medium transition-colors",
+                "inline-flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors sm:h-[38px] sm:flex-none",
                 view === "techs" ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"
               )}
             >
               <LayoutGrid className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Технари</span>
+              Технари
             </button>
             <button
               type="button"
@@ -560,18 +585,19 @@ export default function TechniciansPage() {
               aria-selected={view === "orders"}
               onClick={() => setView("orders")}
               className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-medium transition-colors",
+                "inline-flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors sm:h-[38px] sm:flex-none",
                 view === "orders" ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"
               )}
             >
               <ListOrdered className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Мои заказы</span>
+              Мои заказы
               <span className="tabular-nums opacity-80">{myOrdersTotal}</span>
             </button>
           </div>
         )}
+        {/* Размер — как у «Правки столов» рядом: одна строка, одна высота. */}
         {activeWorkspaceId && (
-          <Button asChild variant="outline" size="sm" className="min-h-11 gap-1.5 sm:min-h-0">
+          <Button asChild variant="outline" className="min-h-11 gap-1.5">
             <Link to="/schedule">
               <CalendarDays className="h-3.5 w-3.5" />
               График
@@ -579,7 +605,7 @@ export default function TechniciansPage() {
           </Button>
         )}
         {canMapStatuses && activeWorkspaceId && (
-          <Button variant="outline" size="sm" className="min-h-11 gap-1.5 sm:min-h-0" onClick={() => setStatusDialogOpen(true)}>
+          <Button variant="outline" className="min-h-11 gap-1.5" onClick={() => setStatusDialogOpen(true)}>
             <SlidersHorizontal className="h-3.5 w-3.5" />
             Статусы
           </Button>

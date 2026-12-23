@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { formChanged, useDirtyClose } from "@/hooks/useDirtyClose";
 import { parseOptionalNumber } from "@/utils/quickOrder";
 import { isHttpUrl } from "@/utils/httpUrl";
 import { splitOptionsByActivity } from "@/utils/columnOptions";
@@ -89,7 +90,10 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
   const { active: activeOs, inactive: inactiveOs } = splitOptionsByActivity(orderedOs, [myOs?.value]);
   const [showInactiveOs, setShowInactiveOs] = useState(false);
   const [form, setForm] = useState<IssueOrderForm>(EMPTY);
+  /** С чем форма открылась: поля правки или пустая со своим ником ОС. */
+  const [initialForm, setInitialForm] = useState<IssueOrderForm>(EMPTY);
   const [saving, setSaving] = useState(false);
+  const guard = useDirtyClose(formChanged(form, initialForm), () => onOpenChange(false), saving);
   const clientRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   /** Нажали «Выдать» с пустым обязательным полем — подсветить, что не так. */
@@ -97,14 +101,17 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
 
   useEffect(() => {
     if (!open) return;
-    setForm(edit ? { ...EMPTY, ...edit.initial } : { ...EMPTY, osValue: myOs?.value ?? "" });
+    const start = edit ? { ...EMPTY, ...edit.initial } : { ...EMPTY, osValue: myOs?.value ?? "" };
+    setForm(start);
+    setInitialForm(start);
     setShowInactiveOs(false);
     setAttempted(false);
     const t = window.setTimeout(() => clientRef.current?.focus(), 40);
     return () => window.clearTimeout(t);
-    // `edit` в зависимостях нет намеренно: это новый объект на каждый рендер
-    // родителя, а форму заполняем один раз — на открытие.
-  }, [open, myOs?.value]);
+    // `edit` и `myOs` в зависимостях нет намеренно: `edit` — новый объект на
+    // каждый рендер родителя, ник ОС могут закрепить, пока окно открыто, а форму
+    // заполняем один раз — на открытие.
+  }, [open]);
 
   const set = <K extends keyof IssueOrderForm>(key: K, value: string) => setForm((prev) => ({ ...prev, [key]: value }));
   const personsNum = parseOptionalNumber(form.persons);
@@ -270,7 +277,7 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="io-sheet max-w-md overflow-x-hidden">
+      <DialogContent className="io-sheet max-w-md overflow-x-hidden" {...guard}>
         <DialogHeader>
           <DialogTitle>{edit ? "Изменить заказ" : fromDesk ? "Новый заказ" : "Выдать заказ"}</DialogTitle>
           <DialogDescription>

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { NavLink, useLocation } from "react-router";
 import { ClipboardList, Menu } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -157,9 +157,29 @@ export const BottomNav = memo(function BottomNav({
     () => buildBetaNav(nav, { osDeskPath, studio }).main,
     [nav, osDeskPath, studio]
   );
+
+  // Пунктов бывает больше, чем влезает: активный за краем панель показывает
+  // сама — при переходе и когда возвращается после стола на весь экран (там она
+  // размонтируется). Двигаем только саму панель: scrollIntoView потянул бы и
+  // страницу. Справа место занимает прилипшая «Ещё».
+  const barRef = useRef<HTMLElement>(null);
+  const tabCount = betaMain.length;
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    const tab = bar?.querySelector<HTMLElement>('[data-nav-active="true"]');
+    const more = bar?.lastElementChild;
+    if (hidden || !bar || !tab || !more || tab === more) return;
+    const view = bar.getBoundingClientRect();
+    const box = tab.getBoundingClientRect();
+    const right = view.right - more.getBoundingClientRect().width;
+    if (box.left < view.left) bar.scrollLeft -= view.left - box.left;
+    else if (box.right > right) bar.scrollLeft += box.right - right;
+  }, [pathname, hidden, tabCount]);
+
   if (betaMain) {
     return (
       <nav
+        ref={barRef}
         aria-label="Нижняя панель"
         className={cn(
           "flex min-h-14 shrink-0 overflow-x-auto border-t border-border bg-background pb-[env(safe-area-inset-bottom)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",

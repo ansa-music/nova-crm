@@ -37,6 +37,12 @@ export interface OrdersBetaModel {
   visible: WorkOrder[];
   /** Живые (открытые/выданные) и прочитанная история — чтобы панель видела свежую версию заказа. */
   liveOrders: WorkOrder[];
+  /** Живой список прочитан (или отказал) — можно решать, есть ли в нём заказ из ссылки. */
+  liveReady: boolean;
+  /** Ушедшие с биржи при открытой странице: "pending" — узнаём куда, null — удалён. */
+  leftLive: ReadonlyMap<string, WorkOrder | null | "pending">;
+  /** Один заказ разово (ссылка из уведомления); null — такого больше нет. */
+  fetchOrder: (id: string) => Promise<WorkOrder | null>;
   history: WorkOrder[] | null;
   loading: boolean;
   /** Текст отказа чтения; null — всё прочиталось. */
@@ -68,12 +74,13 @@ export interface OrdersBetaModel {
   randomStatsOf: (order: WorkOrder) => RandomModeStats;
   randomPick: (order: WorkOrder, mode: "claimed" | "free") => void;
   unassign: (order: WorkOrder) => void;
-  cancel: (order: WorkOrder) => void;
+  /** true — сделано; false — отказ базы или человек передумал (так же `remove` и `take`). */
+  cancel: (order: WorkOrder) => Promise<boolean>;
   restore: (order: WorkOrder) => void;
   edit: (order: WorkOrder) => void;
   reissue: (order: WorkOrder) => void;
-  remove: (order: WorkOrder) => void;
-  take: (order: WorkOrder) => void;
+  remove: (order: WorkOrder) => Promise<boolean>;
+  take: (order: WorkOrder) => Promise<boolean>;
 
   // ── «Запросить отклик» (SQL 20261061; нет таблицы — всё выключено) ──
   /** Фича работает: биржа в Supabase и таблица запросов есть. */

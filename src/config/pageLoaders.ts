@@ -1,4 +1,5 @@
 import { pathOnly } from "@/config/nav";
+import { userIsBusy } from "@/utils/userIsBusy";
 
 /**
  * Загрузчики chunk'ов страниц — одни на всё приложение. `React.lazy` в
@@ -95,22 +96,6 @@ export function saveDataMode(): boolean {
 }
 
 /**
- * Человек что-то вводит или у него открыт диалог (та же проверка, что
- * `userIsBusy` в useAppUpdateCheck). Зачем она здесь: после деплоя старых
- * chunk'ов на хостинге нет, а Vite на ЛЮБУЮ ошибку import() шлёт
- * `vite:preloadError`, и useAppUpdateCheck по нему перезагружает вкладку —
- * без своих защит «печатает / открыт диалог». По клику это переход, человек
- * его хотел; по наведению мышью, пока правится ячейка, — пропал бы
- * недописанный текст. Поэтому «на всякий случай» в такие моменты не качаем.
- */
-function userIsBusy(): boolean {
-  const el = document.activeElement as HTMLElement | null;
-  const typing =
-    Boolean(el) && (el!.tagName === "INPUT" || el!.tagName === "TEXTAREA" || el!.tagName === "SELECT" || el!.isContentEditable);
-  return typing || Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
-}
-
-/**
  * Начать качать chunk страницы, пока рука ещё на пути к клику (наведение,
  * фокус с клавиатуры, касание). Клик по пункту меню иначе ждал сеть: переход
  * идёт в transition и держит старый экран, пока chunk не приехал, — это и
@@ -119,8 +104,12 @@ function userIsBusy(): boolean {
  *
  * Наведение и фокус — догадка, а не намерение: в режиме экономии трафика
  * (StartupPreloader там тоже молчит) и когда человек занят (см. `userIsBusy`)
- * ничего не качаем. `intent` — касание пункта нижней панели: оно почти всегда
- * заканчивается переходом через ~100 мс, и ошибка загрузки случилась бы и так.
+ * ничего не качаем. Про «занят»: после деплоя старых chunk'ов на хостинге нет,
+ * а Vite на ЛЮБУЮ ошибку import() шлёт `vite:preloadError`, и useAppUpdateCheck
+ * по нему перезагружает вкладку — по наведению мышью, пока правится ячейка,
+ * пропал бы недописанный текст. `intent` — касание пункта нижней панели: оно
+ * почти всегда заканчивается переходом через ~100 мс, и ошибка загрузки
+ * случилась бы и так.
  */
 export function preloadRoute(to: string, opts: { intent?: boolean } = {}): void {
   const load = routeLoaderFor(to);

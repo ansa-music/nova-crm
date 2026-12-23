@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { ArrowUpRight, AtSign, CalendarCheck2, ChevronRight, MessageCircle, Star, Trash2 } from "lucide-react";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { ScoreChip, ScoreMeter, ScoreRateButton, SCORE_TONE } from "@/components/technicians/ScoreRating";
@@ -9,7 +9,7 @@ import { usePresenceMap } from "@/hooks/usePresenceMap";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useWorkspaceStore } from "@/store/workspaceStore";
 import { cn } from "@/utils/cn";
-import { deskHref, deskNavState } from "@/utils/deskLinks";
+import { deskFromLocation, deskHref, deskNavState } from "@/utils/deskLinks";
 import { formatOrderDate, timeAgo } from "@/utils/date";
 import { personLabel } from "@/utils/peopleDesks";
 import { getPresenceStatus, PRESENCE_DOT_COLOR, PRESENCE_LABEL } from "@/utils/presence";
@@ -200,6 +200,12 @@ function StatusPill({
   );
 }
 
+/** «Назад» со стола — на этот же адрес, с тем же фильтром. */
+function useDeskState() {
+  const location = useLocation();
+  return deskNavState({ ...deskFromLocation(location), label: "Технари" });
+}
+
 /**
  * Визитка Технаря. Ровно то, ради чего на этот экран заходят: кто это,
  * свободен ли, сколько заказов и какие у него оценки. Всё остальное —
@@ -226,6 +232,7 @@ export function TechnicianCard(props: TechnicianCardProps) {
   // есть действие, а не только цифры: заказы этого ОС без оценки.
   const toRate = onRateOrder ? (myOrders?.items ?? []).filter((item) => (orderScoreOf?.(item) ?? null) === null).length : 0;
   const deskTo = primaryOpenDesk(desks, props.openDeskIds);
+  const deskState = useDeskState();
 
   return (
     <div className="relative h-full">
@@ -264,12 +271,16 @@ export function TechnicianCard(props: TechnicianCardProps) {
           </div>
 
           <div className="min-w-0 flex-1">
-            <p className="flex min-w-0 items-center gap-1.5">
+            {/* Метка — в строке имени: рядом со всем блоком она обрезала «роль · стол». */}
+            <div className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-[15px] font-semibold leading-5">{name}</span>
               {isMe && (
                 <span className="shrink-0 rounded-full bg-primary/15 px-1.5 text-[10px] font-medium leading-4 text-primary">ты</span>
               )}
-            </p>
+              <span className="ml-auto flex shrink-0 pl-1">
+                <StatusPill noDesk={noDesk} busy={busy} dayOff={props.dayOff} />
+              </span>
+            </div>
             <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
               {memberHasRole(member, "manager") ? rolesLabel(member) : "Стол технаря"}
               {" · "}
@@ -279,8 +290,6 @@ export function TechnicianCard(props: TechnicianCardProps) {
               <p className="mt-0.5 truncate text-[11px] text-primary">Сегодня {todayHours}</p>
             )}
           </div>
-
-          <StatusPill noDesk={noDesk} busy={busy} dayOff={props.dayOff} />
         </div>
 
         {/* Полоска статусов и на свёрнутой карточке: в сетке сразу видно, у
@@ -332,7 +341,7 @@ export function TechnicianCard(props: TechnicianCardProps) {
       {deskTo ? (
         <Link
           to={deskHref(deskTo.id)}
-          state={deskNavState({ to: "/technicians", label: "Технари" })}
+          state={deskState}
           data-tech-desk-link
           title={`Открыть стол «${deskTo.name}»`}
           aria-label={`Открыть стол технаря ${name}`}
@@ -378,6 +387,7 @@ function TechnicianDialog({
   const name = personLabel(member) || member.email || "—";
   const noDesk = desks.length === 0;
   const counted = updatedAt > 0;
+  const deskState = useDeskState();
   const filledMetrics = METRICS.filter(
     (metric) => (showPayment || metric.key !== "payment") && summary[metric.key] > 0
   );
@@ -407,7 +417,7 @@ function TechnicianDialog({
                         {openDeskIds.includes(desk.id) ? (
                           <Link
                             to={deskHref(desk.id)}
-                            state={deskNavState({ to: "/technicians", label: "Технари" })}
+                            state={deskState}
                             className="hover:text-foreground hover:underline"
                           >
                             {desk.name}
@@ -608,7 +618,7 @@ function TechnicianDialog({
               return desk ? (
                 <Link
                   to={deskHref(desk.id)}
-                  state={deskNavState({ to: "/technicians", label: "Технари" })}
+                  state={deskState}
                   data-tech-desk-open
                   className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 [@media(pointer:coarse)]:h-11"
                 >

@@ -154,6 +154,7 @@ html[data-ui-beta]:not([data-site-fx]) .desk-beta:has(.desk-beta-metrics) .table
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x proximity;
+    scroll-padding-inline: 12px;
     scrollbar-width: none;
   }
   html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics::-webkit-scrollbar {

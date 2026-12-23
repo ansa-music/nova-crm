@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Archive, CalendarDays, CheckCheck, ChevronLeft, ChevronRight, Copy, Lightbulb, LightbulbOff, MoreHorizontal, Trash2, X } from "lucide-react";
+import { useBackCloses } from "@/hooks/useBackCloses";
+import { Archive, ArrowDown, ArrowUp, ArrowUpToLine, CalendarDays, CheckCheck, ChevronLeft, ChevronRight, Copy, Lightbulb, LightbulbOff, MoreHorizontal, Trash2, X } from "lucide-react";
 import { StatusBadge } from "@/components/table/StatusBadge";
 import { ClientCardSection } from "@/components/table/ClientCardSection";
+import type { RowMove } from "@/components/table/TableRow";
 import { splitOptionsByActivity } from "@/utils/columnOptions";
 import { DiskLinkChip } from "@/components/table/DiskLinkChip";
 import { DateCalendar } from "@/components/table/DateCalendar";
@@ -61,6 +63,10 @@ interface RowCardSheetProps {
   onMarkDone?: (rowId: string) => void;
   onDuplicate?: (rowId: string) => void;
   onDelete?: (rowId: string) => void;
+  /** Переставить строку в списке (на телефоне её не потащить). Нет — порядок не ручной или включён фильтр. */
+  onMoveRow?: (rowId: string, where: RowMove) => void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
   /** Подсветка строки вкл/выкл — та же, что в таблице (нужна и на телефоне, где стол — карточками). */
   onToggleHighlight?: (rowId: string) => void;
   /** Можно ли зажечь подсветку; false — только снять (стол ОС). */
@@ -100,6 +106,15 @@ function isTitleColumn(col: PageColumn) {
   return col.type === "text" || col.type === "email" || col.type === "phone";
 }
 
+/** Открытая выпадашка (список, дата, «⋯») — она забирает Esc и «Назад» первой. */
+const OPEN_POPPER = "[data-radix-popper-content-wrapper], [role=listbox], [data-radix-select-content]";
+
+/** «Назад» на Android. Отдельным компонентом: сама карточка смонтирована и закрытой. */
+function CloseOnBack({ onBack }: { onBack: () => void }) {
+  useBackCloses(onBack);
+  return null;
+}
+
 export function RowCardSheet({
   open,
   onOpenChange,
@@ -116,6 +131,9 @@ export function RowCardSheet({
   onMarkDone,
   onDuplicate,
   onDelete,
+  onMoveRow,
+  canMoveUp = false,
+  canMoveDown = false,
   onToggleHighlight,
   canHighlight = false,
   clientCard,
@@ -175,6 +193,25 @@ export function RowCardSheet({
     setDateOpenKey(null);
   }, [row?.id]);
 
+  /**
+   * Закрыть по Esc и «Назад». Сначала уводим фокус из поля: визитка и поля
+   * карточки пишутся по уходу с поля, а Esc закрывал её раньше — последние
+   * слова пропадали.
+   */
+  const closeCard = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    onOpenChange(false);
+  }, [onOpenChange]);
+
+  function handleBack() {
+    if (document.querySelector(OPEN_POPPER)) {
+      // Закроет выпадашку, а не карточку под ней.
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+      return;
+    }
+    closeCard();
+  }
+
   useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
@@ -186,13 +223,16 @@ export function RowCardSheet({
         target?.closest("input, textarea, [contenteditable=true], [role=listbox], [role=menu], [data-radix-popper-content-wrapper]")
       );
       if (e.code === "Escape") {
+        if (e.defaultPrevented) return;
         // An open inline Status/Ответственный/custom-field Select (or any
         // other Radix popper) must get first crack at Escape — it closes
         // itself but doesn't stopPropagation, so without this check the
         // event falls through and closes the whole card out from under the
         // user instead of just dismissing the dropdown they were in.
         // Mirrors the identical guard in DataTable.tsx's own Escape handler.
-        if (document.querySelector("[data-radix-popper-content-wrapper], [role=listbox], [data-radix-select-content]")) return;
+        if (document.querySelector(OPEN_POPPER)) return;
+        // Esc наш: таблица под карточкой и окно заказа его уже не трогают.
+        e.preventDefault();
         if (editingKey) {
           setEditingKey(null);
           return;
@@ -201,7 +241,7 @@ export function RowCardSheet({
           setDateOpenKey(null);
           return;
         }
-        onOpenChange(false);
+        closeCard();
         return;
       }
       if (inField) return;
@@ -217,7 +257,7 @@ export function RowCardSheet({
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open, onOpenChange, editingKey, dateOpenKey, hasPrev, hasNext, onPrev, onNext]);
+  }, [open, closeCard, editingKey, dateOpenKey, hasPrev, hasNext, onPrev, onNext]);
 
   const record = row;
   const editableRow = canEdit && Boolean(onCellChange);
@@ -240,6 +280,7 @@ export function RowCardSheet({
   const identityKeys = new Set([titleCol?.key, statusCol?.key, responsibleCol?.key].filter(Boolean) as string[]);
   const rest = columns.filter((c) => !identityKeys.has(c.key) && !hiddenFieldKeys?.includes(c.key));
   const isDone = isDoneStatusLabel(statusLabel);
+  const canMove = Boolean(onMoveRow) && (canMoveUp || canMoveDown);
   const hasActions = editableRow && Boolean(onMarkDone || onDuplicate || onDelete || onToggleHighlight);
   const canMarkDone = hasActions && Boolean(onMarkDone && statusCol) && !isDone;
   const canToggleHighlight = Boolean(onToggleHighlight) && Boolean(record?.highlight || canHighlight);
@@ -331,7 +372,8 @@ export function RowCardSheet({
     }
 
     if (col.type === "date") {
-      const text = stringValue ? formatDate(Number(stringValue), "d MMMM yyyy") : "";
+      // Не дата (так вставляли раньше) — показываем текст как есть, а не сегодняшний день.
+      const text = !stringValue || !Number.isFinite(Number(stringValue)) ? stringValue : formatDate(Number(stringValue), "d MMMM yyyy");
       if (!canEditCell(col)) return <span className="text-sm tabular">{text || "—"}</span>;
       return (
         <Popover open={dateOpenKey === col.key} onOpenChange={(o) => setDateOpenKey(o ? col.key : null)}>
@@ -435,6 +477,7 @@ export function RowCardSheet({
     <AnimatePresence>
       {open && record && (
         <>
+          <CloseOnBack onBack={handleBack} />
           <motion.button
             type="button"
             aria-label="Закрыть"
@@ -657,7 +700,7 @@ export function RowCardSheet({
                     )}
                   </div>
                 )}
-                {hasActions && (onDuplicate || canToggleHighlight || onDelete) && (
+                {hasActions && (onDuplicate || canToggleHighlight || onDelete || canMove) && (
                   <div className="ml-auto sm:hidden">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -677,9 +720,23 @@ export function RowCardSheet({
                             {record.highlight ? "Снять подсветку" : "Подсветить как новый"}
                           </DropdownMenuItem>
                         )}
-                        {onDelete && (
+                        {canMove && (
                           <>
                             {(onDuplicate || canToggleHighlight) && <DropdownMenuSeparator />}
+                            <DropdownMenuItem className="min-h-11" disabled={!canMoveUp} onClick={() => onMoveRow?.(record.id, "up")}>
+                              <ArrowUp className="h-4 w-4" /> Переместить выше
+                            </DropdownMenuItem>
+                            <DropdownMenuItem className="min-h-11" disabled={!canMoveDown} onClick={() => onMoveRow?.(record.id, "down")}>
+                              <ArrowDown className="h-4 w-4" /> Переместить ниже
+                            </DropdownMenuItem>
+                            <DropdownMenuItem className="min-h-11" disabled={!canMoveUp} onClick={() => onMoveRow?.(record.id, "start")}>
+                              <ArrowUpToLine className="h-4 w-4" /> В начало
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                        {onDelete && (
+                          <>
+                            {(onDuplicate || canToggleHighlight || canMove) && <DropdownMenuSeparator />}
                             <DropdownMenuItem
                               className="min-h-11 text-destructive focus:text-destructive"
                               onClick={() => {

@@ -14,6 +14,7 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { useStudioMode } from "@/config/studio";
 import { bigQueueView, shortMoney, useBigOrderQueue } from "@/services/bigOrderQueueService";
 import { saveRandomSettings, useRandomSettings } from "@/services/randomService";
+import { confirmDialog } from "@/utils/appDialog";
 import { cn } from "@/utils/cn";
 import { displayNameOf } from "@/utils/displayName";
 import {
@@ -36,6 +37,20 @@ const QUICK_BANDS = [100_000, 200_000, 300_000, 500_000] as const;
 
 function times(n: number): string {
   return `×${String(n).replace(".", ",")}`;
+}
+
+/**
+ * Несохранённый черновик по компаниям: вкладка настроек размонтируется при
+ * переходе на другую, и правки порогов терялись молча. Живёт до «Сохранить»,
+ * отмены или перезагрузки страницы. Ручных весов здесь нет — они всегда из базы.
+ */
+const keptDrafts = new Map<string, { base: string; draft: RandomSettings }>();
+
+/** Что лежит в базе, без ручных весов: их правит карточка выше, черновику они не мешают. */
+const baseKeyOf = (settings: RandomSettings) => randomSettingsKey({ ...settings, weights: undefined });
+
+function toastDraftOutdated() {
+  toast.info("Шансы «Фортуны» сохранили в другом месте", { description: "Прежние несохранённые правки убраны — ниже то, что действует сейчас." });
 }
 
 /**
@@ -69,7 +84,22 @@ export function RandomSettingsPanel() {
   const snap = useRandomSettings(activeWorkspaceId, true, activeWorkspace?.randomSettings);
   const saved = snap.data;
   const savedKey = randomSettingsKey(saved);
-  const [draft, setDraft] = useState<RandomSettings>(saved);
+  const savedBase = baseKeyOf(saved);
+  // Черновик годится, только если с его начала шансы никто не сохранял: запись
+  // идёт целиком и затёрла бы пороги, поставленные с другого устройства.
+  const [kept] = useState(() => {
+    const entry = activeWorkspaceId ? keptDrafts.get(activeWorkspaceId) : undefined;
+    return { draft: entry?.base === savedBase ? entry.draft : null, outdated: Boolean(entry && entry.base !== savedBase) };
+  });
+  const [draft, setDraft] = useState<RandomSettings>(() => (kept.draft ? { ...kept.draft, weights: saved.weights } : saved));
+  const [restored, setRestored] = useState(() => kept.draft !== null);
+  /** С чего начат восстановленный черновик: на экране сначала память, свежее из базы приходит следом. */
+  const restoredBase = useRef(kept.draft ? savedBase : null);
+  useEffect(() => {
+    if (kept.outdated && activeWorkspaceId && keptDrafts.delete(activeWorkspaceId)) toastDraftOutdated();
+    // Один раз при открытии вкладки.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [busy, setBusy] = useState(false);
   const [bandInput, setBandInput] = useState("");
   // Пришёл новый снимок настроек (например, Owner поменял ручной вес в карточке
@@ -79,6 +109,14 @@ export function RandomSettingsPanel() {
   useEffect(() => {
     const prevKey = prevSavedKey.current;
     prevSavedKey.current = savedKey;
+    if (restoredBase.current !== null && restoredBase.current !== savedBase) {
+      restoredBase.current = null;
+      if (activeWorkspaceId) keptDrafts.delete(activeWorkspaceId);
+      setDraft(saved);
+      setRestored(false);
+      toastDraftOutdated();
+      return;
+    }
     setDraft((prev) =>
       randomSettingsKey(sanitizeRandomSettings(prev)) === prevKey ? saved : { ...prev, weights: saved.weights }
     );
@@ -92,6 +130,21 @@ export function RandomSettingsPanel() {
   const boost = clean.fewerOrdersBoost ?? 0;
   const bands = clean.checkBands ?? [];
   const bandLabels = checkBandLabels(bands);
+
+  // Уход с вкладки: несохранённое оставляем в памяти, без правок — забываем.
+  const leaveRef = useRef({ clean, dirty, savedBase });
+  useEffect(() => {
+    leaveRef.current = { clean, dirty, savedBase };
+  });
+  useEffect(
+    () => () => {
+      if (!activeWorkspaceId) return;
+      const last = leaveRef.current;
+      if (last.dirty) keptDrafts.set(activeWorkspaceId, { base: last.savedBase, draft: last.clean });
+      else keptDrafts.delete(activeWorkspaceId);
+    },
+    [activeWorkspaceId]
+  );
 
   const sorted = useMemo(
     () => [...technicians].sort((a, b) => displayNameOf(a).localeCompare(displayNameOf(b), "ru")),
@@ -139,17 +192,38 @@ export function RandomSettingsPanel() {
     setBandInput("");
   }
 
-  async function save(next: RandomSettings) {
-    if (!activeWorkspaceId) return;
+  async function save(next: RandomSettings): Promise<boolean> {
+    if (!activeWorkspaceId) return false;
     setBusy(true);
+    // Своя запись тоже меняет базу — за чужую её не считаем.
+    const base = restoredBase.current;
+    restoredBase.current = null;
     try {
       await saveRandomSettings(activeWorkspaceId, next);
+      keptDrafts.delete(activeWorkspaceId);
+      setRestored(false);
       toast.success("Шансы «Фортуны» сохранены");
+      return true;
     } catch (error) {
+      restoredBase.current = base;
       toast.error(error instanceof Error ? error.message : "Не удалось сохранить шансы");
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Стирает сразу всё, и вернуть нельзя — поэтому с вопросом. */
+  async function resetAll() {
+    const ok = await confirmDialog({
+      title: "Сделать шансы равными у всех?",
+      description: "Сотрутся ручные веса, коэффициент, пороги чека и множители. Вернуть их нельзя — только настроить заново.",
+      confirmLabel: "Стереть и сделать поровну",
+      destructive: true,
+    });
+    if (!ok) return;
+    // Черновик тоже чистим: иначе прежние пороги остались бы «несохранёнными».
+    if (await save({})) setDraft({});
   }
 
   if (snap.status === "missing") {
@@ -176,6 +250,11 @@ export function RandomSettingsPanel() {
         Эти настройки видите только вы. Победителя выбирает база по этим шансам, а колесо у всех рисуется ровным — по нему о
         настройке не догадаться.
       </p>
+      {restored && dirty ? (
+        <p className="text-[12px] text-warning">
+          Есть несохранённые изменения с прошлого раза — «Сохранить» или «Отменить правки» внизу страницы.
+        </p>
+      ) : null}
 
       <Card>
         <CardHeader>
@@ -381,14 +460,23 @@ export function RandomSettingsPanel() {
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           Сохранить
         </Button>
-        <Button variant="outline" disabled={busy || (Object.keys(saved).length === 0 && !dirty)} onClick={() => void save({})}>
+        <Button variant="outline" disabled={busy || (Object.keys(saved).length === 0 && !dirty)} onClick={() => void resetAll()}>
           Как было — всем поровну
         </Button>
         {dirty ? (
-          <Button variant="ghost" disabled={busy} onClick={() => setDraft(saved)}>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              restoredBase.current = null;
+              setDraft(saved);
+              setRestored(false);
+            }}
+          >
             Отменить правки
           </Button>
         ) : null}
+        {dirty ? <span className="self-center text-[12px] text-muted-foreground">есть несохранённые изменения</span> : null}
       </div>
     </>
   );

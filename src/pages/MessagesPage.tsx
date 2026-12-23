@@ -130,14 +130,20 @@ export default function MessagesPage() {
       text,
       replyTo,
     });
-    await upsertPrivateChatMeta(
-      workspaceId,
-      chatId,
-      [me.uid, selectedUid].sort() as [string, string],
-      text,
-      me.uid,
-      myName
-    );
+    // Сообщение уже ушло: сбой строки в списке переписок — не «не отправлено»,
+    // иначе человек послал бы его второй раз.
+    try {
+      await upsertPrivateChatMeta(
+        workspaceId,
+        chatId,
+        [me.uid, selectedUid].sort() as [string, string],
+        text,
+        me.uid,
+        myName
+      );
+    } catch (error) {
+      console.error("upsertPrivateChatMeta failed:", error);
+    }
     await notifyMentions(
       workspaceId,
       me.uid,

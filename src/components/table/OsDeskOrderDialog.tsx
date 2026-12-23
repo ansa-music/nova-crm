@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { NumberPicks, OptionChips, ORDER_FIELD_CLASS, orderChipClass, OrderFormShell } from "@/components/table/OrderFormParts";
+import { formChanged } from "@/hooks/useDirtyClose";
 import { ymdInTimeZone } from "@/utils/date";
 import { formatCurrencyAlways } from "@/utils/format";
 import { parseLooseNumber } from "@/utils/numberInput";
@@ -120,6 +121,8 @@ export function OsDeskOrderDialog({
       desktopClassName="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
       onSubmit={() => void submit()}
       onKeyDown={onKeyDown}
+      dirty={formChanged(form, EMPTY_OS_DESK_ORDER)}
+      saving={saving}
       footer={
         <>
           {gross > 0 && !missing ? (

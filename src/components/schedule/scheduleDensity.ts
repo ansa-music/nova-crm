@@ -65,14 +65,15 @@ export const SHEET_SIZES: Record<
     count: "text-[10px]",
   },
   normal: {
-    monthCell: "h-[34px] w-[34px]",
+    // Ширина мышью меньше высоты: 31 день, имена и «Вых» ровно влезают в 1440 px.
+    monthCell: "h-[34px] w-[34px] md:w-[31px] 2xl:w-[33px]",
     monthText: "text-[12px]",
     weekCell: "h-10 min-w-[4.25rem]",
     weekText: "text-[13px]",
     head: "text-[12px]",
     headSub: "text-[10px]",
     name: "text-[13px]",
-    nameCol: "w-32 min-w-[8rem] max-w-[8rem] sm:w-44 sm:min-w-[11rem] sm:max-w-[11rem]",
+    nameCol: "w-32 min-w-[8rem] max-w-[8rem] sm:w-[10.5rem] sm:min-w-[10.5rem] sm:max-w-[10.5rem]",
     avatar: "h-7 w-7",
     count: "text-[11px]",
   },

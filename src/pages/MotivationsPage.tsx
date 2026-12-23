@@ -8,6 +8,7 @@ import { MotivationEditor, type MotivationDraft } from "@/components/motivations
 import { MotivationBurst } from "@/components/motivations/MotivationBurst";
 import type { MotivationsExcelKind } from "@/utils/motivationsExcel";
 import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -339,6 +340,8 @@ export default function MotivationsPage() {
   const monthName = monthLabel(month);
   const isCurrent = month === currentMonth;
   const loading = state.loading && !data;
+  // Месяц не прочитался: «мотивашек пока нет» и «не назначен» были бы неправдой.
+  const unread = !loading && !data && Boolean(state.error);
 
   return (
     <div className="motiv-page mx-auto w-full min-w-0 max-w-3xl p-4 sm:p-8">
@@ -350,6 +353,7 @@ export default function MotivationsPage() {
             <Sparkles className="h-5 w-5 text-[hsl(var(--warning))]" aria-hidden />
           </span>
         }
+        titleText="Мотивашки"
         description="Тёплые бонусы технарям: кому, сколько и за что."
         actions={
           canWrite && state.available !== false ? (
@@ -370,30 +374,32 @@ export default function MotivationsPage() {
       ) : (
         <div className="flex flex-col gap-5">
           {/* Ответственный: Owner выбирает, остальные видят, кто это. */}
-          <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-card px-3 py-2">
-            <UserCog className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="text-[13px] text-muted-foreground">Ответственный</span>
-            {loading ? (
-              <Skeleton className="h-6 w-32" />
-            ) : responsibleUid ? (
-              <span className="flex min-w-0 items-center gap-2">
-                <MemberAvatar id={responsibleUid} name={responsible?.name} photoURL={responsible?.photoURL} className="h-6 w-6 shrink-0" />
-                <span className="truncate text-[14px] font-medium text-foreground">{nameOf(responsibleUid, "")}</span>
-                {responsibleUid === uid && <span className="rounded-md bg-primary/12 px-1.5 py-0.5 text-[11px] text-primary">вы</span>}
-              </span>
-            ) : (
-              <span className="text-[14px] text-foreground">не назначен</span>
-            )}
-            {isOwner && (
-              <button
-                type="button"
-                onClick={() => setPickerOpen(true)}
-                className="ml-auto min-h-11 rounded-lg border border-border px-3 text-[13px] text-foreground hover:bg-accent sm:min-h-9"
-              >
-                {responsibleUid ? "Сменить" : "Назначить"}
-              </button>
-            )}
-          </div>
+          {!unread && (
+            <div className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-2 rounded-xl border border-border bg-card px-3 py-2 sm:gap-x-3">
+              <UserCog className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="text-[13px] text-muted-foreground">Ответственный</span>
+              {loading ? (
+                <Skeleton className="h-6 w-32" />
+              ) : responsibleUid ? (
+                <span className="flex min-w-0 items-center gap-2">
+                  <MemberAvatar id={responsibleUid} name={responsible?.name} photoURL={responsible?.photoURL} className="h-6 w-6 shrink-0" />
+                  <span className="truncate text-[14px] font-medium text-foreground">{nameOf(responsibleUid, "")}</span>
+                  {responsibleUid === uid && <span className="rounded-md bg-primary/12 px-1.5 py-0.5 text-[11px] text-primary">вы</span>}
+                </span>
+              ) : (
+                <span className="text-[14px] text-foreground">не назначен</span>
+              )}
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(true)}
+                  className="ml-auto min-h-11 rounded-lg border border-border px-3 text-[13px] text-foreground hover:bg-accent sm:min-h-9"
+                >
+                  {responsibleUid ? "Сменить" : "Назначить"}
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Месяц и «Мои». */}
           <div className="flex flex-wrap items-center gap-2">
@@ -481,11 +487,23 @@ export default function MotivationsPage() {
             )}
           </div>
 
-          {state.error && !data && <Alert tone="error">{state.error}</Alert>}
+          {unread && (
+            <Alert
+              tone="error"
+              title="Не удалось загрузить мотивашки"
+              action={
+                <Button size="sm" variant="outline" onClick={state.refresh}>
+                  Повторить
+                </Button>
+              }
+            >
+              {state.error}
+            </Alert>
+          )}
 
           {loading ? (
             <LoadingSkeleton />
-          ) : (
+          ) : unread ? null : (
             <>
               {/* Тёплая карточка месяца. */}
               {(data?.items.length ?? 0) > 0 && (

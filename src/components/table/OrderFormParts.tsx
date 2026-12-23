@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useDirtyClose } from "@/hooks/useDirtyClose";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { cn } from "@/utils/cn";
 
@@ -48,6 +49,8 @@ export function OrderFormShell({
   footer,
   onSubmit,
   onKeyDown,
+  dirty = false,
+  saving = false,
   desktopClassName,
   formClassName,
 }: {
@@ -61,12 +64,17 @@ export function OrderFormShell({
   footer: ReactNode;
   onSubmit: () => void;
   onKeyDown?: (e: KeyboardEvent<HTMLFormElement>) => void;
+  /** Что-то введено: касание мимо форму не закрывает, Esc спрашивает. */
+  dirty?: boolean;
+  /** Запись идёт — Esc ничего не спрашивает: форма сейчас закроется сама. */
+  saving?: boolean;
   /** Классы окна на компьютере (ширина, отступы). */
   desktopClassName?: string;
   /** Классы столбца полей на компьютере. */
   formClassName?: string;
 }) {
   const mobile = useIsMobile();
+  const guard = useDirtyClose(dirty, () => onOpenChange(false), saving);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     onSubmit();
@@ -75,7 +83,7 @@ export function OrderFormShell({
   if (mobile) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" hideClose hideHandle className="flex max-h-[94dvh] flex-col gap-0 p-0">
+        <SheetContent side="bottom" hideClose hideHandle className="flex max-h-[94dvh] flex-col gap-0 p-0" {...guard}>
           <form className="flex min-h-0 flex-1 flex-col" onSubmit={submit} onKeyDown={onKeyDown}>
             <SheetHeader className="shrink-0 gap-0 border-b border-border px-4 pb-3 pt-2">
               <div aria-hidden className="mx-auto mb-2 h-1 w-9 rounded-sm bg-foreground/20" />
@@ -103,7 +111,7 @@ export function OrderFormShell({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={desktopClassName}>
+      <DialogContent className={desktopClassName} {...guard}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

@@ -32,7 +32,7 @@ import { cn } from "@/utils/cn";
 import { firestoreErrorText } from "@/utils/dbError";
 import { deskHref, deskNavState } from "@/utils/deskLinks";
 import { personLabel, worksAsTechnician } from "@/utils/peopleDesks";
-import { useTerms } from "@/config/siteTerms";
+import { deskEditingTitle, useTerms } from "@/config/siteTerms";
 import type { WorkspaceMember, WorkspacePage } from "@/types";
 
 /**
@@ -334,7 +334,7 @@ export default function DeskEditingPage() {
     <div className="mx-auto w-full min-w-0 max-w-4xl space-y-4 p-4 sm:p-8">
       <PageHeader
         eyebrow={`${t("desk")} · только Owner`}
-        title={`Правка ${t("desk").toLowerCase()}`}
+        title={deskEditingTitle()}
         description="Кто заполняет столы технарей — всем разом или выборочно — и перенос заказов между технарями и ОС."
       />
 

@@ -495,6 +495,15 @@ export function useOsQueue(workspaceId: string | null): OsQueueHookState {
       document.removeEventListener("visibilitychange", onVisible);
     };
 
+    // Опрос живёт с первой секунды, а не с первого удачного ответа: упало
+    // первое чтение — страница поднимется сама, без F5.
+    const startPoll = () => {
+      if (pollTimer) return;
+      pollTimer = setInterval(() => {
+        if (document.visibilityState === "visible") void load();
+      }, POLL_MS);
+    };
+
     const load = async () => {
       if (stopped) return;
       if (inFlight) {
@@ -513,10 +522,9 @@ export function useOsQueue(workspaceId: string | null): OsQueueHookState {
             if (ringTimer) clearTimeout(ringTimer);
             ringTimer = setTimeout(() => void load(), RING_SETTLE_MS);
           });
-          pollTimer = setInterval(() => {
-            if (document.visibilityState === "visible") void load();
-          }, POLL_MS);
         }
+        // После «SQL нет» опрос снят — удачное «Повторить» заводит его снова.
+        startPoll();
       } catch (err) {
         if (stopped) return;
         if (err instanceof OsQueueMissing) {
@@ -544,8 +552,13 @@ export function useOsQueue(workspaceId: string | null): OsQueueHookState {
       if (document.visibilityState === "visible") void load();
     }
 
-    refreshRef.current = () => void load();
+    refreshRef.current = () => {
+      // Ни одного ответа ещё не было — «Повторить» снова показывает загрузку.
+      if (!unlisten) setLoading(true);
+      void load();
+    };
     document.addEventListener("visibilitychange", onVisible);
+    startPoll();
     void load();
     return () => {
       stopped = true;

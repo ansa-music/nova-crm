@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { NumberPicks, ORDER_FIELD_CLASS, OrderFormShell } from "@/components/table/OrderFormParts";
 import { StatusBadge } from "@/components/table/StatusBadge";
+import { formChanged } from "@/hooks/useDirtyClose";
 import { splitOptionsByActivity } from "@/utils/columnOptions";
 import { formatCurrencyAlways } from "@/utils/format";
 import { parseOptionalNumber, type QuickOrderInput } from "@/utils/quickOrder";
@@ -99,6 +100,8 @@ export function QuickOrderDialog({
       formClassName="gap-2.5"
       onSubmit={() => void submit()}
       onKeyDown={onKeyDown}
+      dirty={formChanged(form, EMPTY)}
+      saving={saving}
       footer={
         <>
           {!canSave && !saving && (

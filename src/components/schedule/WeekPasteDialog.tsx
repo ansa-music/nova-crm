@@ -3,6 +3,7 @@ import { ClipboardPaste } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { ScheduleRow } from "@/components/schedule/scheduleShared";
+import { useDirtyClose } from "@/hooks/useDirtyClose";
 import { cn } from "@/utils/cn";
 import {
   matchPastedNames,
@@ -114,6 +115,8 @@ export function WeekPasteDialog({
   }, [parsed, candidates, memory, rows]);
   const [picked, setPicked] = useState<Record<number, string>>({});
   const [onlyChanges, setOnlyChanges] = useState(false);
+  // Вставленное и выбранное руками не пропадает от клика мимо; Esc, крестик и «Отмена» — выход.
+  const { onInteractOutside } = useDirtyClose(Boolean(text.trim()) || Object.keys(picked).length > 0, onClose);
   // Новая вставка — новые строки: ручной выбор от прошлой не применим.
   useEffect(() => setPicked({}), [text]);
 
@@ -174,7 +177,7 @@ export function WeekPasteDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col">
+      <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col" onInteractOutside={onInteractOutside}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ClipboardPaste className="h-4 w-4 shrink-0 text-primary" />

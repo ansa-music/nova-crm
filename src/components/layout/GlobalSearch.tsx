@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { ClipboardList, Eye, Moon, Pin, Search, Sun, Users } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -150,8 +150,10 @@ function PaletteBody({ onClose, onCreatePage }: { onClose: () => void; onCreateP
     }
     // «/orders#new» — страница «Заказы» открывает диалог выдачи по хэшу.
     // Кто выдавать не может, получил бы диалог, который не сохранится.
+    // Подсказка «создать», а не «Заказы»: по ней тоже ищут, и на «заказы» +
+    // Enter вместо раздела открывалась форма.
     if (nav.canIssueOrders) {
-      list.push({ id: "act-new-order", kind: "action", label: "Новый заказ", hint: "Заказы", icon: ClipboardList, href: "/orders#new" });
+      list.push({ id: "act-new-order", kind: "action", label: "Новый заказ", hint: "создать", icon: ClipboardList, href: "/orders#new" });
     }
     // Тема — только «Строгая / Живая»: пункт на ту, что сейчас не выбрана.
     for (const t of account.uiBeta.themes) {
@@ -306,6 +308,16 @@ function PaletteBody({ onClose, onCreatePage }: { onClose: () => void; onCreateP
     setActiveIndex(0);
   }, [query, roleMode]);
 
+  // Фокус остаётся в поле ввода, поэтому строку под стрелками дотягиваем сами.
+  // У первой строки — в самый верх, чтобы был виден и заголовок группы.
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    if (activeIndex === 0) list.scrollTop = 0;
+    else list.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, query, roleMode]);
+
   function goItem(item: CommandItem) {
     if (item.run) item.run();
     if (item.href) navigate(item.href);
@@ -361,7 +373,7 @@ function PaletteBody({ onClose, onCreatePage }: { onClose: () => void; onCreateP
           />
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-2 scrollbar-thin sm:max-h-[22rem]">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-2 scrollbar-thin sm:max-h-[22rem]">
         {groups.map((group) => (
           <div key={group.kind} className="mb-1">
             <p className="eyebrow px-2 py-1.5">{group.title}</p>
@@ -373,6 +385,7 @@ function PaletteBody({ onClose, onCreatePage }: { onClose: () => void; onCreateP
                   key={item.id}
                   type="button"
                   onClick={() => goItem(item)}
+                  data-active={i === activeIndex ? "true" : undefined}
                   className={cn(
                     "command-item min-h-11 sm:min-h-0",
                     i === activeIndex ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",

@@ -7,13 +7,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "@/components/ui/sonner";
+import { formChanged, useDirtyClose } from "@/hooks/useDirtyClose";
 import { addLead, type NewLeadInput } from "@/services/leadBoardService";
 import { firestoreErrorText } from "@/utils/dbError";
 import { parseDateInput } from "@/utils/osDates";
 import { personLabel } from "@/utils/peopleDesks";
 import type { PaymentMethod, StatusOption, WorkspaceMember, WorkspacePage } from "@/types";
-import { useNavigate } from "react-router";
-import { deskNavState, deskRowHref } from "@/utils/deskLinks";
+import { useLocation, useNavigate } from "react-router";
+import { deskFromLocation, deskNavState, deskRowHref } from "@/utils/deskLinks";
 
 const EMPTY = { client: "", phone: "", price: "", upsell: "", link: "", note: "", persons: "", minutes: "", deadline: "" };
 
@@ -53,23 +54,43 @@ export function NewLeadDialog({
 }) {
   const [form, setForm] = useState(EMPTY);
   const [osUid, setOsUid] = useState<string>("");
+  /** ОС, подставленный при открытии, — его ещё не выбирали. */
+  const [initialOsUid, setInitialOsUid] = useState<string>("");
   const [pricePay, setPricePay] = useState<string>("");
   const [upsellPay, setUpsellPay] = useState<string>("");
   const navigate = useNavigate();
+  const location = useLocation();
   const activeMethods = methods.filter((m) => !m.inactive);
   const [busy, setBusy] = useState(false);
   const [showInactiveOs, setShowInactiveOs] = useState(false);
   // Выбранный неактуальный ОС остаётся в списке и после закрытия папки.
   const inactiveShown = showInactiveOs || inactiveOs.some((m) => m.uid === osUid);
 
+  // Только на открытии: списки ОС — новые массивы на каждом снимке столов и
+  // участников, и чужая правка стирала наполовину заполненную форму.
   useEffect(() => {
     if (!open) return;
+    const os = defaultOsUid && [...osMembers, ...inactiveOs].some((m) => m.uid === defaultOsUid) ? defaultOsUid : "";
     setForm(EMPTY);
-    setOsUid(defaultOsUid && [...osMembers, ...inactiveOs].some((m) => m.uid === defaultOsUid) ? defaultOsUid : "");
+    setOsUid(os);
+    setInitialOsUid(os);
     setPricePay("");
     setUpsellPay("");
     setShowInactiveOs(false);
-  }, [open, defaultOsUid, osMembers, inactiveOs]);
+  }, [open]);
+
+  // Выбранного ОС не стало, пока форма открыта, — снимаем только его. Оба
+  // списка пустые — это ещё не пришедший снимок, а не «все ушли».
+  useEffect(() => {
+    if (!open) return;
+    const all = [...osMembers, ...inactiveOs];
+    if (all.length === 0) return;
+    // Через функцию: на открытии ОС только что подставлен эффектом выше.
+    setOsUid((uid) => (uid && !all.some((m) => m.uid === uid) ? "" : uid));
+  }, [open, osMembers, inactiveOs]);
+
+  const dirty = formChanged(form, EMPTY) || Boolean(pricePay || upsellPay) || (osUid !== "" && osUid !== initialOsUid);
+  const guard = useDirtyClose(dirty, () => onOpenChange(false), busy);
 
   const set = (key: keyof typeof EMPTY) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const missing = !form.client.trim() ? "Впишите имя клиента" : !osUid ? "Выберите ОС" : null;
@@ -100,7 +121,7 @@ export function NewLeadDialog({
         duration: 12000,
         action: {
           label: "Открыть на столе",
-          onClick: () => navigate(deskRowHref(at.pageId, at.tabId || null, at.rowId), { state: deskNavState({ to: "/leads", label: "Общая таблица" }) }),
+          onClick: () => navigate(deskRowHref(at.pageId, at.tabId || null, at.rowId), { state: deskNavState({ ...deskFromLocation(location), label: "Общая таблица" }) }),
         },
       });
       onCreated();
@@ -114,7 +135,7 @@ export function NewLeadDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" {...guard}>
         <DialogHeader>
           <DialogTitle>Новый клиент</DialogTitle>
           <DialogDescription>Ляжет строкой на стол выбранного ОС «на утверждении». ОС получит уведомление.</DialogDescription>

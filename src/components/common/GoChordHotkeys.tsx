@@ -18,6 +18,8 @@ function isTypingTarget(el: EventTarget | null): boolean {
  * «Дом» (G D) и «свой стол» (G S / G P) — из навигационной модели, той же,
  * что у меню и нижней панели. Берёт только два адреса (`useNavTargets`), а не
  * всю модель: бейджи меню аккорды не перерисовывают.
+ * Где буквы заняты своим делом («П» = G — «Пришёл» на выделенных клетках
+ * «Графика»), страница ставит `data-own-letter-keys`, и аккорд молчит.
  */
 export const GoChordHotkeys = memo(function GoChordHotkeys() {
   const navigate = useNavigate();
@@ -37,6 +39,11 @@ export const GoChordHotkeys = memo(function GoChordHotkeys() {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // Клавишу уже кто-то забрал — это не вторая буква аккорда.
+      if (e.defaultPrevented) {
+        if (armed) disarm();
+        return;
+      }
       if (isTypingTarget(e.target)) {
         if (armed) disarm();
         return;
@@ -44,6 +51,7 @@ export const GoChordHotkeys = memo(function GoChordHotkeys() {
 
       if (!armed) {
         if (e.code !== "KeyG" || e.repeat) return;
+        if (document.querySelector("[data-own-letter-keys]")) return;
         e.preventDefault();
         setArmed(true);
         if (timerRef.current) window.clearTimeout(timerRef.current);
@@ -68,11 +76,17 @@ export const GoChordHotkeys = memo(function GoChordHotkeys() {
     }
 
     document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      if (timerRef.current) window.clearTimeout(timerRef.current);
-    };
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [armed, navigate]);
+
+  // Таймер — только при размонтировании: в очистке эффекта выше его гасила бы
+  // сама смена `armed`, и «G …» висело бы до следующей клавиши.
+  useEffect(
+    () => () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+    },
+    []
+  );
 
   if (!armed) return null;
 

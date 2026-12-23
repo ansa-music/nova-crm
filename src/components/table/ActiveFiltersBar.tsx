@@ -47,7 +47,7 @@ export function ActiveFiltersBar({ chips, visibleCount, totalCount, onClearAll }
           <span
             key={chip.id}
             className={cn(
-              "table-filter-chip inline-flex h-7 max-w-[260px] shrink-0 items-center gap-1 rounded-full border pl-2 pr-1 text-[11px] font-medium",
+              "table-filter-chip inline-flex h-7 max-w-[260px] shrink-0 items-center gap-1 rounded-full border pl-2 pr-1 text-[11px] font-medium [@media(pointer:coarse)]:h-9",
               chip.kind === "status" && chip.color ? "" : "border-primary/30 bg-primary/10 text-primary"
             )}
             style={
@@ -68,7 +68,7 @@ export function ActiveFiltersBar({ chips, visibleCount, totalCount, onClearAll }
             <button
               type="button"
               onClick={chip.onRemove}
-              className="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full hover:bg-black/20"
+              className="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full hover:bg-black/20 [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:w-8"
               aria-label={`Убрать: ${chip.label}`}
             >
               <X className="h-3 w-3" />
@@ -79,7 +79,7 @@ export function ActiveFiltersBar({ chips, visibleCount, totalCount, onClearAll }
       <button
         type="button"
         onClick={onClearAll}
-        className="ml-auto h-7 shrink-0 rounded-full px-2.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+        className="ml-auto h-7 shrink-0 rounded-full px-2.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground [@media(pointer:coarse)]:h-9"
       >
         Сбросить всё
       </button>

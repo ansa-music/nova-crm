@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { ArrowRightLeft, Send, Undo2 } from "lucide-react";
 import { AccessDenied } from "@/components/common/AccessDenied";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
 import { describeOsDispatch, useCanSeeOsDispatchLog } from "@/hooks/useOsDispatchLogWatch";
 import { useUrlState } from "@/hooks/useUrlState";
-import { deskNavState, deskRowHref } from "@/utils/deskLinks";
+import { deskFromLocation, deskNavState, deskRowHref } from "@/utils/deskLinks";
 import { toast } from "@/components/ui/sonner";
 import {
   loadMoreOsDispatchLog,
@@ -153,6 +153,7 @@ export default function OsDispatchPage() {
 }
 
 function DispatchRow({ entry }: { entry: OsDispatchLogEntry }) {
+  const location = useLocation();
   const Icon = KIND_ICON[entry.kind];
   return (
     <li className="flex min-w-0 items-start gap-3 rounded-xl border border-border bg-card p-3">
@@ -171,7 +172,7 @@ function DispatchRow({ entry }: { entry: OsDispatchLogEntry }) {
           <Link
             // Вкладки в журнале нет — стол сам найдёт строку по id.
             to={deskRowHref(entry.srcPageId, undefined, entry.srcRowId)}
-            state={deskNavState({ to: "/os-dispatch", label: "Выдачи ОС" })}
+            state={deskNavState(deskFromLocation(location))}
             className="underline-offset-2 hover:underline"
           >
             стол ОС

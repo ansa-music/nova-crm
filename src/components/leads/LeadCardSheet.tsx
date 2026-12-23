@@ -1,4 +1,4 @@
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { ExternalLink, Lock } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -12,7 +12,7 @@ import { useIsMobile } from "@/hooks/useMediaQuery";
 import { DeskLinkButton } from "@/components/common/DeskLinkButton";
 import type { DeskLink } from "@/utils/personDeskLinks";
 import type { LeadOrder } from "@/services/leadBoardService";
-import { deskNavState, deskRowHref } from "@/utils/deskLinks";
+import { deskFromLocation, deskNavState, deskRowHref } from "@/utils/deskLinks";
 import { formatNumber } from "@/utils/format";
 import { formatFullDate } from "@/utils/osDates";
 import type { TechIdentity } from "@/utils/techIdentity";
@@ -76,6 +76,7 @@ export function LeadCardSheet({
   onMoveOs: (order: LeadOrder, member: WorkspaceMember) => void;
 }) {
   const mobile = useIsMobile();
+  const location = useLocation();
   const k = order?.keys;
   return (
     <Sheet open={Boolean(order)} onOpenChange={(v) => !v && onClose()}>
@@ -201,7 +202,7 @@ export function LeadCardSheet({
             {order.kind === "tech" && techDeskHidden ? null : (
               <Link
                 to={deskRowHref(order.pageId, order.tabId || null, order.row.id)}
-                state={deskNavState({ to: "/leads", label: "Общая таблица" })}
+                state={deskNavState(deskFromLocation(location))}
                 className="inline-flex items-center gap-1.5 self-start text-[13px] text-primary hover:underline"
               >
                 <ExternalLink className="h-3.5 w-3.5" />

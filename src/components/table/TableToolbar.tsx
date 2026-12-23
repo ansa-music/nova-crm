@@ -289,7 +289,9 @@ export function TableToolbar({
   const hintUid = useAuthStore((s) => s.profile?.uid ?? s.firebaseUser?.uid ?? "");
   const [viewHintOpen, setViewHintOpen] = useState(false);
   useEffect(() => {
-    if (!hintUid || viewHintSeen(hintUid)) return;
+    // На телефоне переключатель за краем ленты кнопок: подсказка показывала бы
+    // в пустоту и закрывала первую карточку. Покажем с компьютера.
+    if (!hintUid || viewHintSeen(hintUid) || window.matchMedia("(max-width: 639px)").matches) return;
     const t = window.setTimeout(() => setViewHintOpen(true), 1500);
     return () => window.clearTimeout(t);
   }, [hintUid]);
@@ -340,11 +342,20 @@ export function TableToolbar({
       : null;
 
   return (
-    <div className="table-toolbar z-10 flex h-12 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border bg-background px-2 scrollbar-thin sm:h-10 sm:gap-2 sm:px-4">
+    <div
+      // Полосы прокрутки нет: в строке 40 px она срезала кнопки снизу. Не
+      // влезло — строка листается колесом, а «Строка» и «⋯» всегда на виду.
+      className="table-toolbar z-10 flex h-12 shrink-0 items-center gap-1.5 overflow-x-auto overflow-y-hidden border-b border-border bg-background px-2 ![scrollbar-width:none] sm:h-11 sm:gap-2 sm:px-4 [&::-webkit-scrollbar]:!hidden"
+      onWheel={(e) => {
+        // Меню тулбара живут в портале, но их колесо React приносит и сюда.
+        if (!e.currentTarget.contains(e.target as Node)) return;
+        if (e.deltaY && !e.deltaX && !e.shiftKey) e.currentTarget.scrollLeft += e.deltaY;
+      }}
+    >
       <div
         className={cn(
           "relative min-w-0",
-          searchExpanded ? "flex-1 sm:w-[260px] sm:flex-none" : "w-10 shrink-0 sm:w-[260px] sm:flex-none"
+          searchExpanded ? "flex-1 sm:w-[260px] sm:min-w-[9rem] sm:flex-initial" : "w-10 shrink-0 sm:w-[260px] sm:min-w-[9rem] sm:shrink"
         )}
       >
         {!searchExpanded && (
@@ -645,68 +656,6 @@ export function TableToolbar({
         </button>
       )}
 
-      {/* Переключатель видов — на виду у всех ролей и на любом экране (просьба
-          владельца: «чтобы бросался в глаза»). Активный вид залит акцентом;
-          на телефоне у неактивных только иконки, у активного — и подпись.
-          Канбану нужен столбец-статус, таблице и карточкам — нет. */}
-      <Popover
-        open={viewHintOpen}
-        onOpenChange={(open) => {
-          if (!open) dismissViewHint();
-        }}
-      >
-        <PopoverAnchor asChild>
-          <div
-            role="group"
-            aria-label="Вид стола"
-            className="table-view-seg flex shrink-0 items-center gap-0.5 rounded-lg border border-primary/35 bg-primary/[0.08] p-0.5"
-          >
-            {viewModes.map((mode) => {
-              const active = viewMode === mode;
-              const Icon = VIEW_MODE_ICONS[mode];
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => pickView(mode)}
-                  title={VIEW_MODE_LABELS[mode]}
-                  className={cn(
-                    "table-view-seg-btn inline-flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8",
-                    active ? SEGMENT_ACTIVE : "text-foreground/85 hover:bg-primary/15 hover:text-foreground"
-                  )}
-                >
-                  <Icon className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" aria-hidden />
-                  <span className={active ? "inline" : "sr-only sm:not-sr-only sm:inline"}>{VIEW_MODE_LABELS[mode]}</span>
-                </button>
-              );
-            })}
-          </div>
-        </PopoverAnchor>
-        <PopoverContent
-          side="bottom"
-          align="start"
-          className="table-view-hint flex w-auto max-w-[min(18rem,calc(100vw-1rem))] items-start gap-2 p-3 pr-2 text-[13px] leading-snug"
-          onOpenAutoFocus={(e) => e.preventDefault()}
-          onCloseAutoFocus={(e) => e.preventDefault()}
-        >
-          <PopoverArrow className="fill-popover" width={12} height={6} />
-          <span className="min-w-0 flex-1 pt-0.5">
-            {hasStatusColumn
-              ? "Можно смотреть таблицей, карточками или канбаном"
-              : "Можно смотреть таблицей или карточками"}
-          </span>
-          <button
-            type="button"
-            onClick={dismissViewHint}
-            className="-my-2 -mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground sm:my-[-4px] sm:h-7 sm:w-7"
-            aria-label="Закрыть подсказку"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </PopoverContent>
-      </Popover>
-
       {hasActiveFilters && onResetFilters && (
         <Button
           variant="ghost"
@@ -727,260 +676,326 @@ export function TableToolbar({
           «Заказов» или технарь зажёг сам). Гасит ВСЕ разом; по одной строке —
           «⋯», правый клик или Alt+клик по номеру. Янтарная, с иконкой и мягким
           свечением (deskBeta.css) — прежнюю ссылку-текст не замечали. */}
-      {renderNewChip("hidden sm:inline-flex")}
-
-      {canEdit && onQuickOrder && quickOrderButton && (
-        <button
-          type="button"
-          onClick={onQuickOrder}
-          className={cn(CHIP_CLASS, CHIP_IDLE)}
-          title="Быстрый заказ в открытую вкладку"
+      <div className="contents sm:sticky sm:-right-4 sm:z-20 sm:-mr-4 sm:flex sm:shrink-0 sm:items-center sm:gap-2 sm:self-stretch sm:bg-background sm:pl-2 sm:pr-4 sm:shadow-[-10px_0_10px_-6px_hsl(var(--background))]">
+        {/* Переключатель видов — на виду у всех ролей и на любом экране (просьба
+            владельца: «чтобы бросался в глаза»). Активный вид залит акцентом;
+            на телефоне у неактивных только иконки, у активного — и подпись.
+            Канбану нужен столбец-статус, таблице и карточкам — нет. */}
+        <Popover
+          open={viewHintOpen}
+          onOpenChange={(open) => {
+            if (!open) dismissViewHint();
+          }}
         >
-          <ClipboardList className="h-3.5 w-3.5" />
-          <span className="hidden xs:inline">Заказ</span>
-        </button>
-      )}
+          <PopoverAnchor asChild>
+            <div
+              role="group"
+              aria-label="Вид стола"
+              className="table-view-seg flex shrink-0 items-center gap-0.5 rounded-lg border border-primary/35 bg-primary/[0.08] p-0.5"
+            >
+              {viewModes.map((mode) => {
+                const active = viewMode === mode;
+                const Icon = VIEW_MODE_ICONS[mode];
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => pickView(mode)}
+                    title={VIEW_MODE_LABELS[mode]}
+                    className={cn(
+                      "table-view-seg-btn inline-flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8",
+                      active ? SEGMENT_ACTIVE : "text-foreground/85 hover:bg-primary/15 hover:text-foreground"
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" aria-hidden />
+                    <span className={active ? "inline" : "sr-only 2xl:not-sr-only 2xl:inline"}>{VIEW_MODE_LABELS[mode]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </PopoverAnchor>
+          <PopoverContent
+            side="bottom"
+            align="start"
+            // Лента кнопок листается вбок — подсказка не должна уезжать за экран.
+            sticky="always"
+            className="table-view-hint flex w-auto max-w-[min(18rem,calc(100vw-1rem))] items-start gap-2 p-3 pr-2 text-[13px] leading-snug"
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            onCloseAutoFocus={(e) => e.preventDefault()}
+          >
+            <PopoverArrow className="fill-popover" width={12} height={6} />
+            <span className="min-w-0 flex-1 pt-0.5">
+              {hasStatusColumn
+                ? "Можно смотреть таблицей, карточками или канбаном"
+                : "Можно смотреть таблицей или карточками"}
+            </span>
+            <button
+              type="button"
+              onClick={dismissViewHint}
+              className="-my-2 -mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground sm:my-[-4px] sm:h-7 sm:w-7"
+              aria-label="Закрыть подсказку"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </PopoverContent>
+        </Popover>
 
-      {canEdit && canAddRows && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="sticky right-0 z-20 ml-1 h-10 shrink-0 gap-1.5 bg-background text-muted-foreground shadow-[-8px_0_8px_-4px_hsl(0_0%_2%)] hover:text-foreground sm:static sm:ml-0 sm:h-8 sm:bg-transparent sm:shadow-none"
-          onClick={onAddRow}
-          title="Добавить строку: сначала заполняется первая пустая, иначе новая в конце (Ctrl+Enter — под выделенной)"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span className="hidden xs:inline">Строка</span>
-        </Button>
-      )}
+        {renderNewChip("hidden sm:inline-flex")}
 
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="icon" className="relative h-10 w-10 shrink-0 border-border sm:h-8 sm:w-8" title="Ещё">
-            <MoreHorizontal className="h-4 w-4" />
-            {hiddenColumnCount > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground">
-                {hiddenColumnCount}
-              </span>
-            )}
+        {canEdit && onQuickOrder && quickOrderButton && (
+          <button
+            type="button"
+            onClick={onQuickOrder}
+            className={cn(CHIP_CLASS, CHIP_IDLE)}
+            title="Быстрый заказ в открытую вкладку"
+          >
+            <ClipboardList className="h-3.5 w-3.5" />
+            <span className="hidden xs:inline">Заказ</span>
+          </button>
+        )}
+
+        {canEdit && canAddRows && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="sticky right-0 z-20 ml-1 h-10 shrink-0 gap-1.5 bg-background text-muted-foreground shadow-[-8px_0_8px_-4px_hsl(var(--background))] hover:text-foreground sm:static sm:ml-0 sm:h-8 sm:bg-transparent sm:shadow-none"
+            onClick={onAddRow}
+            title="Добавить строку: сначала заполняется первая пустая, иначе новая в конце (Ctrl+Enter — под выделенной)"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden xs:inline lg:hidden 2xl:inline">Строка</span>
           </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-60">
-          {/* Сегмент видов на десктопе живёт здесь (на телефоне — в строке). */}
-          <DropdownMenuLabel className="hidden sm:block">Вид</DropdownMenuLabel>
-          {(["table", "cards", "kanban"] as TableViewMode[])
-            .filter((mode) => mode !== "kanban" || hasStatusColumn)
-            .map((mode) => (
-              <DropdownMenuItem key={mode} onClick={() => pickView(mode)} className="hidden sm:flex">
-                {mode === "table" ? (
-                  <Table2 className="h-3.5 w-3.5" />
-                ) : mode === "cards" ? (
-                  <LayoutList className="h-3.5 w-3.5" />
-                ) : (
-                  <Kanban className="h-3.5 w-3.5" />
-                )}
-                {VIEW_MODE_LABELS[mode]}
-                {viewMode === mode && <Check className="ml-auto h-3.5 w-3.5 opacity-70" />}
-              </DropdownMenuItem>
-            ))}
-          <DropdownMenuSeparator className="hidden sm:block" />
+        )}
 
-          {showStatusChips && onStatusFilterChange && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <Palette className="h-3.5 w-3.5" />
-                Статус
-                {statusFilter && !isQuickStatusFilter(statusFilter)
-                  ? ": " + (allStatusOptions.find((o) => o.value === statusFilter)?.label ?? statusFilter)
-                  : ""}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-56">
-                <DropdownMenuItem onClick={() => onStatusFilterChange(null)}>
-                  Все{!statusFilter && <Check className="ml-auto h-3.5 w-3.5 opacity-70" />}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="icon" className="relative h-10 w-10 shrink-0 border-border sm:h-8 sm:w-8" title="Ещё">
+              <MoreHorizontal className="h-4 w-4" />
+              {hiddenColumnCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground">
+                  {hiddenColumnCount}
+                </span>
+              )}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-60">
+            {/* Сегмент видов на десктопе живёт здесь (на телефоне — в строке). */}
+            <DropdownMenuLabel className="hidden sm:block">Вид</DropdownMenuLabel>
+            {(["table", "cards", "kanban"] as TableViewMode[])
+              .filter((mode) => mode !== "kanban" || hasStatusColumn)
+              .map((mode) => (
+                <DropdownMenuItem key={mode} onClick={() => pickView(mode)} className="hidden sm:flex">
+                  {mode === "table" ? (
+                    <Table2 className="h-3.5 w-3.5" />
+                  ) : mode === "cards" ? (
+                    <LayoutList className="h-3.5 w-3.5" />
+                  ) : (
+                    <Kanban className="h-3.5 w-3.5" />
+                  )}
+                  {VIEW_MODE_LABELS[mode]}
+                  {viewMode === mode && <Check className="ml-auto h-3.5 w-3.5 opacity-70" />}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                {allStatusOptions.map((opt) => {
-                  const n = statusCounts?.[opt.value];
-                  const active = statusFilter === opt.value;
-                  return (
-                    <DropdownMenuItem key={opt.value} onClick={() => onStatusFilterChange(active ? null : opt.value)}>
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: `hsl(${opt.color})` }} />
-                      <span className="truncate">{opt.label}</span>
-                      {typeof n === "number" && n > 0 ? <span className="ml-auto opacity-60">{n}</span> : null}
-                      {active && <Check className={cn("h-3.5 w-3.5 opacity-70", !(typeof n === "number" && n > 0) && "ml-auto")} />}
-                    </DropdownMenuItem>
-                  );
-                })}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
+              ))}
+            <DropdownMenuSeparator className="hidden sm:block" />
 
-          {canFilterMine && onMineOnlyChange && (
-            <DropdownMenuItem onClick={() => onMineOnlyChange(!mineOnly)} className="hidden sm:flex">
-              <UserRound className="h-3.5 w-3.5" /> Мои
-              {mineOnly && <Check className="ml-auto h-3.5 w-3.5 opacity-70" />}
-            </DropdownMenuItem>
-          )}
-
-          {onSaveView && onApplyView && onDeleteView && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <Bookmark className="h-3.5 w-3.5" /> Виды{savedViews && savedViews.length ? ` (${savedViews.length})` : ""}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <DropdownMenuItem onClick={onSaveView}>
-                  <Plus className="h-3.5 w-3.5" /> Сохранить текущий вид
-                </DropdownMenuItem>
-                {savedViews && savedViews.length > 0 && <DropdownMenuSeparator />}
-                {savedViews?.map((view) => (
-                  <DropdownMenuItem key={view.id} onClick={() => onApplyView(view)}>
-                    <Bookmark className="h-3.5 w-3.5" /> {view.name}
-                  </DropdownMenuItem>
-                ))}
-                {savedViews && savedViews.length > 0 && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuSub>
-                      <DropdownMenuSubTrigger>Удалить вид</DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent>
-                        {savedViews.map((view) => (
-                          <DropdownMenuItem key={view.id} onClick={() => onDeleteView(view)}>
-                            {view.name}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  </>
-                )}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
-
-          {viewMode === "table" && (
-            <>
-              <DropdownMenuSeparator />
+            {showStatusChips && onStatusFilterChange && (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>
-                  <Rows3 className="h-3.5 w-3.5" /> Плотность: {DENSITY_LABELS[density]}
+                  <Palette className="h-3.5 w-3.5" />
+                  Статус
+                  {statusFilter && !isQuickStatusFilter(statusFilter)
+                    ? ": " + (allStatusOptions.find((o) => o.value === statusFilter)?.label ?? statusFilter)
+                    : ""}
                 </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  {(Object.keys(DENSITY_LABELS) as TableToolbarProps["density"][]).map((d) => (
-                    <DropdownMenuItem key={d} onClick={() => onDensityChange(d)}>
-                      {DENSITY_LABELS[d]}
-                      {density === d && " ✓"}
-                    </DropdownMenuItem>
-                  ))}
+                <DropdownMenuSubContent className="w-56">
+                  <DropdownMenuItem onClick={() => onStatusFilterChange(null)}>
+                    Все{!statusFilter && <Check className="ml-auto h-3.5 w-3.5 opacity-70" />}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  {allStatusOptions.map((opt) => {
+                    const n = statusCounts?.[opt.value];
+                    const active = statusFilter === opt.value;
+                    return (
+                      <DropdownMenuItem key={opt.value} onClick={() => onStatusFilterChange(active ? null : opt.value)}>
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: `hsl(${opt.color})` }} />
+                        <span className="truncate">{opt.label}</span>
+                        {typeof n === "number" && n > 0 ? <span className="ml-auto opacity-60">{n}</span> : null}
+                        {active && <Check className={cn("h-3.5 w-3.5 opacity-70", !(typeof n === "number" && n > 0) && "ml-auto")} />}
+                      </DropdownMenuItem>
+                    );
+                  })}
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
-              {onPageSizeChange && typeof pageSize === "number" && (
+            )}
+
+            {canFilterMine && onMineOnlyChange && (
+              <DropdownMenuItem onClick={() => onMineOnlyChange(!mineOnly)} className="hidden sm:flex">
+                <UserRound className="h-3.5 w-3.5" /> Мои
+                {mineOnly && <Check className="ml-auto h-3.5 w-3.5 opacity-70" />}
+              </DropdownMenuItem>
+            )}
+
+            {onSaveView && onApplyView && onDeleteView && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <Bookmark className="h-3.5 w-3.5" /> Виды{savedViews && savedViews.length ? ` (${savedViews.length})` : ""}
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  <DropdownMenuItem onClick={onSaveView}>
+                    <Plus className="h-3.5 w-3.5" /> Сохранить текущий вид
+                  </DropdownMenuItem>
+                  {savedViews && savedViews.length > 0 && <DropdownMenuSeparator />}
+                  {savedViews?.map((view) => (
+                    <DropdownMenuItem key={view.id} onClick={() => onApplyView(view)}>
+                      <Bookmark className="h-3.5 w-3.5" /> {view.name}
+                    </DropdownMenuItem>
+                  ))}
+                  {savedViews && savedViews.length > 0 && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuSub>
+                        <DropdownMenuSubTrigger>Удалить вид</DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent>
+                          {savedViews.map((view) => (
+                            <DropdownMenuItem key={view.id} onClick={() => onDeleteView(view)}>
+                              {view.name}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    </>
+                  )}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            )}
+
+            {viewMode === "table" && (
+              <>
+                <DropdownMenuSeparator />
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>
-                    <ListOrdered className="h-3.5 w-3.5" /> Постранично: {pageSizeLabel(pageSize)}
+                    <Rows3 className="h-3.5 w-3.5" /> Плотность: {DENSITY_LABELS[density]}
                   </DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
-                    {PAGE_SIZES.map((size) => (
-                      <DropdownMenuItem key={String(size)} onClick={() => onPageSizeChange(size)}>
-                        {pageSizeLabel(size)}
-                        {pageSize === size && " ✓"}
+                    {(Object.keys(DENSITY_LABELS) as TableToolbarProps["density"][]).map((d) => (
+                      <DropdownMenuItem key={d} onClick={() => onDensityChange(d)}>
+                        {DENSITY_LABELS[d]}
+                        {density === d && " ✓"}
                       </DropdownMenuItem>
                     ))}
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
-              )}
-              {onAutoSizeAll && (
-                <DropdownMenuItem onClick={onAutoSizeAll}>
-                  <Columns3 className="h-3.5 w-3.5" /> Подогнать ширину всех столбцов
-                </DropdownMenuItem>
-              )}
-            </>
-          )}
-
-          {/* Скрытые столбцы: раньше цветная кнопка в строке, теперь подменю —
-              единственная цветная рамка в тулбаре должна быть у активного чипа. */}
-          {hiddenColumnCount > 0 && onShowColumn && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <Eye className="h-3.5 w-3.5" /> Скрыто столбцов: {hiddenColumnCount}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                {hiddenColumns.map((c) => (
-                  <DropdownMenuItem key={c.id} onClick={() => onShowColumn(c.key)}>
-                    <Eye className="h-3.5 w-3.5" /> {c.label || "Без названия"}
-                  </DropdownMenuItem>
-                ))}
-                {hiddenColumnCount > 1 && onShowAllColumns && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={onShowAllColumns}>Показать все</DropdownMenuItem>
-                  </>
+                {onPageSizeChange && typeof pageSize === "number" && (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <ListOrdered className="h-3.5 w-3.5" /> Постранично: {pageSizeLabel(pageSize)}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      {PAGE_SIZES.map((size) => (
+                        <DropdownMenuItem key={String(size)} onClick={() => onPageSizeChange(size)}>
+                          {pageSizeLabel(size)}
+                          {pageSize === size && " ✓"}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
                 )}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
+                {onAutoSizeAll && (
+                  <DropdownMenuItem onClick={onAutoSizeAll}>
+                    <Columns3 className="h-3.5 w-3.5" /> Подогнать ширину всех столбцов
+                  </DropdownMenuItem>
+                )}
+              </>
+            )}
 
-          {/* Резервный вход в быстрый заказ: кнопка живёт в шапке стола, а
-              шапка на весь экран скрыта — из меню заказ доступен всегда. */}
-          {canEdit && onQuickOrder && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={onQuickOrder}>
-                <ClipboardList className="h-3.5 w-3.5" /> Быстрый заказ
-              </DropdownMenuItem>
-            </>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={onExportCsv}>
-            <Download className="h-3.5 w-3.5" /> Экспорт CSV
-          </DropdownMenuItem>
-          {onCopyTable && (
-            <DropdownMenuItem onClick={onCopyTable}>
-              <Copy className="h-3.5 w-3.5" /> Копировать таблицу (для Excel)
-            </DropdownMenuItem>
-          )}
-          {canEditStructure && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={onOpenSchema ?? onAddColumn}>
-                <SlidersHorizontal className="h-3.5 w-3.5" /> Столбцы
-                {hiddenColumnCount > 0 && ` (скрыто: ${hiddenColumnCount})`}
-              </DropdownMenuItem>
-              {canManageStatuses && (
-                <DropdownMenuItem onClick={onManageStatuses}>
-                  <Palette className="h-3.5 w-3.5" /> Статусы
+            {/* Скрытые столбцы: раньше цветная кнопка в строке, теперь подменю —
+                единственная цветная рамка в тулбаре должна быть у активного чипа. */}
+            {hiddenColumnCount > 0 && onShowColumn && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <Eye className="h-3.5 w-3.5" /> Скрыто столбцов: {hiddenColumnCount}
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  {hiddenColumns.map((c) => (
+                    <DropdownMenuItem key={c.id} onClick={() => onShowColumn(c.key)}>
+                      <Eye className="h-3.5 w-3.5" /> {c.label || "Без названия"}
+                    </DropdownMenuItem>
+                  ))}
+                  {hiddenColumnCount > 1 && onShowAllColumns && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onClick={onShowAllColumns}>Показать все</DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            )}
+
+            {/* Резервный вход в быстрый заказ: кнопка живёт в шапке стола, а
+                шапка на весь экран скрыта — из меню заказ доступен всегда. */}
+            {canEdit && onQuickOrder && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={onQuickOrder}>
+                  <ClipboardList className="h-3.5 w-3.5" /> Быстрый заказ
                 </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onClick={onAddColumn}>
-                <Columns3 className="h-3.5 w-3.5" /> Добавить столбец
+              </>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onExportCsv}>
+              <Download className="h-3.5 w-3.5" /> Экспорт CSV
+            </DropdownMenuItem>
+            {onCopyTable && (
+              <DropdownMenuItem onClick={onCopyTable}>
+                <Copy className="h-3.5 w-3.5" /> Копировать таблицу (для Excel)
               </DropdownMenuItem>
-            </>
-          )}
-          {/* Отменить/вернуть — здесь на всех экранах; хоткеи Ctrl+Z/Ctrl+Y
-              живут в GlobalUndoHotkeys и от кнопок не зависят. */}
-          {canEdit && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => void undo()} disabled={!undoState.canUndo}>
-                <Undo2 className="h-3.5 w-3.5" /> Отменить
-                {undoState.canUndo && undoState.undoCount > 0 ? (
-                  <span className="ml-auto text-[10px] opacity-60">{undoState.undoCount}</span>
-                ) : null}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void redo()} disabled={!undoState.canRedo}>
-                <Redo2 className="h-3.5 w-3.5" /> Вернуть
-              </DropdownMenuItem>
-            </>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => setShortcutsHelpOpen(true)}>
-            <Keyboard className="h-3.5 w-3.5" /> Горячие клавиши
-          </DropdownMenuItem>
-          {countLabel && (
-            <DropdownMenuLabel className="font-mono text-[10px] font-normal uppercase tracking-[0.12em] text-muted-foreground">
-              {countLabel} стр.
-            </DropdownMenuLabel>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+            )}
+            {canEditStructure && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={onOpenSchema ?? onAddColumn}>
+                  <SlidersHorizontal className="h-3.5 w-3.5" /> Столбцы
+                  {hiddenColumnCount > 0 && ` (скрыто: ${hiddenColumnCount})`}
+                </DropdownMenuItem>
+                {canManageStatuses && (
+                  <DropdownMenuItem onClick={onManageStatuses}>
+                    <Palette className="h-3.5 w-3.5" /> Статусы
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={onAddColumn}>
+                  <Columns3 className="h-3.5 w-3.5" /> Добавить столбец
+                </DropdownMenuItem>
+              </>
+            )}
+            {/* Отменить/вернуть — здесь на всех экранах; хоткеи Ctrl+Z/Ctrl+Y
+                живут в GlobalUndoHotkeys и от кнопок не зависят. */}
+            {canEdit && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => void undo()} disabled={!undoState.canUndo}>
+                  <Undo2 className="h-3.5 w-3.5" /> Отменить
+                  {undoState.canUndo && undoState.undoCount > 0 ? (
+                    <span className="ml-auto text-[10px] opacity-60">{undoState.undoCount}</span>
+                  ) : null}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void redo()} disabled={!undoState.canRedo}>
+                  <Redo2 className="h-3.5 w-3.5" /> Вернуть
+                </DropdownMenuItem>
+              </>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setShortcutsHelpOpen(true)}>
+              <Keyboard className="h-3.5 w-3.5" /> Горячие клавиши
+            </DropdownMenuItem>
+            {countLabel && (
+              <DropdownMenuLabel className="font-mono text-[10px] font-normal uppercase tracking-[0.12em] text-muted-foreground">
+                {countLabel} стр.
+              </DropdownMenuLabel>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Dices, Hand, Loader2, Sparkles, X } from "lucide-react";
+import { Dices, Loader2 } from "lucide-react";
 import { cn } from "@/utils/cn";
 import { lastRandomMode, RANDOM_MODE_LABELS, rememberRandomMode, type RandomMode } from "@/services/orderService";
 
@@ -36,8 +36,9 @@ const SPRING = { type: "spring", stiffness: 520, damping: 34, mass: 0.7 } as con
  * тех, у кого нет в работе заказов; используй эффекты трансформаций»).
  *
  * Рамка перетекает по ширине (`layout`), кубик поворачивается и уменьшается,
- * чипы режимов выезжают каскадом и сжимаются при нажатии. Esc, клик мимо и
- * уход фокуса — свернуть. `prefers-reduced-motion` — без трансформаций.
+ * чипы режимов выезжают каскадом и сжимаются при нажатии. Esc, клик мимо, уход
+ * фокуса и сам кубик — свернуть. Без значков в чипах и отдельного крестика: с
+ * ними выбор был шире карточки заказа и вылезал за её край. `prefers-reduced-motion` — без трансформаций.
  */
 export function RandomModeChooser({ statsOf, onPick, disabled = false, busy = false, studio = false }: RandomModeChooserProps) {
   const reduce = useReducedMotion() ?? false;
@@ -52,7 +53,9 @@ export function RandomModeChooser({ statsOf, onPick, disabled = false, busy = fa
       if (!rootRef.current?.contains(e.target as Node)) setStats(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setStats(null);
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      setStats(null);
     };
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
@@ -78,8 +81,8 @@ export function RandomModeChooser({ statsOf, onPick, disabled = false, busy = fa
         if (open && !rootRef.current?.contains(e.relatedTarget as Node | null)) setStats(null);
       }}
       className={cn(
-        "inline-flex h-8 items-center overflow-hidden border",
-        open ? "gap-1 rounded-lg border-primary/40 bg-primary/[0.06] p-0.5 shadow-sm" : "rounded-md border-border bg-background"
+        "inline-flex max-w-full items-center overflow-hidden border",
+        open ? "min-h-8 gap-1 rounded-lg border-primary/40 bg-primary/[0.06] p-0.5 shadow-sm" : "h-8 rounded-md border-border bg-background"
       )}
       style={{ originX: 0 }}
     >
@@ -111,7 +114,7 @@ export function RandomModeChooser({ statsOf, onPick, disabled = false, busy = fa
           <motion.div
             key="choices"
             layout={!reduce}
-            className="flex h-full items-center gap-1"
+            className="flex min-w-0 flex-wrap items-center gap-1"
             initial={reduce ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={reduce ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, scale: 0.92, transition: { duration: 0.1 } }}
@@ -119,19 +122,21 @@ export function RandomModeChooser({ statsOf, onPick, disabled = false, busy = fa
             role="group"
             aria-label="Среди кого крутить «Фортуну»"
           >
-            <motion.span
-              aria-hidden
-              className="grid h-7 w-6 place-items-center text-primary"
+            <motion.button
+              type="button"
+              aria-label="Свернуть"
+              title="Свернуть"
+              onClick={() => setStats(null)}
+              className="grid h-7 w-7 place-items-center rounded-md text-primary hover:bg-accent"
               initial={reduce ? false : { rotate: 0, scale: 1.2 }}
               animate={{ rotate: reduce ? 0 : 180, scale: 0.9 }}
               transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 16 }}
             >
               <Dices className="h-3.5 w-3.5" />
-            </motion.span>
+            </motion.button>
             {MODES.map((mode, i) => {
               const s = stats[mode];
               const off = s.count === 0;
-              const Icon = mode === "claimed" ? Hand : Sparkles;
               return (
                 <motion.button
                   key={mode}
@@ -157,7 +162,6 @@ export function RandomModeChooser({ statsOf, onPick, disabled = false, busy = fa
                     !off && last === mode && "border-primary/50 text-primary"
                   )}
                 >
-                  <Icon className="h-3 w-3" />
                   {RANDOM_MODE_LABELS[mode].short}
                   <span className={cn("font-mono text-[11px] tabular-nums", off ? "opacity-60" : "text-muted-foreground")}>
                     · {s.count}
@@ -165,17 +169,6 @@ export function RandomModeChooser({ statsOf, onPick, disabled = false, busy = fa
                 </motion.button>
               );
             })}
-            <motion.button
-              type="button"
-              aria-label="Свернуть"
-              onClick={() => setStats(null)}
-              initial={reduce ? false : { opacity: 0, rotate: -90 }}
-              animate={{ opacity: 1, rotate: 0 }}
-              transition={reduce ? { duration: 0 } : { ...SPRING, delay: 0.12 }}
-              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <X className="h-3.5 w-3.5" />
-            </motion.button>
           </motion.div>
         )}
       </AnimatePresence>

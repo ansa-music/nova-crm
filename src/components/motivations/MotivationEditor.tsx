@@ -3,6 +3,7 @@ import { Check, Gift, Loader2, Search, X } from "lucide-react";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { useDirtyClose } from "@/hooks/useDirtyClose";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import {
   MOTIVATION_AMOUNTS,
@@ -21,6 +22,12 @@ export interface MotivationDraft {
   amount: number;
   note: string;
   onDate: string;
+}
+
+/** Что окно знает о форме: изменено ли что-то и идёт ли запись. */
+interface DraftState {
+  dirty: boolean;
+  saving: boolean;
 }
 
 /** Начала слов имени/ника — как поиск людей в других разделах. */
@@ -57,6 +64,9 @@ export function MotivationEditor({
   onSave: (draft: MotivationDraft) => Promise<boolean>;
 }) {
   const mobile = useIsMobile();
+  // Поля живут в EditorBody, а окно закрывают здесь — тело сообщает, что изменено.
+  const [draft, setDraft] = useState<DraftState>({ dirty: false, saving: false });
+  const guard = useDirtyClose(draft.dirty, () => onOpenChange(false), draft.saving);
   const title = editing ? "Исправить мотивашку" : "Мотивашка";
   const body = (
     <EditorBody
@@ -67,12 +77,13 @@ export function MotivationEditor({
       frequentNotes={frequentNotes}
       onSave={onSave}
       onCancel={() => onOpenChange(false)}
+      onDraft={setDraft}
     />
   );
   if (mobile) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" className="motiv-editor flex max-h-[92dvh] flex-col gap-0 overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+        <SheetContent side="bottom" className="motiv-editor flex max-h-[92dvh] flex-col gap-0 overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3" {...guard}>
           <SheetTitle className="flex items-center gap-2 pr-12 font-serif text-[22px] font-light">
             <Gift className="h-5 w-5 text-[hsl(var(--warning))]" aria-hidden />
             {title}
@@ -85,7 +96,7 @@ export function MotivationEditor({
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="motiv-editor flex max-h-[calc(100dvh-2rem)] max-w-xl flex-col gap-0 overflow-x-hidden">
+      <DialogContent className="motiv-editor flex max-h-[calc(100dvh-2rem)] max-w-xl flex-col gap-0 overflow-x-hidden" {...guard}>
         <DialogTitle className="flex items-center gap-2 pr-10 font-serif text-[24px] font-light">
           <Gift className="h-5 w-5 text-[hsl(var(--warning))]" aria-hidden />
           {title}
@@ -112,6 +123,7 @@ function EditorBody({
   frequentNotes,
   onSave,
   onCancel,
+  onDraft,
 }: {
   editing: Motivation | null;
   technicians: WorkspaceMember[];
@@ -119,6 +131,7 @@ function EditorBody({
   frequentNotes: string[];
   onSave: (draft: MotivationDraft) => Promise<boolean>;
   onCancel: () => void;
+  onDraft: (draft: DraftState) => void;
 }) {
   const [recipientUid, setRecipientUid] = useState<string>(editing?.recipientUid ?? "");
   const [query, setQuery] = useState("");
@@ -126,6 +139,12 @@ function EditorBody({
   const [note, setNote] = useState(editing?.note ?? "");
   const [onDate, setOnDate] = useState(editing?.onDate ?? almatyToday());
   const [saving, setSaving] = useState(false);
+  /** Снимок на открытии: в правке непочатая запись — не «изменено». */
+  const [opened] = useState({ recipientUid, amountText, note, onDate });
+  const dirty = recipientUid !== opened.recipientUid || amountText !== opened.amountText || note !== opened.note || onDate !== opened.onDate;
+  useEffect(() => {
+    onDraft({ dirty, saving });
+  }, [dirty, saving, onDraft]);
   const searchRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLInputElement>(null);
 

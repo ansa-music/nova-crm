@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigationType } from "react-router";
 import { Archive, ArrowDown, ArrowDownUp, ArrowUp, Check, ChevronDown, ChevronRight, History, IdCard, Layers, Loader2, Lock, Plus, RefreshCw, Search, Sparkles, Wrench } from "lucide-react";
 import { AccessDenied } from "@/components/common/AccessDenied";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
@@ -97,6 +98,42 @@ function matchesFilter(o: LeadOrder, f: Filter): boolean {
   return true;
 }
 
+/**
+ * Поиск, свёрнутые группы и место в таблице — память вкладки браузера: ушли по
+ * «↗» на стол и вернулись — всё как было. Не в адресе, как остальные фильтры:
+ * ищут по именам и телефонам клиентов, им не место в истории браузера и в
+ * пересланных ссылках.
+ */
+interface LeadsView {
+  q: string;
+  collapsed: string[];
+  top: number;
+}
+const VIEW_KEY = (ws: string) => `nova:leads-view:${ws}`;
+
+function readLeadsView(ws: string): LeadsView {
+  try {
+    const raw = (JSON.parse(sessionStorage.getItem(VIEW_KEY(ws)) ?? "{}") ?? {}) as { q?: unknown; collapsed?: unknown; top?: unknown };
+    return {
+      q: typeof raw.q === "string" ? raw.q : "",
+      collapsed: Array.isArray(raw.collapsed) ? raw.collapsed.filter((x): x is string => typeof x === "string") : [],
+      top: typeof raw.top === "number" && raw.top > 0 ? raw.top : 0,
+    };
+  } catch {
+    return { q: "", collapsed: [], top: 0 };
+  }
+}
+
+function saveLeadsView(ws: string, patch: Partial<LeadsView>): void {
+  try {
+    const next = { ...readLeadsView(ws), ...patch };
+    if (!next.q && next.collapsed.length === 0 && !next.top) sessionStorage.removeItem(VIEW_KEY(ws));
+    else sessionStorage.setItem(VIEW_KEY(ws), JSON.stringify(next));
+  } catch {
+    // Память вида — удобство, не данные.
+  }
+}
+
 interface Group {
   /** Плоский список без группировки: заголовок группы не рисуется. */
   flat?: boolean;
@@ -136,7 +173,8 @@ export default function LeadBoardPage() {
       </div>
     );
   }
-  return <LeadBoard workspaceId={activeWorkspaceId} viewerIsOwner={permissions.actsAsOwner} />;
+  // key: поиск и свёрнутые группы у каждого workspace свои.
+  return <LeadBoard key={activeWorkspaceId} workspaceId={activeWorkspaceId} viewerIsOwner={permissions.actsAsOwner} />;
 }
 
 function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewerIsOwner: boolean }) {
@@ -150,8 +188,12 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
   const period = periodKeys.includes(rawPeriod) ? rawPeriod : currentKey;
   const [filter, setFilter] = useUrlState<Filter>("f", "all", { values: FILTERS });
   const [osFilter, setOsFilter] = useUrlState<string>("os", "");
-  const [query, setQuery] = useState("");
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [savedView] = useState(() => readLeadsView(workspaceId));
+  const [query, setQuery] = useState(savedView.q);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(savedView.collapsed));
+  useEffect(() => {
+    saveLeadsView(workspaceId, { q: query.trim() ? query : "", collapsed: [...collapsed] });
+  }, [workspaceId, query, collapsed]);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [feedOpen, setFeedOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
@@ -268,6 +310,40 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
     });
   }, [sort, statusOptions, memberByUid, techOf]);
   const groups = useMemo(() => buildGroups(visible, statusOptions, comparator, grouped), [visible, statusOptions, comparator, grouped]);
+
+  // Место в таблице возвращаем только по «Назад» (браузера или в шапке стола):
+  // из меню раздел открывается с начала. <main> возвращает useMainScroll.
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const [cameBack] = useState(
+    () => navigationType === "POP" || (location.state as { restoreScroll?: unknown } | null)?.restoreScroll === true
+  );
+  const frameRef = useRef<HTMLDivElement>(null);
+  const restoreTopRef = useRef(cameBack ? savedView.top : 0);
+  /** null — таблицу ещё не листали, записывать нечего. */
+  const frameTopRef = useRef<number | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const flushFrameTop = useCallback(() => {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
+    if (frameTopRef.current !== null) saveLeadsView(workspaceId, { top: frameTopRef.current });
+  }, [workspaceId]);
+  const onFrameScroll = (top: number) => {
+    frameTopRef.current = top;
+    if (saveTimerRef.current === null) saveTimerRef.current = window.setTimeout(flushFrameTop, 300);
+  };
+  useEffect(() => {
+    if (!cameBack) saveLeadsView(workspaceId, { top: 0 });
+    return flushFrameTop;
+  }, [cameBack, workspaceId, flushFrameTop]);
+  // До отрисовки: строки приходят одним снимком, рамка сразу нужной высоты.
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || !restoreTopRef.current) return;
+    frame.scrollTop = restoreTopRef.current;
+    restoreTopRef.current = 0;
+  }, [board.loaded, groups.length, mobile]);
+
   const totals = useMemo(() => {
     let sum = 0;
     let open = 0;
@@ -283,14 +359,17 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
 
   const openOrder = openKey ? (board.orders.find((o) => o.key === openKey) ?? null) : null;
 
+  /** true — записано: без этого тост с «Вернуть» всплывал бы и после отказа. */
   const onCells = useCallback(
-    async (order: LeadOrder, cells: Record<string, string | number | null>) => {
+    async (order: LeadOrder, cells: Record<string, string | number | null>): Promise<boolean> => {
       board.patchLocal(order.key, cells);
       try {
         await patchLeadCells(workspaceId, order, cells);
+        return true;
       } catch (e) {
         toast.error("Не сохранилось", { description: firestoreErrorText(e, "Попробуйте ещё раз") });
         board.refresh();
+        return false;
       }
     },
     [board, workspaceId]
@@ -300,9 +379,20 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
       if (!key) return;
       const money = key === order.keys.price || key === order.keys.upsell;
       const value = money && raw ? normalizeNumericInput(raw) : raw;
-      await onCells(order, { [key]: value });
+      const saved = await onCells(order, { [key]: value });
+      // Новый статус уносит строку в другую группу, иногда свёрнутую: говорим,
+      // куда она ушла, и даём вернуть. Пишем обратно СЫРОЕ значение: показанное
+      // бывает от технаря (leadStatusOf), а у самого заказа — другое.
+      const before = order.status;
+      if (!saved || key !== order.keys.status || value === before) return;
+      const label = statusOptions.find((o) => o.value === value)?.label ?? (value || "Без статуса");
+      toast.success(`${order.client || "Без имени"}: ${label}`, {
+        id: `lead-status:${order.key}`,
+        duration: 8000,
+        action: { label: "Вернуть", onClick: () => void onCells(order, { [key]: before }) },
+      });
     },
-    [onCells]
+    [onCells, statusOptions]
   );
   const onPay = useCallback(
     (order: LeadOrder, colKey: string, method: PaymentMethod | null) => void onCells(order, paymentPatch(colKey, method)),
@@ -477,7 +567,13 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
           ))}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-border">
+        // Своя рамка прокрутки, как у «Графика»: иначе шапка со столбцами уезжала
+        // вместе со страницей — внутри overflow-x-auto прилипать ей не к чему.
+        <div
+          ref={frameRef}
+          onScroll={(e) => onFrameScroll(e.currentTarget.scrollTop)}
+          className="overflow-auto rounded-xl border border-border md:max-h-[calc(100dvh-8.5rem)]"
+        >
           <div className="min-w-[1260px]">
             <div className={cn(GRID, "sticky top-0 z-10 h-9 border-b-2 border-primary/40 bg-muted text-[11px] font-semibold uppercase tracking-[0.04em] text-foreground/80")}>
               <SortHead column="client" sort={sort} onSort={setSort} label="Имя" />

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { Copy, ExternalLink, Hand, Inbox, Link2, Pencil, Phone, Trash2, Undo2, UserCheck, X, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -13,7 +13,7 @@ import { timeAgo } from "@/utils/date";
 import { parseHttpUrl } from "@/utils/httpUrl";
 import { parseStudioOrderNote } from "@/utils/quickOrder";
 import { NO_NICK_LABEL } from "@/utils/displayName";
-import { deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
+import { deskFromLocation, deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
 import { orderClaimScope, WORK_ORDER_CLAIM_SCOPE_LABELS, WORK_ORDER_STATUS_LABELS, type WorkOrder } from "@/types";
 import type { OrdersBetaModel } from "./types";
 import { ACT_BTN, DeadlineChip, UrgencyChip } from "./OrderCard";
@@ -24,7 +24,11 @@ import { claimantsOf, deadlineInfo, orderMeta, orderPrice, osMemberOf, STATUS_DO
 interface OrderDetailsSheetProps {
   order: WorkOrder | null;
   model: OrdersBetaModel;
+  /** Заказ только что ушёл с биржи, а куда — ещё не прочитали: кнопки ждут. */
+  leaving: boolean;
   onClose: () => void;
+  /** Действие удалось — закрыть панель, если в ней всё ещё этот заказ. */
+  onDone: (orderId: string) => void;
 }
 
 function Box({ title, children, className }: { title?: string; children: ReactNode; className?: string }) {
@@ -48,7 +52,7 @@ function fullTime(ms: number): string {
  * Панель заказа: на ПК — справа, на телефоне — лист снизу. Все поля, все
  * действия (по тем же правам, что и прежний вид) и история по отметкам заказа.
  */
-export function OrderDetailsSheet({ order, model, onClose }: OrderDetailsSheetProps) {
+export function OrderDetailsSheet({ order, model, leaving, onClose, onDone }: OrderDetailsSheetProps) {
   const mobile = useIsMobile();
   return (
     <Sheet open={Boolean(order)} onOpenChange={(open) => !open && onClose()}>
@@ -57,15 +61,16 @@ export function OrderDetailsSheet({ order, model, onClose }: OrderDetailsSheetPr
         className={cn("ob-sheet flex flex-col gap-0 p-0", mobile ? "max-h-[88dvh] pb-[env(safe-area-inset-bottom)] pt-2" : "w-[min(26rem,100vw)] max-w-[26rem] overflow-y-auto")}
         hideClose
       >
-        {order && <OrderDetails order={order} model={model} onClose={onClose} />}
+        {order && <OrderDetails order={order} model={model} leaving={leaving} onClose={onClose} onDone={onDone} />}
       </SheetContent>
     </Sheet>
   );
 }
 
-function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: OrdersBetaModel; onClose: () => void }) {
+function OrderDetails({ order, model, leaving, onClose, onDone }: OrderDetailsSheetProps & { order: WorkOrder }) {
   const { uid, members, nameOf, studio, sectionTitle } = model;
-  const busy = model.busyId === order.id;
+  const location = useLocation();
+  const busy = model.busyId === order.id || leaving;
   const canManage = model.canManage(order);
   const isAssignee = order.assignedUid === uid;
   const claimed = Boolean(order.claims[uid]);
@@ -81,7 +86,8 @@ function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: Orde
   const authorIsOs =
     osName !== "" && (author === NO_NICK_LABEL || author.trim().toLocaleLowerCase("ru") === osName.toLocaleLowerCase("ru"));
   const link = parseHttpUrl(order.link);
-  const back = deskNavState({ to: "/orders?status=taken", label: sectionTitle });
+  // «Назад» со стола — на тот же адрес, с той же вкладкой заказов.
+  const back = deskNavState({ ...deskFromLocation(location), label: sectionTitle });
   const sbEditable = canManage && model.sbOrders && order.source !== "fs" && !studio;
   const notClaimed = order.status === "open" && model.fullAccess ? model.notClaimedCandidates(order) : [];
   // «Просят отклик» — ожидающие запросы занятых технарей (только руководству, только открытый заказ).
@@ -91,6 +97,11 @@ function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: Orde
   const thenClose = (fn: () => void) => () => {
     onClose();
     fn();
+  };
+
+  /** Отказ базы и «передумал» панель не закрывают: человек остаётся у заказа. */
+  const closeWhenDone = (action: (order: WorkOrder) => Promise<boolean>) => async () => {
+    if (await action(order)) onDone(order.id);
   };
 
   // ── История: по отметкам самого заказа (отдельного журнала у заказа нет). ──
@@ -155,7 +166,7 @@ function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: Orde
         className={ACT_BTN}
         disabled={busy || !model.hasMyDesk || model.myDeskClosed}
         title={!model.hasMyDesk ? "У вас нет своего стола — заказ некуда положить" : model.myDeskClosed ? "Стол закрыт Owner — заказ положит Owner" : undefined}
-        onClick={() => model.take(order)}
+        onClick={() => void closeWhenDone(model.take)()}
       >
         <Inbox className="h-3.5 w-3.5" /> {model.hasMyDesk ? "Забрать в стол" : "Нет своего стола"}
       </Button>
@@ -199,7 +210,7 @@ function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: Orde
   }
   if (canManage && (order.status === "open" || order.status === "assigned")) {
     actions.push(
-      <Button key="cancel" size="sm" variant="ghost" className={cn(ACT_BTN, "text-muted-foreground")} disabled={busy} onClick={() => model.cancel(order)}>
+      <Button key="cancel" size="sm" variant="ghost" className={cn(ACT_BTN, "text-muted-foreground")} disabled={busy} onClick={() => void closeWhenDone(model.cancel)()}>
         <XCircle className="h-3.5 w-3.5" /> Отменить
       </Button>
     );
@@ -233,7 +244,7 @@ function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: Orde
   }
   if (canManage && (order.status === "cancelled" || order.status === "taken")) {
     actions.push(
-      <Button key="delete" size="sm" variant="ghost" className={cn(ACT_BTN, "text-muted-foreground hover:text-destructive")} disabled={busy} onClick={() => model.remove(order)}>
+      <Button key="delete" size="sm" variant="ghost" className={cn(ACT_BTN, "text-muted-foreground hover:text-destructive")} disabled={busy} onClick={() => void closeWhenDone(model.remove)()}>
         <Trash2 className="h-3.5 w-3.5" /> Удалить
       </Button>
     );
@@ -285,6 +296,12 @@ function OrderDetails({ order, model, onClose }: { order: WorkOrder; model: Orde
         </div>
 
         {actions.length > 0 && <div className="ob-acts flex min-w-0 flex-wrap items-center gap-1.5">{actions}</div>}
+        {/* Своё действие объяснять не надо — панель сейчас закроется. */}
+        {leaving && model.busyId !== order.id && (
+          <p role="status" className="text-xs text-muted-foreground">
+            Заказ только что забрали или отменили.
+          </p>
+        )}
 
         {/* «Свободные / Все» — у Owner, Тимлида и всех ОС, у каждого открытого заказа; в студии нет. */}
         {model.canIssue && order.status === "open" && !studio && (

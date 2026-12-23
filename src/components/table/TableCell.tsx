@@ -7,7 +7,7 @@ import { DateCalendar } from "@/components/table/DateCalendar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AMOUNTS_HIDDEN, formatCurrencyCell, formatNumber } from "@/utils/format";
-import { formatOrderDate } from "@/utils/date";
+import { cellDateLabel } from "@/utils/parseCellDate";
 import { isOptionColumn, splitOptionsByActivity } from "@/utils/columnOptions";
 import { parseHttpUrl } from "@/utils/httpUrl";
 import { cn } from "@/utils/cn";
@@ -302,12 +302,12 @@ export function TableCell({
           )}
           title={deadlineToneTitle(deadlineTone)}
         >
-          {formatOrderDate(Number(stringValue))}
+          {cellDateLabel(stringValue)}
         </span>
       );
     }
     if (column.type === "date" && stringValue) {
-      return <span className="truncate text-[12.5px] text-muted-foreground">{formatOrderDate(Number(stringValue))}</span>;
+      return <span className="truncate text-[12.5px] text-muted-foreground">{cellDateLabel(stringValue)}</span>;
     }
     if (column.type === "phone" && stringValue) {
       const href = telHref(stringValue);

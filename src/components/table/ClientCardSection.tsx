@@ -282,9 +282,13 @@ export function ClientCardSection({
     void flush();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chipKey]);
+  // Карточку закрыли (или листнули) раньше, чем кончилась пауза после печати, —
+  // дописываем сразу. `flush` через ref: очистка помнит только первый рендер.
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
   useEffect(
     () => () => {
-      if (timerRef.current != null) window.clearTimeout(timerRef.current);
+      if (timerRef.current != null) void flushRef.current();
     },
     []
   );

@@ -1,16 +1,22 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { Ban, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/sonner";
 import { OrdersNotifyBanner } from "@/components/common/BrowserNotifySetting";
 import { cn } from "@/utils/cn";
+import { firestoreErrorText } from "@/utils/dbError";
+import { useIsMobile } from "@/hooks/useMediaQuery";
+import { useTopbarTitle } from "@/hooks/useNavModel";
+import { isHistoryOrderStatus } from "@/services/orderService";
 import type { WorkOrder } from "@/types";
 import type { OrdersBetaModel } from "./types";
 import { OrderSteps } from "./OrderSteps";
 import { OrderCard } from "./OrderCard";
 import { OrderDetailsSheet } from "./OrderDetailsSheet";
 import { BackToTop } from "./BackToTop";
-import { ChancesCornerButton } from "./ChancesPanel";
+import { ChancesButton } from "./ChancesPanel";
 import { CANCELLED_EMOJI } from "./orderBits";
 import "./orders-beta.css";
 
@@ -40,20 +46,96 @@ export function OrdersBeta({ model }: { model: OrdersBetaModel }) {
   /** Последний виденный снимок открытого заказа: заказ мог уйти из живого списка (в стол, отменён). */
   const [snapshot, setSnapshot] = useState<WorkOrder | null>(null);
 
+  const liveOpen = useMemo(() => (openId ? (model.liveOrders.find((o) => o.id === openId) ?? null) : null), [openId, model.liveOrders]);
+  /** Открытый заказ ушёл с биржи: что о нём известно (см. `leftLive`); на бирже — undefined. */
+  const left = openId && !liveOpen ? model.leftLive.get(openId) : undefined;
+
   const openOrder = useMemo(() => {
     if (!openId) return null;
+    if (liveOpen) return liveOpen;
+    // Прочитанный после ухода — вместо прежнего снимка: у того ещё живы
+    // «Выдать» и «Отменить», которые уже ничего не могут.
+    if (left === null) return null;
+    if (left && left !== "pending") return left;
     return (
-      model.liveOrders.find((o) => o.id === openId) ??
       model.history?.find((o) => o.id === openId) ??
       visible.find((o) => o.id === openId) ??
       (snapshot?.id === openId ? snapshot : null)
     );
-  }, [openId, model.liveOrders, model.history, visible, snapshot]);
+  }, [openId, liveOpen, left, model.history, visible, snapshot]);
 
+  // Чтение после ухода могло не удаться, и «pending» остаётся насовсем. Заказ из
+  // истории или по ссылке уже виден таким, какой он есть, — его кнопки не запираем.
+  const leaving = left === "pending" && openOrder !== null && !isHistoryOrderStatus(openOrder.status);
+
+  const deleted = left === null;
+  useEffect(() => {
+    if (!deleted) return;
+    setOpenId(null);
+    toast.info("Этот заказ удалили");
+  }, [deleted]);
+
+  /** Номер последнего открытия: ответ по ссылке не перебивает заказ, открытый после неё. */
+  const openRun = useRef(0);
   const open = (order: WorkOrder) => {
+    openRun.current += 1;
     setSnapshot(order);
     setOpenId(order.id);
   };
+  // Ушли со страницы — ответ по ссылке уже ни к чему.
+  useEffect(
+    () => () => {
+      openRun.current += 1;
+    },
+    []
+  );
+
+  // Уведомление ведёт на свой заказ (`/orders?o=…`): открываем его панель и сразу
+  // убираем `o`, чтобы F5 и «Назад» не открывали её снова. Состояние перехода
+  // (`from`) сохраняем.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const wantedId = new URLSearchParams(location.search).get("o");
+  const { liveReady } = model;
+  useEffect(() => {
+    if (!wantedId || !liveReady) return;
+    const params = new URLSearchParams(location.search);
+    params.delete("o");
+    const search = params.toString();
+    navigate(
+      { pathname: location.pathname, search: search ? `?${search}` : "", hash: location.hash },
+      { replace: true, state: location.state }
+    );
+    const live = model.liveOrders.find((o) => o.id === wantedId);
+    if (live) {
+      open(live);
+      return;
+    }
+    // На бирже его нет: забрали, отменили или удалили — одно чтение.
+    const run = ++openRun.current;
+    model.fetchOrder(wantedId).then(
+      (order) => {
+        if (run !== openRun.current) return;
+        if (order) open(order);
+        else toast.info("Заказ уже забрали");
+      },
+      (error) => {
+        if (run === openRun.current) toast.error(firestoreErrorText(error, "Не удалось открыть заказ"));
+      }
+    );
+    // Ссылку разбираем один раз — когда она пришла и список готов.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantedId, liveReady]);
+
+  const mobile = useIsMobile();
+  // Телефон: название раздела уже в верхней шапке — отдельной строки под него не
+  // тратим, «Заказ» и «Шансы» стоят в строке под шагами.
+  const compactHead = useTopbarTitle() === sectionTitle && mobile;
+  const issueButton = canIssue ? (
+    <Button className="h-auto min-h-11 shrink-0 gap-1.5 sm:min-h-9" onClick={model.openIssue}>
+      <Plus className="h-4 w-4" /> Заказ
+    </Button>
+  ) : null;
 
   const cancelledActive = tab === "cancelled";
   const emptyTitle =
@@ -71,23 +153,22 @@ export function OrdersBeta({ model }: { model: OrdersBetaModel }) {
 
   return (
     <div className="ob-root mx-auto w-full min-w-0 max-w-5xl px-4 pb-10 pt-5 sm:px-8 sm:pt-8">
-      <header className="mb-4 flex min-w-0 items-center gap-3">
-        <h1 className="ob-title min-w-0 truncate text-2xl font-semibold tracking-tight">{sectionTitle}</h1>
-        <span className="flex-1" />
-        {canIssue && (
-          <Button className="h-auto min-h-11 shrink-0 gap-1.5 sm:min-h-9" onClick={model.openIssue}>
-            <Plus className="h-4 w-4" /> Заказ
-          </Button>
-        )}
-      </header>
+      {!compactHead && (
+        <header className="mb-4 flex min-w-0 items-center gap-3">
+          <h1 className="ob-title min-w-0 truncate text-2xl font-semibold tracking-tight">{sectionTitle}</h1>
+          <span className="flex-1" />
+          {issueButton}
+        </header>
+      )}
 
       <OrderSteps tab={tab} counts={counts} onPick={setTab} />
 
       <div className="mb-3 flex min-h-9 min-w-0 flex-wrap items-center gap-2">
         {model.canClaim && tab === "open" && (
-          <span className="min-w-0 text-xs text-muted-foreground">Откликнитесь — выдающий выберет, кому отдать.</span>
+          <span className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground">Откликнитесь — выдающий выберет, кому отдать.</span>
         )}
-        <span className="flex-1" />
+        {!compactHead && model.chanceRole ? <ChancesButton /> : null}
+        {!compactHead && <span className="flex-1" />}
         <button
           type="button"
           aria-pressed={cancelledActive}
@@ -103,6 +184,13 @@ export function OrdersBeta({ model }: { model: OrdersBetaModel }) {
           Отменённые
           {counts.cancelled !== null && <span className="font-mono tabular-nums opacity-80">{counts.cancelled}</span>}
         </button>
+        {compactHead && model.chanceRole ? <ChancesButton /> : null}
+        {compactHead && issueButton ? (
+          <>
+            <span className="flex-1" />
+            {issueButton}
+          </>
+        ) : null}
       </div>
 
       {model.canClaim && <OrdersNotifyBanner className="mb-4" />}
@@ -179,11 +267,16 @@ export function OrdersBeta({ model }: { model: OrdersBetaModel }) {
         </>
       )}
 
-      {/* Шансы: маленькая кнопка слева внизу — правила; Owner тут видит то же, что руководство. */}
-      {model.chanceRole ? <ChancesCornerButton /> : null}
       <BackToTop />
 
-      <OrderDetailsSheet order={openOrder} model={model} onClose={() => setOpenId(null)} />
+      <OrderDetailsSheet
+        order={openOrder}
+        model={model}
+        leaving={leaving}
+        onClose={() => setOpenId(null)}
+        // Пока действие шло, могли открыть другой заказ — его не закрываем.
+        onDone={(id) => setOpenId((current) => (current === id ? null : current))}
+      />
     </div>
   );
 }

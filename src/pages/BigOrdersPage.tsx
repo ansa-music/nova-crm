@@ -608,7 +608,10 @@ function BigOrdersBody({
                   onChange={(e) => setThresholdDraft(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") void saveThreshold();
-                    if (e.key === "Escape") setThresholdDraft(null);
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setThresholdDraft(null);
+                    }
                   }}
                   inputMode="numeric"
                   aria-label="Порог суммы чека"
@@ -685,6 +688,7 @@ function BigOrdersBody({
                     onChange={(e) => setQuery(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Escape") {
+                        e.preventDefault();
                         setAdding(false);
                         setQuery("");
                       }

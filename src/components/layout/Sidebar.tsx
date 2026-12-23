@@ -374,6 +374,11 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
   const [peek, setPeek] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
+  /** Уведомления открыты из рейки. Панель при этом не раскрываем: у рейки и у
+      широкой панели свой колокольчик, и раскрытие снимало бы первый вместе с
+      его списком — клик помечал всё прочитанным и ничего не показывал. */
+  const [railBellOpen, setRailBellOpen] = useState(false);
+  const railBellClosedAt = useRef(0);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const holdOpen = menuOpen || bellOpen || modeMenuOpen;
   /**
@@ -382,7 +387,7 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
    * целиком (просьба Nurba 25.09.2026), пока мышь на панели или открыт выбор.
    */
   const [railPeek, setRailPeek] = useState(false);
-  const collapsed = !mobile && !pinned && (railLocked ? !(railPeek || modeMenuOpen) : !peek && !holdOpen);
+  const collapsed = !mobile && !pinned && (railBellOpen || (railLocked ? !(railPeek || modeMenuOpen) : !peek && !holdOpen));
   /** Панель раскрыта поверх стола (не закреплена и не рейка). */
   const peeking = !mobile && !pinned && !collapsed;
   const panelRef = useRef<HTMLDivElement>(null);
@@ -421,6 +426,8 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
   // тап по иконке рейки на планшете тоже ставит фокус, но раскрывать не должен.
   function onPanelFocus(e: FocusEvent<HTMLDivElement>) {
     if (mobile || railLocked || !(e.target instanceof HTMLElement) || !e.target.matches(":focus-visible")) return;
+    // Esc закрыл уведомления, и фокус вернулся на колокольчик — это не Tab в меню.
+    if (Date.now() - railBellClosedAt.current < 600) return;
     clearPeekTimers();
     setPeek(true);
   }
@@ -448,6 +455,13 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
     };
   }
   const setModeMenu = onHoldChange(setModeMenuOpen);
+  const holdRailBell = onHoldChange(setRailBellOpen);
+  function onRailBellChange(open: boolean) {
+    // Клик быстрее задержки раскрытия: таймер раскрыл бы панель под списком.
+    if (open) clearPeekTimers();
+    else railBellClosedAt.current = Date.now();
+    holdRailBell(open);
+  }
   /**
    * «Узкое»: наведение на нижнюю кнопку раскрывает всё меню. Сам список
    * положений открывается только кликом — от наведения он выскакивал сам и
@@ -555,7 +569,7 @@ export const Sidebar = memo(function Sidebar({ mobile, onNavigate }: { mobile?: 
             >
               {site.brand ? <BrandMark variant="mark" /> : "N"}
             </button>
-            <NotificationBell className="h-10 w-10 rounded-lg" onOpenChange={onHoldChange(setBellOpen)} />
+            <NotificationBell className="h-10 w-10 rounded-lg" side="right" onOpenChange={onRailBellChange} />
             <ThemeToggleButton />
             {/* Значок установки приложения: во что сворачивается плашка над контентом. */}
             <InstallAppIcon />

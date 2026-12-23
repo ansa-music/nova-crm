@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
@@ -24,12 +24,13 @@ import {
   UserCog,
   X,
 } from "lucide-react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/EmptyState";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { OsQueueIssueSheet, type IssueResult, type QueueCandidate } from "@/components/osQueue/OsQueueIssueSheet";
 import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/sonner";
@@ -43,6 +44,7 @@ import {
   cancelQueueIssue,
   currentShift,
   errorCode,
+  fetchOsQueue,
   issueFromQueue,
   issueLine,
   minutesLabel,
@@ -59,7 +61,7 @@ import {
 import { memberHasRole, type WorkspaceMember } from "@/types";
 import { confirmDialog } from "@/utils/appDialog";
 import { cn } from "@/utils/cn";
-import { deskRowHref } from "@/utils/deskLinks";
+import { deskFromLocation, deskNavState, deskRowHref } from "@/utils/deskLinks";
 import { displayNameOf, myDisplayName } from "@/utils/displayName";
 import { formatCount } from "@/utils/format";
 import { paymentMethodsOf } from "@/utils/payment";
@@ -77,6 +79,17 @@ function useNow(ms: number): number {
     return () => window.clearInterval(t);
   }, [ms]);
   return now;
+}
+
+/** Тост с «Вернуть» один на всю очередь: прошлую правку после новой уже не вернуть. */
+const UNDO_TOAST_ID = "osq-undo";
+const UNDO_MS = 8000;
+
+interface RunExtra {
+  /** Что вернуть на экран, если база отказала (перетаскивание показано заранее). */
+  revert?: OsQueueState;
+  /** Обратная правка — кнопка «Вернуть» в тосте. */
+  undo?: () => Promise<OsQueueState>;
 }
 
 interface MemberStats {
@@ -99,6 +112,7 @@ export default function OsQueuePage() {
   const { activeWorkspaceId, activeWorkspace, members } = useWorkspace();
   const { profile } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const uid = profile?.uid ?? "";
   const ws = activeWorkspaceId ?? "";
   const q = useOsQueue(activeWorkspaceId);
@@ -161,20 +175,89 @@ export default function OsQueuePage() {
   const me = inQueue.get(uid) ?? null;
   const myPlace = me && me.shift === shift ? shiftMembers.findIndex((m) => m.uid === uid) + 1 : 0;
 
-  const run = async (key: string, fn: () => Promise<OsQueueState>, ok?: string) => {
+  // «Вернуть» в тосте живёт дольше рендера: пока он висит, могли сменить workspace.
+  const wsRef = useRef(ws);
+  wsRef.current = ws;
+
+  /**
+   * Вернуть прошлую правку. Сама база версию при перестановке не сверяет,
+   * поэтому сначала читаем очередь: после правки её кто-то менял или выдали
+   * заказ — старый порядок затёр бы чужое, такое не возвращаем.
+   */
+  const undoEdit = async (rev: number, restore: () => Promise<OsQueueState>) => {
+    if (wsRef.current !== ws) return;
+    setBusyKey("undo");
+    try {
+      const fresh = await fetchOsQueue(ws);
+      if (wsRef.current !== ws) return;
+      if (fresh.settings.rev !== rev) {
+        q.apply(fresh);
+        toast.info("Очередь уже изменилась", { description: "Вернуть нельзя — поправьте порядок вручную." });
+        return;
+      }
+      const state = await restore();
+      if (wsRef.current === ws) q.apply(state);
+      toast.success("Очередь снова как была");
+    } catch (error) {
+      q.refresh();
+      toast.error(error instanceof Error ? error.message : "Не удалось вернуть");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const run = async (key: string, fn: () => Promise<OsQueueState>, ok?: string, extra: RunExtra = {}) => {
     if (!ws) return;
+    const { revert, undo } = extra;
+    const revBefore = data?.settings.rev ?? null;
     setBusyKey(key);
     try {
       const state = await fn();
       q.apply(state);
-      if (ok) toast.success(ok);
+      if (ok && undo) {
+        // Версия выросла больше чем на одну — между делом очередь правил кто-то
+        // ещё, и «как было» у нас на экране уже не то. Тогда без «Вернуть».
+        const rev = state.settings.rev;
+        const canUndo = revBefore !== null && rev === revBefore + 1;
+        toast.success(ok, {
+          id: UNDO_TOAST_ID,
+          duration: UNDO_MS,
+          // Явно и при отсутствии: тост с тем же id унаследовал бы прошлую кнопку.
+          action: canUndo ? { label: "Вернуть", onClick: () => void undoEdit(rev, undo) } : undefined,
+        });
+      } else if (ok) toast.success(ok);
     } catch (error) {
-      if (errorCode(error) === "NV409") q.refresh();
+      if (revert) q.apply(revert);
+      if (revert || errorCode(error) === "NV409") q.refresh();
       toast.error(error instanceof Error ? error.message : "Не получилось");
     } finally {
       setBusyKey(null);
     }
   };
+
+  const onSkip = () => {
+    const ids = shiftMembers.map((m) => m.uid);
+    void run("skip", () => osQueueApi.skip(ws, shift, data?.settings.rev ?? null), `${nextUid ? nameOf(nextUid) : "Следующий"} — в конец очереди`, {
+      undo: () => osQueueApi.reorder(ws, shift, ids),
+    });
+  };
+
+  const onRemove = (m: OsQueueMember) => {
+    const ids = shiftMembers.map((x) => x.uid);
+    void run(`rm:${m.uid}`, () => osQueueApi.remove(ws, m.uid), `${nameOf(m.uid)} убран(а) из очереди`, {
+      // База ставит вернувшегося в конец и без паузы — возвращаем и то и другое.
+      undo: async () => {
+        await osQueueApi.add(ws, m.uid, shift);
+        if (m.paused) await osQueueApi.setPaused(ws, m.uid, true);
+        return osQueueApi.reorder(ws, shift, ids);
+      },
+    });
+  };
+
+  const openDeskRow = (desk: NonNullable<OsQueueIssue["desk"]>) =>
+    navigate(deskRowHref(desk.page, desk.tab || null, desk.row), {
+      state: deskNavState({ ...deskFromLocation(location), label: "Очередь ОС" }),
+    });
 
   const onIssue = async (payload: OsQueuePayload, recipientUid: string): Promise<IssueResult> => {
     if (!data || !ws) return "error";
@@ -219,7 +302,7 @@ export default function OsQueuePage() {
       const desk = res.issue.desk;
       toast.success("Выдача отменена", {
         description: desk ? "Строка осталась на столе ОС — удалите её вручную." : undefined,
-        action: desk ? { label: "Открыть строку", onClick: () => navigate(deskRowHref(desk.page, desk.tab || null, desk.row)) } : undefined,
+        action: desk ? { label: "Открыть строку", onClick: () => openDeskRow(desk) } : undefined,
       });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Не удалось отменить");
@@ -235,18 +318,25 @@ export default function OsQueuePage() {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
   const onDragEnd = (e: DragEndEvent) => {
-    if (!e.over || e.active.id === e.over.id) return;
+    if (!data || !e.over || e.active.id === e.over.id) return;
     const ids = shiftMembers.map((m) => m.uid);
     const from = ids.indexOf(String(e.active.id));
     const to = ids.indexOf(String(e.over.id));
     if (from < 0 || to < 0) return;
     const next = arrayMove(ids, from, to);
-    // Сразу на экран, потом в базу.
-    if (data) {
-      const order = new Map(next.map((u, i) => [u, i + 1]));
-      q.apply({ ...data, members: data.members.map((m) => (m.shift === shift && order.has(m.uid) ? { ...m, pos: order.get(m.uid)! } : m)) });
-    }
-    void run("reorder", () => osQueueApi.reorder(ws, shift, next));
+    // Сразу на экран, потом в базу. «Следующий» — вместе с порядком (первый без
+    // паузы и с ролью ОС, как считает база), иначе карточка называла бы прежнего.
+    const order = new Map(next.map((u, i) => [u, i + 1]));
+    const ready = new Set(shiftMembers.filter((m) => !m.paused && m.eligible).map((m) => m.uid));
+    q.apply({
+      ...data,
+      members: data.members.map((m) => (m.shift === shift && order.has(m.uid) ? { ...m, pos: order.get(m.uid)! } : m)),
+      next: { ...data.next, [shift]: next.find((u) => ready.has(u)) ?? null },
+    });
+    void run("reorder", () => osQueueApi.reorder(ws, shift, next), "Порядок изменён", {
+      revert: data,
+      undo: () => osQueueApi.reorder(ws, shift, ids),
+    });
   };
 
   const candidates: QueueCandidate[] = shiftMembers
@@ -271,6 +361,8 @@ export default function OsQueuePage() {
   const clockSkew = data ? data.now - Date.now() : 0;
 
   const loading = q.loading && !data;
+  // Очередь не прочиталась: «в смене пока никого» было бы неправдой.
+  const unread = !loading && !data && Boolean(q.error);
   const nextMember = nextUid ? byUid.get(nextUid) ?? null : null;
   const nextStats = nextUid ? stats.get(nextUid) : undefined;
 
@@ -350,7 +442,19 @@ export default function OsQueuePage() {
           )}
         </div>
 
-        {q.error && !data && <Alert tone="error">{q.error}</Alert>}
+        {unread && (
+          <Alert
+            tone="error"
+            title="Не удалось загрузить очередь"
+            action={
+              <Button size="sm" variant="outline" onClick={q.refresh}>
+                Повторить
+              </Button>
+            }
+          >
+            {q.error}
+          </Alert>
+        )}
 
         {settingsOpen && canManage && data && (
           <SettingsPanel
@@ -365,7 +469,7 @@ export default function OsQueuePage() {
 
         {loading ? (
           <LoadingSkeleton />
-        ) : (
+        ) : unread ? null : (
           <>
             {/* Следующий — крупно. */}
             <section className="osq-next relative overflow-hidden rounded-2xl border border-primary/40 bg-card p-4 sm:p-5" aria-label="Следующий по очереди" aria-live="polite">
@@ -396,7 +500,7 @@ export default function OsQueuePage() {
                       <button
                         type="button"
                         disabled={busyKey === "skip"}
-                        onClick={() => void run("skip", () => osQueueApi.skip(ws, shift, data?.settings.rev ?? null), `${nameOf(nextUid)} — в конец очереди`)}
+                        onClick={onSkip}
                         className="flex min-h-12 items-center justify-center gap-1.5 rounded-xl border border-border px-4 text-[14px] text-foreground hover:bg-accent disabled:opacity-50"
                         title="Следующий уходит в конец без заказа"
                       >
@@ -476,7 +580,7 @@ export default function OsQueuePage() {
                           onTransfer={() =>
                             void run(`tr:${m.uid}`, () => osQueueApi.add(ws, m.uid, shift === "day" ? "night" : "day"), `${nameOf(m.uid)} — в ${shift === "day" ? "ночную" : "дневную"} смену`)
                           }
-                          onRemove={() => void run(`rm:${m.uid}`, () => osQueueApi.remove(ws, m.uid), `${nameOf(m.uid)} убран(а) из очереди`)}
+                          onRemove={() => onRemove(m)}
                         />
                       ))}
                     </ol>
@@ -588,7 +692,7 @@ export default function OsQueuePage() {
                       cancelBusy={busyKey === `cancel:${it.id}`}
                       canOpen={Boolean(it.desk) && (canManage || it.recipientUid === uid)}
                       onCancel={() => void onCancel(it)}
-                      onOpen={() => it.desk && navigate(deskRowHref(it.desk.page, it.desk.tab || null, it.desk.row))}
+                      onOpen={() => it.desk && openDeskRow(it.desk)}
                     />
                   ))}
                 </ul>

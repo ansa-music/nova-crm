@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MoveRight } from "lucide-react";
+import { Loader2, MoveRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { listCarryCandidates, type CarryCandidates } from "@/services/rows/carryOver";
 import { carryDismissKey } from "@/utils/carryOver";
@@ -17,8 +17,9 @@ function readDismissed(pageId: string, tabId: string): boolean {
 /**
  * Плашка над столом технаря на вкладке нового периода: «в прошлом периоде
  * осталось N заказов в работе — перенести сюда». Кандидаты читаются один раз
- * на стол и вкладку (память модуля в services/rows/carryOver), «Не сейчас»
- * помнится на вкладку браузера.
+ * на стол и вкладку (память модуля в services/rows/carryOver), а по кнопке —
+ * заново: окно и число здесь берут свежий список. «Не сейчас» помнится на
+ * вкладку браузера.
  */
 export function CarryOverBanner({
   workspaceId,
@@ -40,9 +41,11 @@ export function CarryOverBanner({
   kinds: Record<string, TechLoadKind> | undefined;
   /** Растёт после переноса — кандидаты перечитываются мимо памяти. */
   refreshKey: number;
-  onOpen: (candidates: CarryCandidates) => void;
+  /** Читает список заново и открывает окно; null — не вышло (тост уже был). */
+  onOpen: () => Promise<CarryCandidates | null>;
 }) {
   const [candidates, setCandidates] = useState<CarryCandidates | null>(null);
+  const [opening, setOpening] = useState(false);
   const [dismissed, setDismissed] = useState(() => readDismissed(page.id, toTab.id));
   const seenRefresh = useRef(refreshKey);
 
@@ -78,6 +81,13 @@ export function CarryOverBanner({
   const payment = candidates.groups.payment.length;
   if (unfinished + payment === 0) return null;
 
+  const openDialog = async () => {
+    setOpening(true);
+    const fresh = await onOpen();
+    setOpening(false);
+    if (fresh) setCandidates(fresh);
+  };
+
   const dismiss = () => {
     try {
       window.sessionStorage.setItem(carryDismissKey(page.id, toTab.id), String(Date.now()));
@@ -89,7 +99,7 @@ export function CarryOverBanner({
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-sky-400/30 bg-sky-400/[0.07] px-4 py-2 text-sm">
-      <MoveRight className="h-4 w-4 shrink-0 text-sky-300" />
+      <MoveRight className="hidden h-4 w-4 shrink-0 text-sky-300 sm:block" />
       {/* На телефоне кнопки уходят на свою строку — иначе текст сжимался в узкий столбик. */}
       <span className="min-w-0 flex-1 basis-full sm:basis-0">
         <span className="font-medium">
@@ -104,12 +114,13 @@ export function CarryOverBanner({
             </>
           )}
         </span>{" "}
-        <span className="text-muted-foreground">
+        <span className="hidden text-muted-foreground sm:inline">
           Перенесите их сюда — прошлый период их считать перестанет, а этот начнёт.
         </span>
       </span>
-      <span className="flex gap-2 pl-7 sm:pl-0">
-        <Button size="sm" className="min-h-9" onClick={() => onOpen(candidates)}>
+      <span className="flex gap-2">
+        <Button size="sm" className="min-h-9 gap-1.5" disabled={opening} onClick={() => void openDialog()}>
+          {opening && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {unfinished > 0 ? "Перенести сюда" : "Посмотреть"}
         </Button>
         <Button size="sm" variant="ghost" className="min-h-9" onClick={dismiss}>

@@ -1,4 +1,5 @@
-import { NavLink } from "react-router";
+import { NavLink, useLocation } from "react-router";
+import { deskFromLocation, deskHref, deskNavState } from "@/utils/deskLinks";
 import { ChevronRight, EyeOff, Lock, Pin } from "lucide-react";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { cn } from "@/utils/cn";
@@ -27,17 +28,16 @@ export interface DeskListRow {
  */
 export function DeskListView({
   rows,
-  onOpen,
   onRequest,
   onTogglePin,
   renderMenu,
 }: {
   rows: DeskListRow[];
-  onOpen: (page: WorkspacePage) => void;
   onRequest: (page: WorkspacePage) => void;
   onTogglePin?: (page: WorkspacePage) => void;
   renderMenu?: (page: WorkspacePage) => React.ReactNode;
 }) {
+  const location = useLocation();
   return (
     <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
       {rows.map(({ page, owner, lastActiveAt, percent, openable, pending, pinned, mine }) => {
@@ -105,7 +105,7 @@ export function DeskListView({
         return (
           <li key={page.id} className={cn("flex items-center gap-2 pr-2", pinned && "bg-primary/[0.04]")}>
             {openable ? (
-              <NavLink to={`/page/${page.id}`} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 px-3 py-2 hover:bg-accent">
+              <NavLink to={deskHref(page.id)} state={deskNavState(deskFromLocation(location))} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 px-3 py-2 hover:bg-accent">
                 {body}
                 <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
               </NavLink>

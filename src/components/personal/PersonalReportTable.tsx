@@ -131,7 +131,10 @@ export function PersonalReportTable({ workspaceId, pageId, uid, report, rows }: 
                           onBlur={commitEdit}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") commitEdit();
-                            if (e.key === "Escape") setEditing(null);
+                            if (e.key === "Escape") {
+                              e.preventDefault();
+                              setEditing(null);
+                            }
                           }}
                           className="h-8"
                         />

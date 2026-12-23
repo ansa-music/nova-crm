@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { ClipboardList, Crown, History, Loader2, Plus, Search, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { chipClass } from "@/components/ui/chip";
@@ -12,6 +12,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useSendOsRowToExchange } from "@/hooks/useSendOsRowToExchange";
 import { osNickLabel } from "@/services/memberService";
+import { AlreadyOnExchangeError, settleDeskRowOrder } from "@/services/rows/osExchange";
 import {
   fetchOsDeskTabRows,
   openOsDeskCurrentTab,
@@ -26,7 +27,7 @@ import { formatCurrencyAlways } from "@/utils/format";
 import { formatDayMonth, formatFullDate, osDateSlots, slotShown } from "@/utils/osDates";
 import { osRowGross, osRowTotal } from "@/utils/payment";
 import { bigQueueView, isBigCheck, shortMoney, useBigOrderQueue } from "@/services/bigOrderQueueService";
-import { deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
+import { deskFromLocation, deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
 import { periodSettingsOf } from "@/services/periodService";
 import { periodLabel } from "@/utils/periods";
 import { myDisplayName } from "@/utils/displayName";
@@ -50,6 +51,8 @@ export function OsDeskIssueDialog({
   open,
   onOpenChange,
   liveOrderIds,
+  liveRowIds,
+  reloadKey = 0,
   onNewOrder,
   onWithoutDesk,
   onIssued,
@@ -58,6 +61,13 @@ export function OsDeskIssueDialog({
   onOpenChange: (open: boolean) => void;
   /** Заказы, открытые или отданные сейчас (живой список страницы); null — ещё читается. */
   liveOrderIds: ReadonlySet<string> | null;
+  /**
+   * Строки столов ОС, чей заказ сейчас на «Заказах» (по адресу строки в самом
+   * заказе): метка `row.orderId` могла не лечь, и такую строку второй раз не предлагаем.
+   */
+  liveRowIds?: ReadonlySet<string> | null;
+  /** Стол изменился мимо этого окна («Новый заказ» лёг строкой) — сменилось число, стол перечитываем. */
+  reloadKey?: number;
   /** «Новый заказ (нет на столе)». */
   onNewOrder: () => void;
   /** Выдать мимо своего стола — за любого ОС (с 12.10.2026 доступно каждому ОС). */
@@ -68,6 +78,9 @@ export function OsDeskIssueDialog({
   const { activeWorkspaceId, activeWorkspace, osDesks, members } = useWorkspace();
   const send = useSendOsRowToExchange();
   const navigate = useNavigate();
+  const location = useLocation();
+  // «← Заказы» со стола — на тот же адрес, с той же вкладкой.
+  const back = deskNavState({ ...deskFromLocation(location), label: "Заказы" });
   const bigView = bigQueueView(useBigOrderQueue(activeWorkspaceId, open));
   const [tab, setTab] = useState<OsDeskTab | null>(null);
   const [rows, setRows] = useState<PageRow[] | null>(null);
@@ -140,24 +153,28 @@ export function OsDeskIssueDialog({
     };
     // Стол перечитываем при открытии окна и по «Повторить», а не на каждый снимок участников.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, activeWorkspaceId, profile?.uid, reload]);
+  }, [open, activeWorkspaceId, profile?.uid, reload, reloadKey]);
 
   const grouped = useMemo(() => {
     const out = { issuable: [] as PageRow[], exchange: 0, issued: 0, other: 0 };
     if (!rows || !tab) return out;
     for (const row of sortByReceivedDesc(rows)) {
-      const state = sentIds.has(row.id) ? "exchange" : osDeskRowState(row, tab.keys, liveOrderIds, statusOptions);
+      const base = osDeskRowState(row, tab.keys, liveOrderIds, statusOptions);
+      const state = sentIds.has(row.id) || (base === "issuable" && liveRowIds?.has(row.id)) ? "exchange" : base;
       if (state === "issuable") out.issuable.push(row);
       else if (state === "exchange") out.exchange += 1;
       else if (state === "issued") out.issued += 1;
       else if (state === "other") out.other += 1;
     }
     return out;
-  }, [rows, tab, liveOrderIds, statusOptions, sentIds]);
+  }, [rows, tab, liveOrderIds, liveRowIds, statusOptions, sentIds]);
 
   const prevIssuable = useMemo(
-    () => (prev ? prev.rows.filter((row) => osDeskRowState(row, prev.tab.keys, liveOrderIds, statusOptions) === "issuable").length : 0),
-    [prev, liveOrderIds, statusOptions]
+    () =>
+      prev
+        ? prev.rows.filter((row) => osDeskRowState(row, prev.tab.keys, liveOrderIds, statusOptions) === "issuable" && !liveRowIds?.has(row.id)).length
+        : 0,
+    [prev, liveOrderIds, liveRowIds, statusOptions]
   );
 
   const q = query.trim().toLowerCase();
@@ -168,17 +185,37 @@ export function OsDeskIssueDialog({
     : grouped.issuable;
 
   async function issue(row: PageRow) {
-    if (!tab || busyRowId) return;
+    if (!tab || busyRowId || !activeWorkspaceId) return;
     setBusyRowId(row.id);
-    try {
-      const order = await send({ row, pageId: tab.page.id, tabId: tab.tabId, keys: tab.keys, urgency });
+    const client = cellText(row, tab.keys.client);
+    const sentUrgency = urgency;
+    const issued = (order: WorkOrder) => {
       setSentIds((prev) => new Set(prev).add(row.id));
-      toast.success(`${cellText(row, tab.keys.client) || "Заказ"} — на «Заказах»`, {
+      // Срочность — у ЭТОГО заказа: «Горит» молча доставалось и следующему. Уже
+      // выбранную для следующего, пока этот уходил, не трогаем.
+      setUrgency((cur) => (cur === sentUrgency ? "normal" : cur));
+      toast.success(`${client || "Заказ"} — на «Заказах»`, {
         description: "Технари получили уведомление. Отклики — здесь и в ячейке «Технарь» на вашем столе.",
       });
       onIssued?.(order);
+    };
+    try {
+      issued(await send({ row, pageId: tab.page.id, tabId: tab.tabId, keys: tab.keys, urgency: sentUrgency }));
     } catch (err) {
-      toast.error(firestoreErrorText(err, err instanceof Error ? err.message : "Не удалось выдать заказ"));
+      // Заказ мог лечь на «Заказы» до сбоя — тогда он выдан, второй не нужен.
+      const landed =
+        err instanceof AlreadyOnExchangeError
+          ? null
+          : await settleDeskRowOrder({
+              workspaceId: activeWorkspaceId,
+              pageId: tab.page.id,
+              tabId: tab.tabId,
+              row,
+              keys: tab.keys,
+              statusOptions,
+            });
+      if (landed) issued(landed);
+      else toast.error(firestoreErrorText(err, err instanceof Error ? err.message : "Не удалось выдать заказ"));
     } finally {
       setBusyRowId(null);
     }
@@ -286,7 +323,7 @@ export function OsDeskIssueDialog({
                         onClick={() => {
                           onOpenChange(false);
                           navigate(`${deskRowHref(tab!.page.id, tab!.tabId, row.id)}&bigq=${encodeURIComponent(row.id)}`, {
-                            state: deskNavState({ to: "/orders", label: "Заказы" }),
+                            state: back,
                           });
                         }}
                       >
@@ -296,7 +333,8 @@ export function OsDeskIssueDialog({
                     ) : (
                       <Button size="sm" className="min-h-11 shrink-0 gap-1.5 sm:min-h-0" disabled={Boolean(busyRowId)} onClick={() => void issue(row)}>
                         {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                        Выдать
+                        {/* Не «Нейтральный» — видно прямо на кнопке, с чем заказ уйдёт. */}
+                        {urgency === "normal" ? "Выдать" : `Выдать · ${WORK_ORDER_URGENCY_LABELS[urgency]}`}
                       </Button>
                     )}
                   </li>
@@ -307,7 +345,7 @@ export function OsDeskIssueDialog({
           {prev && prevIssuable > 0 && !error ? (
             <Link
               to={deskHref(prev.tab.page.id, prev.tab.tabId)}
-              state={deskNavState({ to: "/orders", label: "Заказы" })}
+              state={back}
               onClick={() => onOpenChange(false)}
               className="mt-2 flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-warning hover:bg-warning/15"
             >

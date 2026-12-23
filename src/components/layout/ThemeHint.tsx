@@ -9,6 +9,8 @@ import { useUiBetaMenu } from "@/hooks/useNavModel";
  * включает «Живую», «×» — запоминает «Строгую» (`dismissThemeHint`); в обоих
  * случаях намёк больше не появляется. Стоит в потоке колонки над контентом
  * (его рисует SkinPromoBanner), поэтому нижнюю панель телефона не перекрывает.
+ * На телефоне — одна строка с коротким текстом: он стоит над КАЖДЫМ экраном, и
+ * двухэтажная плашка съедала сотню пикселей.
  */
 export function ThemeHint() {
   const beta = useUiBetaMenu();
@@ -38,7 +40,10 @@ export function ThemeHint() {
         <i />
       </span>
       <span className="nova-th-txt">
-        Есть ещё яркая тема <b>«Живая»</b> — тёплая, с цветными разделами
+        <span className="max-md:hidden">Есть ещё яркая тема </span>
+        <span className="md:hidden">Яркая тема </span>
+        <b>«Живая»</b>
+        <span className="max-md:hidden"> — тёплая, с цветными разделами</span>
       </span>
       <button type="button" className="nova-th-go" onClick={tryLive}>
         <Sparkles className="h-4 w-4" />

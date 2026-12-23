@@ -1,7 +1,7 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "@/components/ui/sonner";
 import { findMonthTab, isMonthlyDesk } from "@/services/monthTabService";
-import { carryOverRows, type CarryCandidates } from "@/services/rows/carryOver";
+import { carryOverRows, listCarryCandidates, type CarryCandidates } from "@/services/rows/carryOver";
 import { useSbBackend } from "@/services/sb/sbCollections";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { firestoreErrorText } from "@/utils/dbError";
@@ -70,10 +70,32 @@ export function useCarryOver(input: {
   // Растёт после переноса: плашка перечитывает кандидатов мимо памяти.
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const open = useCallback((next: CarryCandidates) => {
-    setCandidates(next);
-    setDialogOpen(true);
-  }, []);
+  const placeRef = useRef("");
+  placeRef.current = `${page?.id ?? ""}:${fromTab?.id ?? ""}:${toTab?.id ?? ""}`;
+  /**
+   * Открыть окно переноса. Список читаем заново, мимо памяти: плашка могла
+   * посчитать его час назад, и окно предлагало уже закрытые заказы. Свежий
+   * список отдаём плашке — её число берётся из него же. null — не прочитали.
+   */
+  const open = useCallback(async (): Promise<CarryCandidates | null> => {
+    if (!page || !fromTab) return null;
+    const place = placeRef.current;
+    try {
+      const next = await listCarryCandidates({ workspaceId: page.workspaceId, page, fromTab, statusOptions, kinds, force: true });
+      // Пока читали, человек ушёл на другую вкладку или стол.
+      if (placeRef.current !== place) return null;
+      if (next.groups.unfinished.length + next.groups.payment.length === 0) {
+        toast.info("Переносить уже нечего", { description: `В периоде «${fromLabel}» не осталось заказов в работе.` });
+        return next;
+      }
+      setCandidates(next);
+      setDialogOpen(true);
+      return next;
+    } catch (error) {
+      if (placeRef.current === place) toast.error(firestoreErrorText(error, "Не удалось прочитать заказы прошлого периода"));
+      return null;
+    }
+  }, [page, fromTab, statusOptions, kinds, fromLabel]);
 
   const confirm = useCallback(
     async (rows: PageRow[]) => {

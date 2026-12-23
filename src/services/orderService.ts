@@ -1,4 +1,4 @@
-import { deleteDoc, deleteField, onSnapshot, query, runTransaction, setDoc, updateDoc, where } from "firebase/firestore";
+import { deleteDoc, deleteField, getDocsFromServer, onSnapshot, query, runTransaction, setDoc, updateDoc, where } from "firebase/firestore";
 import { db } from "@/firebase/firebase";
 import { paths } from "@/firebase/firestore";
 import { deskRowHref } from "@/utils/deskLinks";
@@ -24,10 +24,12 @@ import {
   fetchOrderAnywhere,
   initialHistoryCursor,
   mapFirestoreOrder,
+  ORDERS_TABLE,
   ordersBackendFor,
   OrderNotInSupabase,
   routeOrderWrite,
   sbDeliverOrder,
+  sbError,
   sbOrderCall,
   sbOrderWrite,
   subscribeLiveOrdersFeed,
@@ -136,6 +138,55 @@ export async function fetchOrder(workspaceId: string, orderId: string): Promise<
   return fetchOrderAnywhere(workspaceId, orderId, false);
 }
 
+/**
+ * Адрес одного заказа — для уведомлений: «Заказы» сами откроют его панель и
+ * уберут `o` из адреса. Начинается с `/orders`, как прежние ссылки: по этому
+ * началу уведомление узнаётся как «про заказ» (звук, всплывающее окно).
+ */
+export function orderHref(orderId: string): string {
+  return `/orders?o=${encodeURIComponent(orderId)}`;
+}
+
+/**
+ * Живой заказ (открыт или выдан), выставленный с ЭТОЙ строки стола ОС, —
+ * только с сервера. Метка `row.orderId` пишется вторым шагом и могла не лечь,
+ * поэтому ищем по адресу строки в самом заказе. Живых заказов единицы.
+ */
+export async function findLiveOrderOfDeskRow(workspaceId: string, rowId: string): Promise<WorkOrder | null> {
+  if (ordersBackendFor(workspaceId) === "supabase") {
+    const { data, error } = await supabaseRows
+      .from(ORDERS_TABLE)
+      .select("id,data")
+      .eq("workspace_id", workspaceId)
+      .eq("deleted", false)
+      .in("status", [...LIVE_ORDER_STATUSES])
+      .limit(1000);
+    if (!error) {
+      const hit = ((data ?? []) as { id: string; data: Partial<WorkOrder> | null }[]).find((r) => r.data?.osSource?.rowId === rowId);
+      return hit ? fetchOrderAnywhere(workspaceId, hit.id, true) : null;
+    }
+    // Таблицы нет (SQL не накатан) — биржа в Firestore; остальное — отказ.
+    if (!isSbMissingError(error)) throw sbError(error);
+  }
+  if (!db) return null;
+  const snap = await getDocsFromServer(query(paths.orders(workspaceId), where("status", "in", [...LIVE_ORDER_STATUSES])));
+  const hit = snap.docs.map((d) => mapOrder(d.data(), d.id)).find((o) => o.osSource?.rowId === rowId);
+  return hit ? { ...hit, source: "fs" } : null;
+}
+
+/**
+ * Уведомления, которые не ушли: ответ базы потерялся, и было неясно, лёг ли
+ * заказ. Нашёлся потом — зовём технарей (`announceRecoveredOrder`), один раз.
+ */
+const unannounced = new Map<string, () => Promise<void>>();
+
+export async function announceRecoveredOrder(order: Pick<WorkOrder, "id" | "status">): Promise<void> {
+  const announce = unannounced.get(order.id);
+  if (!announce) return;
+  unannounced.delete(order.id);
+  if (order.status === "open") await announce();
+}
+
 export interface CreateOrderInput {
   workspaceId: string;
   client: string;
@@ -183,6 +234,21 @@ function newOrderBody(order: WorkOrder, studio = false): string {
 
 export async function createOrder(input: CreateOrderInput): Promise<WorkOrder> {
   if (!db) throw new Error("Firebase не настроен");
+  if (input.osSource) {
+    // Прошлая попытка могла оборваться уже ПОСЛЕ записи заказа, и строка о нём
+    // не знает. Второй заказ на ту же строку — второй технарь и двойные деньги,
+    // поэтому сначала ищем живой и продолжаем с ним.
+    const existing = await findLiveOrderOfDeskRow(input.workspaceId, input.osSource.rowId).catch(() => undefined);
+    if (existing === undefined) throw new Error("Не удалось проверить, нет ли заказа на «Заказах», — проверьте связь и повторите");
+    if (existing) {
+      if (existing.client.trim() === input.client.trim()) {
+        await announceRecoveredOrder(existing);
+        return existing;
+      }
+      // В этой строке стола раньше был другой клиент, и его заказ ещё висит.
+      throw new Error(`С этой строки на «Заказах» уже висит заказ «${existing.client}» — отмените его там и повторите`);
+    }
+  }
   const now = Date.now();
   const order: WorkOrder = {
     id: generateId("order"),
@@ -222,6 +288,23 @@ export async function createOrder(input: CreateOrderInput): Promise<WorkOrder> {
   // Firestore — `claimScope in ['free','all']`). У остальных — поля нет, как было.
   const studio = studioSavedFor(input.workspaceId);
   if (studio) order.claimScope = "all";
+  const announce = () =>
+    sendNotification(
+      {
+        workspaceId: input.workspaceId,
+        title: `Новый заказ: ${orderSummary(order)}`,
+        body: studio ? newOrderBody(order, true) : newOrderBody(order),
+        priority: "important",
+        fromUid: input.createdBy,
+        fromName: input.createdByName,
+        target: "selected",
+        href: orderHref(order.id),
+      },
+      input.technicianUids
+    ).then(
+      () => undefined,
+      () => undefined /* заказ уже записан */
+    );
   let saved: WorkOrder = order;
   let inFirestore = ordersBackendFor(input.workspaceId) === "firestore";
   if (!inFirestore) {
@@ -229,26 +312,20 @@ export async function createOrder(input: CreateOrderInput): Promise<WorkOrder> {
       saved = await sbOrderWrite(input.workspaceId, order.id, "create", { ...order });
     } catch (error) {
       // SQL не накатан — молча по-старому.
-      if (!(error instanceof OrderNotInSupabase)) throw error;
-      inFirestore = true;
+      if (error instanceof OrderNotInSupabase) inFirestore = true;
+      else {
+        // Ответ мог потеряться уже после записи: заказ с этим id есть — он создан.
+        const landed = await fetchOrderAnywhere(input.workspaceId, order.id, true).catch(() => null);
+        if (!landed) {
+          unannounced.set(order.id, announce);
+          throw error;
+        }
+        saved = landed;
+      }
     }
   }
   if (inFirestore) await setDoc(paths.order(input.workspaceId, order.id), order);
-  await sendNotification(
-    {
-      workspaceId: input.workspaceId,
-      title: `Новый заказ: ${orderSummary(order)}`,
-      body: studio ? newOrderBody(order, true) : newOrderBody(order),
-      priority: "important",
-      fromUid: input.createdBy,
-      fromName: input.createdByName,
-      target: "selected",
-      href: "/orders",
-    },
-    input.technicianUids
-  ).catch(() => {
-    /* заказ уже записан */
-  });
+  await announce();
   return saved;
 }
 
@@ -508,7 +585,7 @@ export async function setOrderClaimScope(input: {
         fromUid: input.actor.uid,
         fromName: input.actor.name,
         target: "selected",
-        href: "/orders",
+        href: orderHref(input.order.id),
       },
       input.notifyUids
     ).catch(() => {});
@@ -609,8 +686,8 @@ export async function assignOrder(input: {
       fromUid: input.actorUid,
       fromName: input.actorName,
       target: "selected",
-      // Лёг — открываем сразу его строку, ещё едет — «Заказы».
-      href: placed ? deskRowHref(delivery!.pageId!, delivery!.tabId ?? null, delivery!.rowId!) : "/orders",
+      // Лёг — открываем сразу его строку, ещё едет — заказ на «Заказах».
+      href: placed ? deskRowHref(delivery!.pageId!, delivery!.tabId ?? null, delivery!.rowId!) : orderHref(input.order.id),
       ...(placed ? { pageId: delivery!.pageId } : {}),
     },
     [input.technician.uid]
@@ -659,7 +736,7 @@ export async function reissueOrder(input: {
       fromUid: input.actor.uid,
       fromName: input.actor.name,
       target: "selected",
-      href: "/orders",
+      href: orderHref(input.order.id),
     },
     input.technicianUids.filter((uid) => uid !== input.actor.uid && uid !== prev)
   ).catch(() => {
@@ -675,7 +752,7 @@ export async function reissueOrder(input: {
         fromUid: input.actor.uid,
         fromName: input.actor.name,
         target: "selected",
-        href: "/orders",
+        href: orderHref(input.order.id),
       },
       [prev]
     ).catch(() => {});
@@ -707,7 +784,7 @@ export async function unassignOrder(workspaceId: string, order: WorkOrder, actor
         fromUid: actor.uid,
         fromName: actor.name,
         target: "selected",
-        href: "/orders",
+        href: orderHref(order.id),
       },
       [order.assignedUid]
     ).catch(() => {});
@@ -1038,7 +1115,7 @@ async function notifyOrderTaken(
       target: "selected",
       // На «Заказы», а не в стол: автор заказа — как правило ОС, а чужой
       // стол он не откроет, и переход упирался в «нет доступа».
-      href: "/orders",
+      href: orderHref(order.id),
     },
     [order.createdBy]
   ).catch(() => {});

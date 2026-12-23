@@ -1,11 +1,7 @@
 import { useState } from "react";
 import { Bell } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { refreshWorkspaceMembers, useWorkspace } from "@/hooks/useWorkspace";
@@ -40,9 +36,12 @@ function notificationHref(n: Notification): string | null {
 
 export function NotificationBell({
   className,
+  side = "bottom",
   onOpenChange,
 }: {
   className?: string;
+  /** С какой стороны от кнопки список: у рейки — справа. */
+  side?: "bottom" | "right";
   /** Сайдбар держит панель раскрытой, пока список открыт: он в портале, и
       pointerleave по панели срабатывает, хотя человек ещё читает уведомления. */
   onOpenChange?: (open: boolean) => void;
@@ -67,15 +66,30 @@ export function NotificationBell({
   const location = useLocation();
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const visible = unreadOnly ? notifications.filter((n) => !n.read) : notifications;
+  /** Непрочитанные на момент открытия: само открытие помечает всё прочитанным,
+      и без этого списка новые было бы не отличить, а фильтр был бы пуст. */
+  const [freshIds, setFreshIds] = useState<ReadonlySet<string>>(() => new Set());
+  const isFresh = (n: Notification) => !n.read || freshIds.has(n.id);
+  const visible = unreadOnly ? notifications.filter(isFresh) : notifications;
 
+  /** Закрываем сами: управляемое меню `onOpenChange` при этом не зовёт, и
+      боковая панель осталась бы раскрытой. */
+  function closeMenu() {
+    setMenuOpen(false);
+    onOpenChange?.(false);
+  }
+
+  // Popover, а не DropdownMenu: внутри обычные кнопки, а меню гасит Tab — с
+  // клавиатуры до них было не дойти. `modal` — касание мимо только закрывает.
   return (
-    <DropdownMenu
+    <Popover
+      modal
       open={menuOpen}
       onOpenChange={(open) => {
         setMenuOpen(open);
         onOpenChange?.(open);
         if (open) {
+          setFreshIds(new Set(notifications.filter((n) => !n.read).map((n) => n.id)));
           void reload();
           void reloadRequests();
           void reloadOwnerRequests();
@@ -83,7 +97,7 @@ export function NotificationBell({
         }
       }}
     >
-      <DropdownMenuTrigger asChild>
+      <PopoverTrigger asChild>
         <button
           type="button"
           title="Уведомления"
@@ -99,8 +113,17 @@ export function NotificationBell({
             </span>
           )}
         </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80 p-0">
+      </PopoverTrigger>
+      <PopoverContent
+        side={side}
+        align={side === "right" ? "start" : "end"}
+        aria-label="Уведомления"
+        className="w-80 p-0"
+        // «Как включить» открывает своё окно, а список лежал бы поверх него.
+        onFocusOutside={(e) => {
+          if (e.target instanceof Element && e.target.closest('[role="dialog"]')) closeMenu();
+        }}
+      >
         <div className="flex items-center justify-between gap-2 border-b border-primary/25 px-3 py-2">
           <p className="eyebrow">Уведомления</p>
           <button
@@ -136,7 +159,7 @@ export function NotificationBell({
                   key={n.id}
                   className={cn(
                     "flex w-full items-start gap-2 border-b border-border px-3 py-2.5 text-left last:border-0",
-                    !n.read && "bg-primary/[0.06]"
+                    isFresh(n) && "bg-primary/[0.06]"
                   )}
                 >
                   <span className={cn("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", PRIORITY_DOT[n.priority])} />
@@ -160,8 +183,10 @@ export function NotificationBell({
                           }
                           const dest = notificationHref(n);
                           // На стол — с «откуда»: «Назад» в его шапке вернёт сюда же.
-                          if (dest)
+                          if (dest) {
+                            closeMenu();
                             navigate(dest, dest.startsWith("/page/") ? { state: deskNavState(deskFromLocation(location)) } : undefined);
+                          }
                         }}
                       >
                         <p className="truncate text-sm font-medium">{n.title}</p>
@@ -223,8 +248,7 @@ export function NotificationBell({
                             e.stopPropagation();
                             // Роль выбирается в «Настройки → Ключ доступа» — выпадашка
                             // внутри выпадашки колокольчика закрывала бы её.
-                            setMenuOpen(false);
-                            onOpenChange?.(false);
+                            closeMenu();
                             navigate("/settings?tab=access-key");
                           }}
                         >
@@ -257,7 +281,7 @@ export function NotificationBell({
             })
           )}
         </div>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </PopoverContent>
+    </Popover>
   );
 }

@@ -3,6 +3,7 @@ import { AlertTriangle, ClipboardPaste, Loader2, Send } from "lucide-react";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { formChanged, useDirtyClose } from "@/hooks/useDirtyClose";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import type { OsQueuePayload } from "@/services/osQueueService";
 import type { PaymentMethod } from "@/types";
@@ -42,6 +43,12 @@ interface Form {
 }
 
 type FieldKey = keyof Form;
+
+/** Что окно знает о форме: введено ли что-то и идёт ли выдача. */
+interface DraftState {
+  dirty: boolean;
+  saving: boolean;
+}
 
 function moneyText(n: number | null): string {
   return n === null ? "" : String(n);
@@ -88,17 +95,20 @@ export function OsQueueIssueSheet(props: {
   onIssue: (payload: OsQueuePayload, recipientUid: string) => Promise<IssueResult>;
 }) {
   const mobile = useIsMobile();
+  // Поля живут в IssueBody, а окно закрывают здесь — тело сообщает, что введено.
+  const [draft, setDraft] = useState<DraftState>({ dirty: false, saving: false });
+  const guard = useDirtyClose(draft.dirty, () => props.onOpenChange(false), draft.saving);
   const title = (
     <>
       <Send className="h-5 w-5 text-primary" aria-hidden />
       Выдать заказ · {props.shiftLabel.toLowerCase()} смена
     </>
   );
-  const body = <IssueBody key={props.open ? "open" : "closed"} {...props} />;
+  const body = <IssueBody key={props.open ? "open" : "closed"} {...props} onDraft={setDraft} />;
   if (mobile) {
     return (
       <Sheet open={props.open} onOpenChange={props.onOpenChange}>
-        <SheetContent side="bottom" className="osq-sheet flex max-h-[94dvh] flex-col gap-0 overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+        <SheetContent side="bottom" className="osq-sheet flex max-h-[94dvh] flex-col gap-0 overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3" {...guard}>
           <SheetTitle className="flex items-center gap-2 pr-12 font-serif text-[21px] font-light">{title}</SheetTitle>
           <SheetDescription className="sr-only">Вставьте текст заказа, проверьте поля и выдайте следующему по очереди</SheetDescription>
           {body}
@@ -108,7 +118,7 @@ export function OsQueueIssueSheet(props: {
   }
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="osq-sheet flex max-h-[calc(100dvh-2rem)] max-w-3xl flex-col gap-0 overflow-y-auto overflow-x-hidden">
+      <DialogContent className="osq-sheet flex max-h-[calc(100dvh-2rem)] max-w-3xl flex-col gap-0 overflow-y-auto overflow-x-hidden" {...guard}>
         <DialogTitle className="flex items-center gap-2 pr-10 font-serif text-[23px] font-light">{title}</DialogTitle>
         <DialogDescription className="sr-only">Вставьте текст заказа, проверьте поля и выдайте следующему по очереди</DialogDescription>
         {body}
@@ -136,6 +146,7 @@ function IssueBody({
   methods,
   today,
   onIssue,
+  onDraft,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -145,9 +156,11 @@ function IssueBody({
   methods: readonly PaymentMethod[];
   today: string;
   onIssue: (payload: OsQueuePayload, recipientUid: string) => Promise<IssueResult>;
+  onDraft: (draft: DraftState) => void;
 }) {
   const [text, setText] = useState("");
   const [form, setForm] = useState<Form>(() => formFrom(EMPTY_PARSED_ORDER, methods));
+  const [emptyForm] = useState(form);
   const edited = useRef(new Set<FieldKey>());
   /** null — «следующий по очереди» (меняется вместе с очередью). */
   const [picked, setPicked] = useState<string | null>(null);
@@ -166,6 +179,11 @@ function IssueBody({
     const t = window.setTimeout(() => textRef.current?.focus(), 60);
     return () => window.clearTimeout(t);
   }, []);
+
+  const dirty = Boolean(text.trim()) || formChanged(form, emptyForm);
+  useEffect(() => {
+    onDraft({ dirty, saving: busy });
+  }, [dirty, busy, onDraft]);
 
   // Текст → поля; поправленное руками не трогаем.
   const applyText = (value: string) => {

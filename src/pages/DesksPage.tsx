@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Archive, ArchiveRestore, LayoutGrid, List, MoreHorizontal, Search } from "lucide-react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { EmptyState } from "@/components/common/EmptyState";
 import { DeskCoverGrid } from "@/components/dashboard/DeskCoverGrid";
 import { DeskCoverStrip } from "@/components/dashboard/DeskCoverStrip";
@@ -30,6 +30,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { useViewRequests } from "@/hooks/useViewRequests";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { formatDate } from "@/utils/date";
+import { deskFromLocation, deskHref, deskNavState } from "@/utils/deskLinks";
 import { myDisplayName } from "@/utils/displayName";
 import { canOpenDesk, deskOwnerName, personLabel, resolvedCoverUrl } from "@/utils/peopleDesks";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
@@ -39,6 +40,21 @@ import { useTerms } from "@/config/siteTerms";
 import type { WorkspacePage } from "@/types";
 
 type DeskChip = "all" | "mine" | "others" | "hidden";
+const DESK_CHIPS: readonly DeskChip[] = ["all", "mine", "others", "hidden"];
+
+/**
+ * Поиск переживает уход на стол и F5. В sessionStorage, а не в адресе: поле,
+ * которым управляет адрес, теряет буквы при быстром наборе (роутер меняет
+ * адрес в transition).
+ */
+const DESKS_QUERY_KEY = "nova:desks-query";
+function readDesksQuery(): string {
+  try {
+    return sessionStorage.getItem(DESKS_QUERY_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 const DESKS_VIEW_KEY = "nova:desks-view";
 function readDesksView(): "list" | "covers" {
@@ -52,6 +68,7 @@ function readDesksView(): "list" | "covers" {
 export default function DesksPage() {
   const t = useTerms();
   const navigate = useNavigate();
+  const location = useLocation();
   const { profile } = useAuth();
   const { activeWorkspaceId, members, pages, inactivePages, osDesks } = useWorkspace();
   const permissions = usePermissions();
@@ -62,9 +79,18 @@ export default function DesksPage() {
   const { isLoadingWorkspaceData, ownerUid } = usePeopleDesks();
   const { requestView, latestForPage, reload } = useViewRequests(activeWorkspaceId, profile?.uid ?? null);
   const leaderboard = useLeaderboard(activeWorkspaceId);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(readDesksQuery);
+  useEffect(() => {
+    try {
+      if (query) sessionStorage.setItem(DESKS_QUERY_KEY, query);
+      else sessionStorage.removeItem(DESKS_QUERY_KEY);
+    } catch {
+      /* без sessionStorage — поиск только на этот заход */
+    }
+  }, [query]);
   const [inactiveOpen, setInactiveOpen] = useState(false);
-  const [chip, setChip] = useState<DeskChip>("all");
+  // Чип — в адресе (`?f=mine`): «Назад» со стола и F5 его не сбрасывают.
+  const [chipParam, setChip] = useUrlState<DeskChip>("f", "all", { values: DESK_CHIPS });
   // Вид: список (умолчание, 25.09.2026 — «страница столы неудобная») или
   // обложки. Помнится в адресе и на устройстве.
   const [view, setViewState] = useUrlState<"list" | "covers">("v", readDesksView(), { values: ["list", "covers"] });
@@ -103,6 +129,8 @@ export default function DesksPage() {
   const others = useMemo(() => pages.filter((page) => page.responsibleUserId !== uid), [pages, uid]);
   // «Скрытые» — и скрытые ответственным, и закрытые «только для Owner».
   const hidden = useMemo(() => pages.filter((page) => page.hiddenByResponsible || page.ownerOnly), [pages]);
+  // Скрытых столов больше нет — нет и чипа «Скрытые»: показываем все.
+  const chip: DeskChip = chipParam === "hidden" && hidden.length === 0 ? "all" : chipParam;
   const scoped = chip === "mine" ? mine : chip === "others" ? others : chip === "hidden" ? hidden : pages;
 
   const filtered = useMemo(() => {
@@ -185,6 +213,11 @@ export default function DesksPage() {
       deskBlocked: permissions.deskBlocked,
       seesAllDesks: permissions.seesAllDesks,
     });
+  }
+
+  /** Открыть стол так, чтобы «Назад» вернул сюда же — с тем же видом и чипом. */
+  function openDesk(page: WorkspacePage) {
+    navigate(deskHref(page.id), { state: deskNavState(deskFromLocation(location)) });
   }
 
   /** Стол «только для Owner» ведёт Owner — в неактуальные и обратно его переводит только он. */
@@ -281,7 +314,7 @@ export default function DesksPage() {
                 type="button"
                 aria-pressed={view === "list"}
                 onClick={() => setView("list")}
-                className={cn("flex h-8 w-9 items-center justify-center rounded-[5px]", view === "list" ? "bg-primary/12 text-primary" : "text-muted-foreground hover:text-foreground")}
+                className={cn("flex h-10 w-11 items-center justify-center rounded-[5px] sm:h-8 sm:w-9", view === "list" ? "bg-primary/12 text-primary" : "text-muted-foreground hover:text-foreground")}
                 title="Списком"
               >
                 <List className="h-4 w-4" />
@@ -290,7 +323,7 @@ export default function DesksPage() {
                 type="button"
                 aria-pressed={view === "covers"}
                 onClick={() => setView("covers")}
-                className={cn("flex h-8 w-9 items-center justify-center rounded-[5px]", view === "covers" ? "bg-primary/12 text-primary" : "text-muted-foreground hover:text-foreground")}
+                className={cn("flex h-10 w-11 items-center justify-center rounded-[5px] sm:h-8 sm:w-9", view === "covers" ? "bg-primary/12 text-primary" : "text-muted-foreground hover:text-foreground")}
                 title="Обложками"
               >
                 <LayoutGrid className="h-4 w-4" />
@@ -310,7 +343,6 @@ export default function DesksPage() {
       {filtered.length > 0 && view === "list" ? (
         <DeskListView
           rows={listRows}
-          onOpen={(page) => navigate(`/page/${page.id}`)}
           onRequest={(page) => void requestFromCard(page)}
           onTogglePin={(page) => togglePin(page.id)}
           renderMenu={
@@ -339,7 +371,7 @@ export default function DesksPage() {
           members={members}
           ownerUid={ownerUid}
           canOpen={mayOpen}
-          onOpen={(page) => navigate(`/page/${page.id}`)}
+          onOpen={openDesk}
           onRequest={(page) => void requestFromCard(page)}
           isPending={(page) => latestForPage(page.id)?.status === "pending"}
           progressByPageId={progressByPageId}
@@ -396,7 +428,7 @@ export default function DesksPage() {
               Сводка за месяц →
             </Link>
           </div>
-          <DeskListView rows={osRows} onOpen={(page) => navigate(`/page/${page.id}`)} onRequest={(page) => void requestOsDesk(page)} />
+          <DeskListView rows={osRows} onRequest={(page) => void requestOsDesk(page)} />
         </section>
       ) : null}
 
@@ -434,7 +466,7 @@ export default function DesksPage() {
                       {(openable || mayRetire(page)) && (
                         <div className="flex gap-2">
                           {openable && (
-                            <Button type="button" size="sm" variant="outline" className="min-h-11 flex-1" onClick={() => navigate(`/page/${page.id}`)}>
+                            <Button type="button" size="sm" variant="outline" className="min-h-11 flex-1" onClick={() => openDesk(page)}>
                               Открыть
                             </Button>
                           )}

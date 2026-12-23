@@ -48,7 +48,9 @@ export function PromptsTabsBeta({
           value={query}
           onChange={(e) => onQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Escape") onQuery("");
+            if (e.key !== "Escape" || !query) return;
+            e.preventDefault();
+            onQuery("");
           }}
           placeholder="Название, «для чего» или текст"
           autoComplete="off"

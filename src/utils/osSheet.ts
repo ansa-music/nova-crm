@@ -535,3 +535,35 @@ export function buildOsSheetLayout(tab: OsSheetTab): OsSheetLayout {
     covered,
   };
 }
+
+/**
+ * Столбцы листа поменялись, пока открыта форма новой строки: старый номер
+ * столбца → новый. Ищем по подписи (у одинаковых — по порядку), затем
+ * переименованные на том же месте. Нет в ответе — столбца больше нет.
+ */
+export function followColumns(before: ReadonlyArray<[number, string]>, after: ReadonlyArray<[number, string]>): Map<number, number> {
+  const moved = new Map<number, number>();
+  for (const title of new Set(before.map(([, t]) => t))) {
+    const from = before.filter(([, t]) => t === title).map(([c]) => c);
+    const to = after.filter(([, t]) => t === title).map(([c]) => c);
+    if (from.length !== to.length) {
+      // Одинаковых стало больше или меньше: стоящие на месте — точно они.
+      for (const c of from.filter((x) => to.includes(x))) {
+        moved.set(c, c);
+        from.splice(from.indexOf(c), 1);
+        to.splice(to.indexOf(c), 1);
+      }
+    }
+    from.forEach((c, i) => {
+      if (to[i] !== undefined) moved.set(c, to[i]);
+    });
+  }
+  if (before.length === after.length) {
+    const known = new Set(before.map(([, t]) => t));
+    for (const [c] of before) {
+      const now = after.find(([x]) => x === c);
+      if (!moved.has(c) && now && !known.has(now[1])) moved.set(c, c);
+    }
+  }
+  return moved;
+}

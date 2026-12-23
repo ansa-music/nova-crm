@@ -180,6 +180,7 @@ export function KanbanView({ columns, rows, statusColumn, canEdit, onStatusChang
             responsibleCol={responsibleCol}
             dateColKey={dateCol?.key}
             phoneColKey={phoneCol?.key}
+            tabNames={tabNames}
             canEdit={canEdit}
             dragActive={dragActive}
             onAddOrder={onAddOrder}
@@ -208,6 +209,8 @@ export function KanbanView({ columns, rows, statusColumn, canEdit, onStatusChang
 }
 
 interface KanbanColumnProps {
+  /** Имена вкладок по id — подсказка у метки «перенос». */
+  tabNames?: Readonly<Record<string, string>>;
   option: StatusOption;
   rows: PageRow[];
   titleColKey?: string;
@@ -221,7 +224,7 @@ interface KanbanColumnProps {
   onOpenRow?: (rowId: string) => void;
 }
 
-function KanbanColumn({ option, rows, titleColKey, currencyColKey, responsibleCol, dateColKey, phoneColKey, canEdit, dragActive, onAddOrder, onOpenRow }: KanbanColumnProps) {
+function KanbanColumn({ option, rows, tabNames, titleColKey, currencyColKey, responsibleCol, dateColKey, phoneColKey, canEdit, dragActive, onAddOrder, onOpenRow }: KanbanColumnProps) {
   const { setNodeRef, isOver } = useDroppable({ id: option.value });
   const isUnassigned = option.value === UNASSIGNED_VALUE;
   const [collapsed, setCollapsed] = useState(false);
@@ -316,6 +319,7 @@ function KanbanColumn({ option, rows, titleColKey, currencyColKey, responsibleCo
           <KanbanCard
             key={row.id}
             row={row}
+            tabNames={tabNames}
             titleColKey={titleColKey}
             currencyColKey={currencyColKey}
             responsibleCol={responsibleCol}
@@ -370,13 +374,23 @@ function KanbanCard({ row, canEdit, onOpenRow, ...fields }: KanbanCardProps) {
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      // Без права правки карточку нельзя тащить, но открыть можно.
+      aria-disabled={undefined}
       className={cn(
-        "group/card relative",
+        "group/card relative rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+        !canEdit && onOpenRow && "cursor-pointer",
         canEdit && "cursor-grab touch-manipulation active:cursor-grabbing",
         // The moving copy lives in DragOverlay; this one marks the origin.
         isDragging && "opacity-30"
       )}
-      onDoubleClick={() => onOpenRow?.(row.id)}
+      // Клик, которым кончается перетаскивание, dnd-kit гасит сам.
+      onClick={() => onOpenRow?.(row.id)}
+      // Только сама карточка: Enter на значке внутри открыл бы её дважды.
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        onOpenRow?.(row.id);
+      }}
     >
       <KanbanCardBody row={row} {...fields} />
       {onOpenRow && (
@@ -390,7 +404,8 @@ function KanbanCard({ row, canEdit, onOpenRow, ...fields }: KanbanCardProps) {
             onOpenRow(row.id);
           }}
           className={cn(
-            "absolute bottom-1.5 right-1.5 rounded p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground group-hover/card:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
+            "absolute bottom-1.5 right-1.5 inline-flex items-center justify-center rounded p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground group-hover/card:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
+            "[@media(pointer:coarse)]:bottom-0 [@media(pointer:coarse)]:right-0 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10",
             !canEdit && "opacity-100"
           )}
           title="Открыть карточку"

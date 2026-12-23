@@ -9,6 +9,8 @@ import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
 import { StatsModeSwitch } from "@/components/chat/ChatModeSwitch";
 import { BonusChip, formatMoneyCompact, ordersWord, Panel, StatTile } from "@/components/overview/OverviewParts";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAmountsHidden } from "@/hooks/useAmountsHidden";
 import { useAuth } from "@/hooks/useAuth";
@@ -119,6 +121,12 @@ export default function AbsPage() {
 
   // Апсейл ОС — со столов ОС (их читают все участники): сводка за месяц, кэш 5 минут.
   const [osStats, setOsStats] = useState<Record<string, OsDeskMonthStats | "error">>({});
+  const [statsAttempt, setStatsAttempt] = useState(0);
+  const retryUpsell = () => {
+    // Неудачные — снова «…»; удачные чтения в кэше, заново они базу не трогают.
+    setOsStats((prev) => Object.fromEntries(Object.entries(prev).filter(([, s]) => s !== "error")));
+    setStatsAttempt((n) => n + 1);
+  };
   const osDeskKey = osDesks.map((d) => d.id).join(",");
   useEffect(() => {
     if (!activeWorkspaceId || view !== "os") return;
@@ -134,7 +142,7 @@ export default function AbsPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeWorkspaceId, osDeskKey, view, range]);
+  }, [activeWorkspaceId, osDeskKey, view, range, statsAttempt]);
 
   const osRows = useMemo(
     () =>
@@ -159,6 +167,10 @@ export default function AbsPage() {
         })
       ),
     [members, pages, loads, monthKey, currentTabOf, statusOptions, kinds, osPay, osStats]
+  );
+  const upsellFailed = useMemo(
+    () => new Set(osRows.filter((r) => osStats[r.member.uid] === "error").map((r) => r.member.uid)),
+    [osRows, osStats]
   );
 
   const monthName = periodLabel(monthKey, periods);
@@ -284,6 +296,20 @@ export default function AbsPage() {
         </p>
       )}
 
+      {view === "os" && upsellFailed.size > 0 && (
+        <Alert
+          tone="warning"
+          title="Апсейлы части ОС не прочитались — доплаты занижены"
+          action={
+            <Button size="sm" variant="outline" onClick={retryUpsell}>
+              Повторить
+            </Button>
+          }
+        >
+          У этих ОС ниже — «не прочиталось», в общих цифрах их апсейлов нет.
+        </Alert>
+      )}
+
       {view === "sheet" ? (
         amountsHidden ? (
           <EmptyState bordered icon={<FileSpreadsheet />} title="Суммы скрыты" description="Owner скрыл суммы — таблица фин. отчёта видна только руководству." />
@@ -299,7 +325,7 @@ export default function AbsPage() {
       ) : view === "tech" ? (
         <TechSection ranked={techRanked} bonuses={bonuses} myUid={uid} noun={noun} weekly={weeklyResults} />
       ) : (
-        <OsSection rows={osRows} settings={osPay} myUid={uid} noun={noun} weekly={weeklyResults} loadingUpsell={osDesks.some((d) => d.responsibleUserId && !osStats[d.responsibleUserId])} />
+        <OsSection rows={osRows} settings={osPay} myUid={uid} noun={noun} weekly={weeklyResults} loadingUpsell={osDesks.some((d) => d.responsibleUserId && !osStats[d.responsibleUserId])} upsellFailed={upsellFailed} />
       )}
 
       {isOwner && activeWorkspaceId && (
@@ -431,6 +457,7 @@ function OsSection({
   myUid,
   noun,
   loadingUpsell,
+  upsellFailed,
   weekly,
 }: {
   rows: OsAbsRow[];
@@ -438,6 +465,8 @@ function OsSection({
   myUid: string;
   noun: string;
   loadingUpsell: boolean;
+  /** ОС, чей стол не прочитался: апсейл неизвестен, а не ноль. */
+  upsellFailed: ReadonlySet<string>;
   weekly: WeeklyResults | null;
 }) {
   if (rows.length === 0) {
@@ -487,7 +516,7 @@ function OsSection({
         </Panel>
         <Panel eyebrow="Топ" title="По апсейлам">
           {byUpsell.length === 0 ? (
-            <p className="py-4 text-center text-sm text-muted-foreground">{loadingUpsell ? "Считаю апсейлы…" : `Апсейлов за ${noun} пока нет.`}</p>
+            <p className="py-4 text-center text-sm text-muted-foreground">{loadingUpsell ? "Считаю апсейлы…" : upsellFailed.size > 0 ? "Апсейлы не прочитались." : `Апсейлов за ${noun} пока нет.`}</p>
           ) : (
             <ol className="flex flex-col gap-2">
               {byUpsell.map((r) => (
@@ -515,6 +544,7 @@ function OsSection({
           {rows.map((r) => {
             const me = r.member.uid === myUid;
             const s = r.summary;
+            const failed = upsellFailed.has(r.member.uid);
             return (
               <li key={r.member.uid} className={cn("flex flex-col gap-2 rounded-xl border border-border/60 px-3 py-2.5", me && "border-primary/40 bg-primary/[0.06]")}>
                 <div className="flex min-w-0 flex-wrap items-center gap-2.5">
@@ -551,10 +581,16 @@ function OsSection({
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border/50 pt-2 text-xs">
                   <span className="text-muted-foreground">
                     Апсейл{" "}
-                    <span className="font-medium text-foreground tabular-nums" title={r.upsellGross !== null ? `вписано ${formatCurrency(r.upsellGross)}` : undefined}>
-                      {r.upsellNet === null ? (loadingUpsell ? "…" : "—") : formatCurrency(r.upsellNet)}
-                    </span>{" "}
-                    → {settings.upsellPct}% = <span className="font-medium text-foreground tabular-nums">{formatCurrency(r.upsellPay)}</span>
+                    {failed ? (
+                      <span className="font-medium text-destructive">не прочиталось</span>
+                    ) : (
+                      <>
+                        <span className="font-medium text-foreground tabular-nums" title={r.upsellGross !== null ? `вписано ${formatCurrency(r.upsellGross)}` : undefined}>
+                          {r.upsellNet === null ? (loadingUpsell ? "…" : "—") : formatCurrency(r.upsellNet)}
+                        </span>{" "}
+                        → {settings.upsellPct}% = <span className="font-medium text-foreground tabular-nums">{formatCurrency(r.upsellPay)}</span>
+                      </>
+                    )}
                   </span>
                   {r.tier ? (
                     <span className="text-muted-foreground">
@@ -569,6 +605,7 @@ function OsSection({
                   <span className="ml-auto inline-flex items-center gap-1.5 font-medium">
                     <Gift className="h-3.5 w-3.5 text-success" />
                     доплаты <span className="tabular-nums text-success">{formatCurrency(r.totalPay)}</span>
+                    {failed ? <span className="font-normal text-destructive">без апсейла</span> : null}
                   </span>
                 </div>
               </li>

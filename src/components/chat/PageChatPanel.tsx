@@ -64,7 +64,14 @@ export function PageChatPanel({ open, onOpenChange, workspaceId, pageId, pageNam
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="flex h-full w-full max-w-md flex-col p-0">
+      <SheetContent
+        side="right"
+        className="flex h-full w-full max-w-md flex-col p-0"
+        onEscapeKeyDown={(e) => {
+          // Правят сообщение — первый Esc отменяет правку, а не закрывает панель.
+          if (e.target instanceof Element && e.target.closest("[data-chat-edit]")) e.preventDefault();
+        }}
+      >
         <SheetHeader className="border-b border-border p-4">
           <SheetTitle>Чат страницы «{pageName}»</SheetTitle>
         </SheetHeader>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -52,13 +52,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import { toast } from "@/components/ui/sonner";
 import { StatusBadge } from "@/components/table/StatusBadge";
 import { ManageOptionsDialog } from "@/components/table/ManageOptionsDialog";
 import { profileSchema, type ProfileFormValues } from "@/utils/validation";
 import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useUrlState } from "@/hooks/useUrlState";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { updateUserProfile } from "@/firebase/auth";
 import { PasswordCard } from "@/components/settings/PasswordCard";
@@ -77,6 +78,7 @@ import { downloadWorkspaceBackup } from "@/services/backupService";
 import { fetchMyOwnerAccessRequest, requestOwnerAccess } from "@/services/ownerAccessService";
 import { useOwnerAccessRequests } from "@/hooks/useOwnerAccessRequests";
 import { OwnerAccessPanel } from "@/components/settings/OwnerAccessPanel";
+import { firestoreErrorText } from "@/utils/dbError";
 import { getAuthErrorMessage } from "@/utils/firebaseErrors";
 import { PageHeader } from "@/components/common/PageHeader";
 import { DEFAULT_STATUS_OPTIONS, splitOptionsByActivity } from "@/utils/columnOptions";
@@ -188,13 +190,10 @@ const SETTINGS_NAV = [
 const STUDIO_HIDDEN_TABS: ReadonlySet<string> = new Set(["cashbox", "clientcard"]);
 
 export default function SettingsPage() {
-  // «/settings?tab=cashbox» — прямая ссылка на вкладку (кнопка «Настроить» на «ABS»).
-  const [settingsParams] = useSearchParams();
-  const tabParam = settingsParams.get("tab") ?? "features";
-  // Вкладка управляемая: переход на «/settings?tab=…», когда настройки уже
-  // открыты (кнопка «Выбрать роль…» в колокольчике), тоже её переключает.
-  const [settingsTab, setSettingsTab] = useState(tabParam);
-  useEffect(() => setSettingsTab(tabParam), [tabParam]);
+  // Вкладка живёт в адресе («/settings?tab=cashbox»): F5 её не теряет, а ссылка
+  // («Профиль и пароль», «Выбрать роль…» в колокольчике) открывает её всегда —
+  // и когда настройки уже открыты на другой вкладке.
+  const [settingsTab, setSettingsTab] = useUrlState<string>("tab", "features");
   const { profile } = useAuth();
   const permissions = usePermissions();
   const peopleState = usePeople();
@@ -205,7 +204,36 @@ export default function SettingsPage() {
   const studio = useStudioMode();
   const studioHidesTab = (value: string) =>
     studio && (STUDIO_HIDDEN_TABS.has(value) || (value === "members" && !permissions.canManageUsers));
-  const shownTab = studioHidesTab(settingsTab) ? "features" : settingsTab;
+  const visibleNav = SETTINGS_NAV.filter(
+    (item) =>
+      (!("owner" in item) || permissions.canManageWorkspace) &&
+      (item.value !== "backup" || permissions.canExportWorkspace) &&
+      // Хранилище строк переключает только Owner по настоящей роли.
+      (item.value !== "rows" || permissions.actsAsOwner) &&
+      // Способы оплаты и премии — только Owner по настоящей роли.
+      (item.value !== "cashbox" || permissions.actsAsOwner) &&
+      // Шансы «Рандома» — только Owner.
+      (item.value !== "random" || permissions.actsAsOwner) &&
+      // Тайные запреты «Фортуны» — только Owner.
+      (item.value !== "blocks" || permissions.actsAsOwner) &&
+      // Варианты визитки клиента — тоже только Owner.
+      (item.value !== "clientcard" || permissions.actsAsOwner) &&
+      // Звук заказа у всех — тоже только Owner.
+      (item.value !== "sound" || permissions.actsAsOwner) &&
+      // Периоды столов (целый месяц / половины) — только Owner.
+      (item.value !== "periods" || permissions.actsAsOwner) &&
+      // Регион и подписка компании — только Owner.
+      (item.value !== "company" || permissions.actsAsOwner) &&
+      // «Конструктор сайта» — только Owner.
+      (item.value !== "site" || permissions.actsAsOwner) &&
+      // «NOVA Studio»: без кассы и визитки Nova; «Роли и доступ» — только
+      // тому, кто ведёт людей.
+      !studioHidesTab(item.value)
+  );
+  // Закрытая роли или незнакомая вкладка в адресе — «Возможности», а не пустой
+  // экран. Пока права не известны, адресу верим: иначе после F5 мелькала бы чужая.
+  const tabOpen = permissions.isResolved ? visibleNav.some((item) => item.value === settingsTab) : !studioHidesTab(settingsTab);
+  const shownTab = tabOpen ? settingsTab : "features";
   const { activeWorkspace, members } = useWorkspace();
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [workspaceName, setWorkspaceName] = useState(activeWorkspace?.name ?? "");
@@ -295,6 +323,15 @@ export default function SettingsPage() {
     activeWorkspace?.id ?? null,
     isCreator
   );
+  // Список заявок читается разово (без onSnapshot), поэтому обновляем его на
+  // каждом входе на вкладку — и по клику, и по ссылке из колокольчика: иначе
+  // заявка, поданная при открытой странице, появилась бы только после F5.
+  const lastTabRef = useRef(shownTab);
+  useEffect(() => {
+    if (lastTabRef.current === shownTab) return;
+    lastTabRef.current = shownTab;
+    if (shownTab === "access-key") void reloadOwnerRequests();
+  }, [shownTab, reloadOwnerRequests]);
 
   async function handleSubmitAccessKey() {
     if (!activeWorkspace || !profile) return;
@@ -383,13 +420,30 @@ export default function SettingsPage() {
   async function handleRenameCustomField(fieldId: string, currentName: string) {
     const name = (await promptDialog({ title: "Переименовать поле", label: "Название", defaultValue: currentName, maxLength: 40 }))?.trim();
     if (!name || !activeWorkspace) return;
-    await renameCustomField(activeWorkspace.id, customFields, fieldId, name);
+    try {
+      await renameCustomField(activeWorkspace.id, customFields, fieldId, name);
+    } catch (error) {
+      toast.error(firestoreErrorText(error, "Не удалось переименовать поле"));
+    }
   }
 
   async function handleDeleteCustomField(fieldId: string, name: string) {
     if (!activeWorkspace) return;
     if (!(await confirmDialog({ title: `Удалить поле «${name}»?`, description: "Столбцы, которые его используют, останутся без вариантов.", destructive: true }))) return;
-    await deleteCustomField(activeWorkspace.id, customFields, fieldId);
+    try {
+      await deleteCustomField(activeWorkspace.id, customFields, fieldId);
+    } catch (error) {
+      toast.error(firestoreErrorText(error, "Не удалось удалить поле"));
+    }
+  }
+
+  async function handleAccentColor(value: string) {
+    if (!activeWorkspace) return;
+    try {
+      await updateAccentColor(activeWorkspace.id, value);
+    } catch (error) {
+      toast.error(firestoreErrorText(error, "Не удалось сменить цвет"));
+    }
   }
 
   return (
@@ -402,43 +456,12 @@ export default function SettingsPage() {
 
       <Tabs
         value={shownTab}
-        // Список заявок читается разово (без onSnapshot), поэтому обновляем его
-        // на каждом входе на вкладку — иначе заявка, поданная при открытой
-        // странице, появилась бы только после перезагрузки.
-        onValueChange={(value) => {
-          setSettingsTab(value);
-          if (value === "access-key") void reloadOwnerRequests();
-        }}
+        onValueChange={setSettingsTab}
         orientation="vertical"
         className="flex flex-col gap-4 lg:flex-row lg:items-start lg:gap-6"
       >
         <TabsList className="flex h-auto w-full shrink-0 flex-row gap-1 overflow-x-auto rounded-md bg-transparent p-0 lg:w-52 lg:flex-col lg:overflow-visible">
-          {SETTINGS_NAV.filter(
-            (item) =>
-              (!("owner" in item) || permissions.canManageWorkspace) &&
-              (item.value !== "backup" || permissions.canExportWorkspace) &&
-              // Хранилище строк переключает только Owner по настоящей роли.
-              (item.value !== "rows" || permissions.actsAsOwner) &&
-              // Способы оплаты и премии — только Owner по настоящей роли.
-              (item.value !== "cashbox" || permissions.actsAsOwner) &&
-              // Шансы «Рандома» — только Owner.
-              (item.value !== "random" || permissions.actsAsOwner) &&
-              // Тайные запреты «Фортуны» — только Owner.
-              (item.value !== "blocks" || permissions.actsAsOwner) &&
-              // Варианты визитки клиента — тоже только Owner.
-              (item.value !== "clientcard" || permissions.actsAsOwner) &&
-              // Звук заказа у всех — тоже только Owner.
-              (item.value !== "sound" || permissions.actsAsOwner) &&
-              // Периоды столов (целый месяц / половины) — только Owner.
-              (item.value !== "periods" || permissions.actsAsOwner) &&
-              // Регион и подписка компании — только Owner.
-              (item.value !== "company" || permissions.actsAsOwner) &&
-              // «Конструктор сайта» — только Owner.
-              (item.value !== "site" || permissions.actsAsOwner) &&
-              // «NOVA Studio»: без кассы и визитки Nova; «Роли и доступ» — только
-              // тому, кто ведёт людей.
-              !studioHidesTab(item.value)
-          ).map((item) => (
+          {visibleNav.map((item) => (
             <TabsTrigger
               key={item.value}
               value={item.value}
@@ -792,7 +815,7 @@ export default function SettingsPage() {
                       key={preset.value}
                       type="button"
                       title={preset.label}
-                      onClick={() => activeWorkspace && updateAccentColor(activeWorkspace.id, preset.value)}
+                      onClick={() => void handleAccentColor(preset.value)}
                       className={cn(
                         "flex h-10 w-10 items-center justify-center rounded-full ring-offset-2 ring-offset-background transition-all hover:scale-105",
                         isActive && "ring-2 ring-foreground"
@@ -836,7 +859,7 @@ export default function SettingsPage() {
 
         {permissions.actsAsOwner && (
           <TabsContent value="random" className="mt-0 flex flex-col gap-4">
-            <RandomSettingsPanel />
+            <RandomSettingsPanel key={activeWorkspace?.id} />
           </TabsContent>
         )}
 
@@ -848,7 +871,8 @@ export default function SettingsPage() {
 
         {permissions.actsAsOwner && (
           <TabsContent value="site" className="mt-0 flex flex-col gap-4">
-            <SiteBuilderPanel />
+            {/* key: черновик — свой у каждой компании, при смене workspace панель начинается заново. */}
+            <SiteBuilderPanel key={activeWorkspace?.id} />
           </TabsContent>
         )}
 

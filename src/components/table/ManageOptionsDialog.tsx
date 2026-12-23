@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Archive, ArchiveRestore, GripVertical, Loader2, Plus, X } from "lucide-react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
+  CloseOnBack,
   Dialog,
   DialogDescription,
   DialogFooter,
@@ -9,6 +10,7 @@ import {
   DialogOverlay,
   DialogPortal,
   DialogTitle,
+  keepOpenUnderPopup,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -188,7 +190,9 @@ export function ManageOptionsDialog({
         />
         <DialogPrimitive.Content
           onPointerDownOutside={(e) => {
-            if (e.target === e.currentTarget) close();
+            // Касание карточки заказа или тоста поверх окна его не закрывает.
+            keepOpenUnderPopup(e);
+            if (!e.defaultPrevented && e.target === e.currentTarget) close();
           }}
           onEscapeKeyDown={() => close()}
           onCloseAutoFocus={(e) => e.preventDefault()}
@@ -196,6 +200,7 @@ export function ManageOptionsDialog({
             "glass-float animate-glass-pop fixed left-[50%] top-[50%] z-[310] grid w-[calc(100%-2rem)] max-w-lg max-h-[85vh] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto rounded-md p-6 hud-frame"
           )}
         >
+          <CloseOnBack />
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription>{description}</DialogDescription>

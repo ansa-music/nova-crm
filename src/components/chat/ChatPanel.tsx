@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, MoreHorizontal, Pencil, Reply, Search, Smile, Trash2, X } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -47,7 +47,16 @@ interface ChatPanelProps {
 function buildMentionPattern(mentionableUsers: MentionableUser[]): RegExp | null {
   if (mentionableUsers.length === 0) return null;
   const names = mentionableUsers.map((u) => u.name).sort((a, b) => b.length - a.length);
-  return new RegExp(`@(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "g");
+  // Конец имени — «дальше не буква и не цифра» по Unicode: `\b` знает только
+  // латиницу, и кириллический «@Аян» не находился никогда.
+  return new RegExp(`@(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\p{N}_])`, "gu");
+}
+
+/** Недописанное «@слово» прямо перед курсором — буквы любого алфавита. */
+const MENTION_AT_CARET = /@([\p{L}\p{N}_]*)$/u;
+
+function mentionQueryAt(text: string, caret: number): string | null {
+  return text.slice(0, caret).match(MENTION_AT_CARET)?.[1] ?? null;
 }
 
 /** Renders message text with "@Name" occurrences (matching a known mentionable user) highlighted. */
@@ -99,6 +108,8 @@ export function ChatPanel({
   // Автор — по нику участника сейчас, а не строкой, записанной в сообщение.
   const nameOf = usePersonName();
   const [draft, setDraft] = useState("");
+  /** Где курсор в черновике: у самого поля его во время рендера не спросить — там ещё прошлое место. */
+  const [caret, setCaret] = useState(0);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
@@ -114,26 +125,58 @@ export function ChatPanel({
   // already includes it and can't tell "was already at the bottom" from
   // "just scrolled up to read something."
   const isNearBottomRef = useRef(true);
+  const lastMessage = messages[messages.length - 1];
+  const lastId = lastMessage?.id ?? null;
+  /** Последнее сообщение, за которым лента уже спустилась вниз. */
+  const seenLastIdRef = useRef<string | null>(null);
+  /** После «Показать ранние»: сколько от верха окна до низа ленты — столько же и оставляем. null — не нажимали. */
+  const keepFromBottomRef = useRef<number | null>(null);
+  /** Куда ленту вернули мы сами: событие этой прокрутки — не человек. */
+  const restoredTopRef = useRef<number | null>(null);
 
-  useEffect(() => {
+  // До отрисовки, чтобы лента не мигала чужим местом.
+  useLayoutEffect(() => {
+    // Лента на миг пустеет, пока переподписка дочитывает, — это не «новое сообщение».
+    if (lastId === null) return;
+    const el = scrollContainerRef.current;
+    const isFirst = seenLastIdRef.current === null;
+    const isNew = seenLastIdRef.current !== lastId;
+    seenLastIdRef.current = lastId;
     // A new message while the user has scrolled up to read older ones
     // must NOT yank them back down to the bottom — only auto-follow when
     // they were already there, or it's their own outgoing message (they'd
     // want to see that land regardless of where they'd scrolled to).
-    const last = messages[messages.length - 1];
-    if (!isNearBottomRef.current && last?.authorUid !== currentUid) return;
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const follow = isNew
+      ? isNearBottomRef.current || lastMessage?.authorUid === currentUid
+      : keepFromBottomRef.current === null && isNearBottomRef.current;
+    if (follow) {
+      keepFromBottomRef.current = null;
+      // Первое открытие — сразу внизу: плавную прокрутку сбивали бы дочитанные сверху ранние.
+      bottomRef.current?.scrollIntoView({ behavior: isFirst ? "auto" : "smooth" });
+      return;
+    }
+    if (!el || keepFromBottomRef.current === null) return;
+    if (isNew) {
+      // Новое легло ниже — место в ленте то же, до низа стало дальше.
+      keepFromBottomRef.current = el.scrollHeight - el.scrollTop;
+      return;
+    }
+    // Сверху легли ранние (иногда двумя порциями) — читаемое остаётся под глазами.
+    el.scrollTop = el.scrollHeight - keepFromBottomRef.current;
+    restoredTopRef.current = el.scrollTop;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages.length]);
+  }, [messages.length, lastId]);
+
+  function showEarlier() {
+    const el = scrollContainerRef.current;
+    if (el) keepFromBottomRef.current = el.scrollHeight - el.scrollTop;
+    restoredTopRef.current = null;
+    onLoadEarlier?.();
+  }
 
   // Mention autocomplete: look at the text right before the cursor for an
   // unclosed "@word" and, if found, offer matching mentionable users.
-  const mentionQuery = useMemo(() => {
-    const caret = textareaRef.current?.selectionStart ?? draft.length;
-    const upToCaret = draft.slice(0, caret);
-    const match = upToCaret.match(/@(\w*)$/);
-    return match ? match[1] : null;
-  }, [draft]);
+  const mentionQuery = useMemo(() => mentionQueryAt(draft, caret), [draft, caret]);
 
   const mentionMatches = useMemo(() => {
     if (mentionQuery === null) return [];
@@ -141,12 +184,22 @@ export function ChatPanel({
     return mentionableUsers.filter((u) => u.name.toLowerCase().startsWith(q)).slice(0, 6);
   }, [mentionQuery, mentionableUsers]);
 
+  /** Кого подставит Enter: первого в списке. Имя уже набрано целиком — никого, Enter отправит. */
+  function mentionForEnter(query: string | null): MentionableUser | null {
+    if (query === null || mentionableUsers.some((u) => u.name === query)) return null;
+    return mentionMatches[0] ?? null;
+  }
+
   function insertMention(user: MentionableUser) {
     const caret = textareaRef.current?.selectionStart ?? draft.length;
     const upToCaret = draft.slice(0, caret);
-    const replaced = upToCaret.replace(/@(\w*)$/, `@${user.name} `);
+    const replaced = upToCaret.replace(MENTION_AT_CARET, () => `@${user.name} `);
     setDraft(replaced + draft.slice(caret));
-    requestAnimationFrame(() => textareaRef.current?.focus());
+    setCaret(replaced.length);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(replaced.length, replaced.length);
+    });
   }
 
   async function handleSend() {
@@ -158,6 +211,9 @@ export function ChatPanel({
     try {
       await onSend(text, wasReplying, extractMentionedUids(text, mentionableUsers));
     } catch (error) {
+      // Не ушло — возвращаем написанное; уже начатое новое не затираем.
+      setDraft((d) => (d.trim() ? d : text));
+      setReplyTo((r) => r ?? wasReplying);
       toast.error(error instanceof Error ? error.message : "Не удалось отправить сообщение");
     }
   }
@@ -220,13 +276,16 @@ export function ChatPanel({
         onScroll={(e) => {
           const el = e.currentTarget;
           isNearBottomRef.current = el.scrollHeight - (el.scrollTop + el.clientHeight) < 120;
+          if (keepFromBottomRef.current !== null && el.scrollTop !== restoredTopRef.current) {
+            keepFromBottomRef.current = el.scrollHeight - el.scrollTop;
+          }
         }}
       >
         {hasEarlier && onLoadEarlier && !search.trim() && (
           <div className="mb-3 flex justify-center">
             <button
               type="button"
-              onClick={onLoadEarlier}
+              onClick={showEarlier}
               className="min-h-11 rounded-full border border-border px-3 text-[12px] text-muted-foreground transition-colors hover:text-foreground sm:min-h-0 sm:py-1"
             >
               Показать ранние сообщения
@@ -287,12 +346,16 @@ export function ChatPanel({
                         onChange={(e) => setEditValue(e.target.value)}
                         rows={2}
                         autoFocus
+                        data-chat-edit
                         onKeyDown={(e) => {
                           if (e.key === "Enter" && !e.shiftKey) {
                             e.preventDefault();
                             handleSaveEdit(m.id);
                           }
-                          if (e.key === "Escape") setEditingId(null);
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            setEditingId(null);
+                          }
                         }}
                       />
                       <div className="flex gap-1.5">
@@ -411,7 +474,11 @@ export function ChatPanel({
               <button
                 key={u.uid}
                 onClick={() => insertMention(u)}
-                className="flex w-full items-center rounded px-2 py-1.5 text-left text-sm hover:bg-accent"
+                className={cn(
+                  "flex w-full items-center rounded px-2 py-1.5 text-left text-sm hover:bg-accent",
+                  // Отмечен тот, кого подставит Enter.
+                  mentionForEnter(mentionQuery)?.uid === u.uid && "bg-accent"
+                )}
               >
                 @{u.name}
               </button>
@@ -450,14 +517,19 @@ export function ChatPanel({
           <Textarea
             ref={textareaRef}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setCaret(e.target.selectionStart);
+            }}
             placeholder={mentionableUsers.length > 0 ? "Написать сообщение... (@ для упоминания)" : "Написать сообщение..."}
             rows={1}
             className="max-h-32 min-h-9 flex-1 resize-none"
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && mentionMatches.length === 0) {
+              if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                handleSend();
+                const pick = mentionForEnter(mentionQueryAt(draft, e.currentTarget.selectionStart));
+                if (pick) insertMention(pick);
+                else handleSend();
               }
             }}
           />

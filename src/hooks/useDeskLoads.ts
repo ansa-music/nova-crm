@@ -231,11 +231,14 @@ export function useOrderRatings(
   return { ratings, failed, backend };
 }
 
+export type DeskLoadHistoryStatus = "loading" | "ready" | "failed";
+
 /**
- * Archived months from `fromMonthKey` on — разовое чтение при открытии (архив
- * меняется раз в месяц). Empty (not null) on a denied read — the chart just hides.
+ * Архив периодов с `fromMonthKey` — разовое чтение при открытии (меняется раз
+ * в месяц) — и чем оно кончилось: «Отчётам» нельзя сказать «за период архива
+ * нет», пока ответа ещё нет или чтение не удалось.
  */
-export function useDeskLoadHistory(workspaceId: string | null, fromMonthKey: string, enabled: boolean) {
+export function useDeskLoadHistoryState(workspaceId: string | null, fromMonthKey: string, enabled: boolean) {
   const backend = useDeskLoadsBackend(workspaceId);
   const { activeWorkspace } = useWorkspace();
   // Счётчики в Firestore, а строки — в Supabase: это откат (или «SQL не
@@ -244,12 +247,31 @@ export function useDeskLoadHistory(workspaceId: string | null, fromMonthKey: str
   const withSupabase =
     backend === "firestore" && activeWorkspace?.id === workspaceId && activeWorkspace?.rowsBackend === "supabase";
   const [history, setHistory] = useState<DeskLoadArchive[]>([]);
+  const [status, setStatus] = useState<DeskLoadHistoryStatus>("loading");
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   useEffect(() => {
     setHistory([]);
+    setStatus("loading");
     if (!workspaceId || !enabled || !backend) return;
-    return subscribeDeskLoadHistory(workspaceId, fromMonthKey, setHistory, () => setHistory([]), backend, { withSupabase });
-  }, [workspaceId, fromMonthKey, enabled, backend, withSupabase]);
-  return history;
+    return subscribeDeskLoadHistory(
+      workspaceId,
+      fromMonthKey,
+      (docs) => {
+        setHistory(docs);
+        setStatus("ready");
+      },
+      () => setStatus("failed"),
+      backend,
+      { withSupabase }
+    );
+  }, [workspaceId, fromMonthKey, enabled, backend, withSupabase, attempt]);
+  return { history, status, retry };
+}
+
+/** Только сам архив — графикам. Empty (not null) on a denied read — the chart just hides. */
+export function useDeskLoadHistory(workspaceId: string | null, fromMonthKey: string, enabled: boolean) {
+  return useDeskLoadHistoryState(workspaceId, fromMonthKey, enabled).history;
 }
 
 // Each desk's month tab at most this often per page load, shared by every

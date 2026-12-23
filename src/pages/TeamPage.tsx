@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { ArrowUpRight, Contact, Lock, Search, Users } from "lucide-react";
-import { deskHref, deskNavState } from "@/utils/deskLinks";
+import { deskFromLocation, deskHref, deskNavState } from "@/utils/deskLinks";
 import { AccessDenied } from "@/components/common/AccessDenied";
 import { EmptyState } from "@/components/common/EmptyState";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
@@ -102,6 +102,7 @@ function LegacyTeamPage() {
   }, [allPages, permissions]);
   // Раздел — в адресе (`?g=os`): F5 и ссылка коллеге открывают тот же.
   const [group, setGroup] = useUrlState<TeamGroup>("g", "tech", { values: TEAM_GROUPS });
+  const location = useLocation();
   const [query, setQuery] = useState("");
   const [nickDialog, setNickDialog] = useState<{ member: WorkspaceMember; kind: NickKind } | null>(null);
   const beta = useUiBeta();
@@ -275,7 +276,7 @@ function LegacyTeamPage() {
                     {deskOfUid.get(m.uid) && (
                       <Link
                         to={deskHref(deskOfUid.get(m.uid)!.id)}
-                        state={deskNavState({ to: `/team?g=${group}`, label: "Команда" })}
+                        state={deskNavState(deskFromLocation(location))}
                         data-team-desk-link
                         title={`Открыть стол «${deskOfUid.get(m.uid)!.name}»`}
                         className="inline-flex h-8 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 text-[12px] font-medium text-primary hover:bg-primary/20 [@media(pointer:coarse)]:h-10"

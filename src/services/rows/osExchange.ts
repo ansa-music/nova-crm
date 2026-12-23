@@ -1,4 +1,4 @@
-import { createOrder, markOrderTaken } from "@/services/orderService";
+import { announceRecoveredOrder, createOrder, findLiveOrderOfDeskRow, markOrderTaken } from "@/services/orderService";
 import { fetchOrderAnywhere } from "@/services/orderStore";
 import { fetchRows, markRowOrder } from "@/services/pageService";
 import { fetchSubPageRows } from "@/services/subPageService";
@@ -100,16 +100,37 @@ export async function sendOsRowToExchange(input: SendToExchangeInput): Promise<W
     technicianUids: input.technicianUids.filter((uid) => uid !== input.me.uid),
     osSource: { pageId: input.pageId, tabId: input.tabId, rowId: row.id },
   });
+  await finishRowOnExchange(input, order.id);
+  return order;
+}
+
+type RowOnExchange = Pick<SendToExchangeInput, "workspaceId" | "pageId" | "tabId" | "row" | "keys" | "statusOptions">;
+
+/** Заказ на «Заказах» — довести до этого и саму строку стола ОС. */
+async function finishRowOnExchange({ workspaceId, pageId, tabId, row, keys, statusOptions }: RowOnExchange, orderId: string) {
   // Строка знает свой заказ на бирже: если ОС потом отдаст его сам, проход
   // закроет заказ на «Заказах», а не оставит технарей откликаться впустую.
-  await markRowOrder(input.workspaceId, input.pageId, input.tabId, row.id, order.id);
+  await markRowOrder(workspaceId, pageId, tabId, row.id, orderId);
   // «Утверждение» с заказа снимается: он уже в работе, просто ещё без технаря.
-  if (isApprovalStatusValue(cell(row, k.status), input.statusOptions)) {
-    const inProgress = findInProgressStatusOption([...input.statusOptions])?.value;
-    if (inProgress) {
-      await sbPatchRow(input.workspaceId, input.pageId, input.tabId, row.id, { cells: { [k.status]: inProgress } });
-    }
-  }
+  const statusKey = (keys ?? OS_DESK_KEYS).status;
+  if (!isApprovalStatusValue(cell(row, statusKey), statusOptions)) return;
+  const inProgress = findInProgressStatusOption([...statusOptions])?.value;
+  if (inProgress) await sbPatchRow(workspaceId, pageId, tabId, row.id, { cells: { [statusKey]: inProgress } });
+}
+
+/**
+ * Выставление со стола ОС оборвалось на полпути: заказ мог лечь на «Заказы», а
+ * метка и статус строки — нет. Лёг — доводим строку и отдаём заказ (это успех,
+ * а не повод выдавать ещё раз); null — на «Заказах» его нет или проверить не вышло.
+ */
+export async function settleDeskRowOrder(input: RowOnExchange): Promise<WorkOrder | null> {
+  const order = await findLiveOrderOfDeskRow(input.workspaceId, input.row.id).catch(() => null);
+  // В освободившийся слот могли вписать другой заказ — чужой своим не считаем.
+  if (!order || order.client.trim() !== cell(input.row, (input.keys ?? OS_DESK_KEYS).client)) return null;
+  await finishRowOnExchange(input, order.id).catch((error) =>
+    console.warn("[orders] заказ на бирже, а метка или статус строки стола ОС не легли:", error)
+  );
+  await announceRecoveredOrder(order);
   return order;
 }
 

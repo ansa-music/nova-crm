@@ -616,7 +616,9 @@ function AddInternForm({ ws, onDone }: { ws: string; onDone: (intern: Intern | n
         void submit();
       }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onDone(null);
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        onDone(null);
       }}
     >
       <Input

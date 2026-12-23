@@ -17,7 +17,12 @@ import { auth, db } from "@/firebase/firebase";
 import { getDocsResumable, paths, subscribeWithSource, withErrorReporting } from "@/firebase/firestore";
 import { generateDeskId, generateId } from "@/utils/id";
 import { hasRowExtras } from "@/utils/rowExtras";
-import { RESERVED_CELL_KEY_ERROR, copyableCells, isReservedCellKey } from "@/utils/reservedCellKeys";
+import {
+  OS_STATUS_SENT_KEY,
+  RESERVED_CELL_KEY_ERROR,
+  copyableCells,
+  isReservedCellKey,
+} from "@/utils/reservedCellKeys";
 import { deleteHistoryForPage, logChange } from "@/services/historyService";
 import type { PageColumn, PageIconName, PageRow, Role, StatusOption, WorkspacePage,
   OsFieldKeys,
@@ -1535,6 +1540,65 @@ export async function deleteRow(workspaceId: string, pageId: string, rowId: stri
   assertRowsWritable(workspaceId);
   if (usesSupabaseRows(workspaceId)) await sbDeleteRow(workspaceId, pageId, null, rowId);
   else await deleteDoc(paths.row(workspaceId, pageId, rowId));
+}
+
+/**
+ * Строка для отмены удаления — ТА ЖЕ строка: прежний id, дата создания и
+ * заполнения, визитка, файлы, высота, метки заказа. Раньше отмена заводила
+ * новую с одними ячейками: визитка и файлы терялись, а заказ месячной
+ * давности считался сегодняшним.
+ *
+ * Стол ОС (`osDesk`) — с двумя оговорками:
+ * - подсветка не возвращается: там она значит «ОС ещё не трогал»;
+ * - адрес копии у технаря, подпись и последний отправленный статус снимаем:
+ *   пока строки не было, проход мог убрать копию, и по старому адресу он счёл
+ *   бы заказ потерянным. Без адреса он найдёт живую копию по `srcRowId` или
+ *   выдаст заказ снова под тем же id. `osLostFor` оставляем: копию у этого
+ *   технаря убрали нарочно ещё до удаления, и сам заказ к нему не вернётся.
+ *   У строк, взятых со стола технаря (`adopt_…`), копия — его собственная
+ *   строка, её адрес из id не выводится, поэтому остаётся как был.
+ */
+export function rowForRestore(row: PageRow, pageId: string, osDesk: boolean): PageRow {
+  const restored: PageRow = { ...row, pageId, updatedAt: Date.now() };
+  // Где строка лежит, знает хранилище — в документ это не пишется.
+  delete restored.deskPageId;
+  delete restored.tabId;
+  if (!osDesk) return restored;
+  delete restored.highlight;
+  if (row.id.startsWith("adopt_")) return restored;
+  delete restored.mirrorPageId;
+  delete restored.mirrorTabId;
+  delete restored.mirrorRowId;
+  delete restored.syncHash;
+  const cells = { ...row.cells };
+  delete cells[OS_STATUS_SENT_KEY];
+  restored.cells = cells;
+  return restored;
+}
+
+/**
+ * Отказ базы при возврате строки. Заказ, который ведёт ОС, вернуть может
+ * только он сам или Owner (страж вставки) — говорим это словами.
+ */
+export function rowRestoreError(error: unknown, row: PageRow): unknown {
+  const code = error && typeof error === "object" ? (error as { code?: unknown }).code : null;
+  if (row.osUid && code === "permission-denied") {
+    return new Error("Эту строку завёл ОС — вернуть её может он сам или Owner");
+  }
+  return error;
+}
+
+/** Вернуть удалённую строку «Основной» (Ctrl+Z) — см. rowForRestore. */
+export async function restoreRow(workspaceId: string, pageId: string, row: PageRow, osDesk = false) {
+  if (!db) return;
+  const restored = rowForRestore(row, pageId, osDesk);
+  assertRowsWritable(workspaceId);
+  try {
+    if (usesSupabaseRows(workspaceId)) await sbPutRow(workspaceId, pageId, null, restored);
+    else await setDoc(paths.row(workspaceId, pageId, row.id), stripUndefined(restored));
+  } catch (error) {
+    throw rowRestoreError(error, row);
+  }
 }
 
 /**

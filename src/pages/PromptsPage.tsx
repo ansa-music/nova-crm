@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import {
   Check,
@@ -75,6 +75,7 @@ export default function PromptsPage() {
   const [tab, setTab] = useUrlState<Tab>("v", "mine", { values: ["mine", "shared"] });
   const [query, setQuery] = useState("");
   const [form, setForm] = useState<Prompt | "new" | null>(null);
+  const formHandle = useRef<PromptFormHandle | null>(null);
   const [writersOpen, setWritersOpen] = useState(false);
   const sender = useMemo(() => ({ uid, name: myDisplayName(profile, members) }), [uid, profile, members]);
   const byUid = useMemo(() => new Map(members.map((m) => [m.uid, m])), [members]);
@@ -148,6 +149,17 @@ export default function PromptsPage() {
   const mineTotal = data.prompts.filter((p) => p.authorUid === uid).length;
   const sharedTotal = data.prompts.filter((p) => p.kind === "shared").length;
 
+  /** «Изменить»: открытую форму с правками молча не подменяем, чистую закрываем её же «Отменой». */
+  function editPrompt(p: Prompt) {
+    if (form && form !== "new" && form.id === p.id) return;
+    if (formHandle.current?.isBusy()) {
+      toast.info("Сначала сохраните или закройте открытый промт");
+      return;
+    }
+    formHandle.current?.close();
+    setForm(p);
+  }
+
   return (
     <Shell>
       {header}
@@ -190,6 +202,7 @@ export default function PromptsPage() {
           canWriteShared={data.canWriteShared}
           defaultKind={tab === "shared" && data.canWriteShared ? "shared" : "personal"}
           onDone={() => setForm(null)}
+          handleRef={formHandle}
         />
       ) : null}
 
@@ -204,7 +217,7 @@ export default function PromptsPage() {
             isOwner={data.isOwner}
             byUid={byUid}
             beta={beta}
-            onEdit={(p) => setForm(p)}
+            onEdit={editPrompt}
           />
         </>
       ) : (
@@ -223,7 +236,7 @@ export default function PromptsPage() {
             isOwner={data.isOwner}
             byUid={byUid}
             beta={beta}
-            onEdit={(p) => setForm(p)}
+            onEdit={editPrompt}
           />
           {granted.length ? (
             <Group title="Открытые вам">
@@ -633,6 +646,14 @@ function RequestsPanel({
 // Форма — прямо на странице.
 // ---------------------------------------------------------------------
 
+/** Что странице нужно знать об открытой форме, чтобы не подменить её с правками. */
+interface PromptFormHandle {
+  /** Есть несохранённые правки, идёт запись или загрузка фото. */
+  isBusy: () => boolean;
+  /** Закрыть без вопроса, убрав загруженное и не сохранённое фото. */
+  close: () => void;
+}
+
 function PromptForm({
   ws,
   uid,
@@ -640,6 +661,7 @@ function PromptForm({
   canWriteShared,
   defaultKind,
   onDone,
+  handleRef,
 }: {
   ws: string;
   uid: string;
@@ -647,6 +669,7 @@ function PromptForm({
   canWriteShared: boolean;
   defaultKind: PromptKind;
   onDone: (saved: Prompt | null) => void;
+  handleRef: RefObject<PromptFormHandle | null>;
 }) {
   const [kind, setKind] = useState<PromptKind>(prompt?.kind ?? defaultKind);
   const [title, setTitle] = useState(prompt?.title ?? "");
@@ -661,22 +684,55 @@ function PromptForm({
   const titleRef = useRef<HTMLInputElement>(null);
   // Загруженные в этой форме, но не сохранённые фото — стереть при отмене.
   const fresh = useRef<Set<string>>(new Set());
+  const closed = useRef(false);
+  const asking = useRef(false);
+  // С чем форму открыли: сравниваем с этим, а не с живым промтом из списка.
+  const [initial] = useState({ title, purpose, body, photoPath: photo?.path ?? null });
+  const dirty =
+    title !== initial.title || purpose !== initial.purpose || body !== initial.body || (photo?.path ?? null) !== initial.photoPath;
 
   useEffect(() => {
     titleRef.current?.focus();
     titleRef.current?.scrollIntoView({ block: "nearest" });
   }, []);
 
-  const cancel = () => {
+  const close = () => {
+    closed.current = true;
     for (const path of fresh.current) discardPromptPhoto(path);
+    fresh.current.clear();
     onDone(null);
   };
+
+  /** Esc и «Отмена»: чистая форма закрывается сразу, с правками — после вопроса. */
+  const cancel = async () => {
+    if (busy || asking.current) return;
+    if (dirty) {
+      asking.current = true;
+      const ok = await confirmDialog({
+        title: "Закрыть без сохранения?",
+        description: "Всё, что вы изменили в этом промте, пропадёт.",
+        confirmLabel: "Закрыть",
+        cancelLabel: "Вернуться",
+        destructive: true,
+      });
+      asking.current = false;
+      if (!ok) return;
+    }
+    close();
+  };
+
+  useImperativeHandle(handleRef, () => ({ isBusy: () => dirty || busy || uploading, close }));
 
   const pickPhoto = async (file: File | undefined) => {
     if (!file) return;
     setUploading(true);
     try {
       const next = await uploadPromptPhoto(ws, uid, file);
+      // Форму закрыли, пока фото грузилось, — файл никому не нужен.
+      if (closed.current) {
+        discardPromptPhoto(next.path);
+        return;
+      }
       if (photo && fresh.current.has(photo.path)) {
         discardPromptPhoto(photo.path);
         fresh.current.delete(photo.path);
@@ -722,9 +778,10 @@ function PromptForm({
         void save();
       }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && !e.defaultPrevented) {
+          e.preventDefault();
           e.stopPropagation();
-          cancel();
+          void cancel();
         }
       }}
     >
@@ -787,7 +844,7 @@ function PromptForm({
           </Button>
         )}
         <div className="ml-auto flex gap-2">
-          <Button type="button" variant="ghost" size="sm" className="min-h-11 sm:min-h-8" onClick={cancel} disabled={busy}>
+          <Button type="button" variant="ghost" size="sm" className="min-h-11 sm:min-h-8" onClick={() => void cancel()} disabled={busy}>
             Отмена
           </Button>
           <Button type="submit" size="sm" className="min-h-11 sm:min-h-8" disabled={busy || uploading}>

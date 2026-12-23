@@ -6,6 +6,7 @@ import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { toast } from "@/components/ui/sonner";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { saveRandomSettings, useRandomSettings, useServerChances, type DrawPoolEntry } from "@/services/randomService";
+import { confirmDialog } from "@/utils/appDialog";
 import { cn } from "@/utils/cn";
 import { RANDOM_PERSONAL_MAX, chancePercents, personalRandomWeight, randomWeightOf, type WorkspaceMember } from "@/types";
 
@@ -91,6 +92,13 @@ export function RandomOwnerChances({ people }: { people: ChancePerson[] }) {
 
   async function resetManual() {
     if (!activeWorkspaceId || !settingsReady) return;
+    const ok = await confirmDialog({
+      title: `Сбросить ручные шансы · ${manualCount}?`,
+      description: "У всех снова будет обычный шанс ×1. Вернуть прежние числа нельзя — только вписать заново.",
+      confirmLabel: "Сбросить",
+      destructive: true,
+    });
+    if (!ok) return;
     setBusy("reset");
     try {
       await saveRandomSettings(activeWorkspaceId, { ...settings, weights: {} });
@@ -188,6 +196,12 @@ function OwnerRow({
   const [text, setText] = useState(String(weight).replace(".", ","));
   useEffect(() => setText(String(weight).replace(".", ",")), [weight]);
   const commit = () => {
+    // Пустое поле — «передумал», а не ноль: Number("") = 0 молча исключал
+    // человека из «Фортуны». Ноль ставят цифрой или чипом ×0.
+    if (!text.trim()) {
+      setText(String(weight).replace(".", ","));
+      return;
+    }
     const n = Number(text.replace(",", ".").trim());
     if (!Number.isFinite(n) || n < 0) {
       setText(String(weight).replace(".", ","));

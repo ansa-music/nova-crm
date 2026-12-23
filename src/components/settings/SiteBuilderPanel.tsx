@@ -40,6 +40,27 @@ import {
 
 const NOVA: SiteConfig = {};
 
+/**
+ * Несохранённый черновик по компаниям: вкладка настроек размонтируется при
+ * переходе на другую (посмотреть «Поля»), и вся правка терялась молча. Живёт до
+ * «Сохранить», «Отменить» или перезагрузки страницы.
+ */
+const keptDrafts = new Map<string, { base: string; draft: SiteConfig }>();
+/**
+ * Логотипы, загруженные из Конструктора и ещё не сохранённые, — тоже по
+ * компаниям и рядом с черновиком: он ссылается на файл, и стирать файл можно,
+ * только когда его нет ни в черновике, ни в сохранённой настройке.
+ */
+const pendingLogos = new Map<string, Set<string>>();
+
+function dropUnusedLogos(workspaceId: string, inUse: Array<string | null | undefined>) {
+  const pending = pendingLogos.get(workspaceId);
+  if (!pending) return;
+  const unused = [...pending].filter((path) => !inUse.includes(path));
+  for (const path of unused) pending.delete(path);
+  if (unused.length) void Promise.all(unused.map((path) => removeBrandLogo(path))).catch(() => undefined);
+}
+
 /** Пункты меню, которые Owner вправе переименовать, скрыть и переставить. */
 const NAV_CATALOG: Array<{ key: string; section: "main" | "more"; label: () => string }> = [
   { key: "home", section: "main", label: () => "Главная" },
@@ -210,13 +231,25 @@ export function SiteBuilderPanel() {
         : [],
     [studioSaved, customFields]
   );
-  const [draft, setDraft] = useState<SiteConfig>(saved);
+  // Черновик годится, только если с его начала сайт никто не сохранял: сохранение
+  // пишет настройку целиком и вернуло бы всем старое меню и стёртый логотип.
+  const [kept] = useState(() => {
+    const entry = activeWorkspaceId ? keptDrafts.get(activeWorkspaceId) : undefined;
+    return { draft: entry?.base === savedKey ? entry.draft : null, outdated: Boolean(entry && entry.base !== savedKey) };
+  });
+  const [draft, setDraft] = useState<SiteConfig>(() => kept.draft ?? saved);
+  const [restored, setRestored] = useState(() => kept.draft !== null);
+  useEffect(() => {
+    if (!kept.outdated || !activeWorkspaceId || !keptDrafts.delete(activeWorkspaceId)) return;
+    dropUnusedLogos(activeWorkspaceId, [saved.brand?.logoPath]);
+    toast.info("Настройку сайта сохранили в другом месте", { description: "Прежние несохранённые правки убраны — ниже то, что действует сейчас." });
+    // Один раз при открытии вкладки.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [importText, setImportText] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
-  // Логотипы, загруженные в этом сеансе и так и не сохранённые, — убрать при уходе.
-  const uploadedRef = useRef<string[]>([]);
 
   const clean = useMemo(() => sanitizeSiteConfig(draft), [draft]);
   const cleanKey = JSON.stringify(clean);
@@ -234,13 +267,22 @@ export function SiteBuilderPanel() {
   useEffect(() => {
     setSiteDraft(changed ? JSON.parse(cleanKey) : null);
   }, [cleanKey, changed]);
+  // Уход с вкладки: предпросмотр снимаем, а несохранённый черновик оставляем в
+  // памяти вместе с его логотипом; лишние загрузки стираем.
+  const leaveRef = useRef({ draft, changed, savedKey, savedLogo: saved.brand?.logoPath });
+  useEffect(() => {
+    leaveRef.current = { draft, changed, savedKey, savedLogo: saved.brand?.logoPath };
+  });
   useEffect(
     () => () => {
       setSiteDraft(null);
-      const saveds = uploadedRef.current;
-      if (saveds.length) void Promise.all(saveds.map((p) => removeBrandLogo(p))).catch(() => undefined);
+      if (!activeWorkspaceId) return;
+      const last = leaveRef.current;
+      if (last.changed) keptDrafts.set(activeWorkspaceId, { base: last.savedKey, draft: last.draft });
+      else keptDrafts.delete(activeWorkspaceId);
+      dropUnusedLogos(activeWorkspaceId, [last.savedLogo, last.changed ? last.draft.brand?.logoPath : null]);
     },
-    []
+    [activeWorkspaceId]
   );
 
   function patch(update: (prev: SiteConfig) => SiteConfig) {
@@ -254,7 +296,10 @@ export function SiteBuilderPanel() {
       const previousLogo = saved.brand?.logoPath;
       await updateSiteConfig(activeWorkspaceId, clean);
       const nextLogo = clean.brand?.logoPath;
-      uploadedRef.current = uploadedRef.current.filter((p) => p !== nextLogo);
+      // Логотип теперь сохранён — при уходе его не стираем.
+      if (nextLogo) pendingLogos.get(activeWorkspaceId)?.delete(nextLogo);
+      keptDrafts.delete(activeWorkspaceId);
+      setRestored(false);
       if (previousLogo && previousLogo !== nextLogo) void removeBrandLogo(previousLogo).catch(() => undefined);
       toast.success("Сайт сохранён — у всех обновится сам");
     } catch (error) {
@@ -269,7 +314,8 @@ export function SiteBuilderPanel() {
     setUploading(true);
     try {
       const { url, path } = await uploadBrandLogo(activeWorkspaceId, file);
-      uploadedRef.current.push(path);
+      const pending = pendingLogos.get(activeWorkspaceId) ?? new Set<string>();
+      pendingLogos.set(activeWorkspaceId, pending.add(path));
       patch((prev) => ({ ...prev, brand: { ...prev.brand, logoUrl: url, logoPath: path } }));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Не удалось загрузить логотип");
@@ -277,6 +323,15 @@ export function SiteBuilderPanel() {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
     }
+  }
+
+  /** «Отменить» — вернуться к сохранённому; загруженный, но не сохранённый логотип больше не нужен. */
+  function cancelDraft() {
+    setDraft(saved);
+    setRestored(false);
+    if (!activeWorkspaceId) return;
+    keptDrafts.delete(activeWorkspaceId);
+    dropUnusedLogos(activeWorkspaceId, [saved.brand?.logoPath]);
   }
 
   function exportJson() {
@@ -346,10 +401,14 @@ export function SiteBuilderPanel() {
         <div className="min-w-0 flex-1 text-[13px]">
           <div className="font-medium">Конструктор сайта</div>
           <div className="text-muted-foreground">
-            {changed ? "Предпросмотр: изменения видны только вам, пока не сохраните" : "Всё сохранено. Меняйте — сразу увидите на экране"}
+            {changed
+              ? restored
+                ? "Есть несохранённые изменения с прошлого раза — сохраните или отмените"
+                : "Предпросмотр: изменения видны только вам, пока не сохраните"
+              : "Всё сохранено. Меняйте — сразу увидите на экране"}
           </div>
         </div>
-        <Button type="button" variant="outline" size="sm" disabled={!changed || saving} onClick={() => setDraft(saved)}>
+        <Button type="button" variant="outline" size="sm" disabled={!changed || saving} onClick={cancelDraft}>
           Отменить
         </Button>
         <Button type="button" size="sm" disabled={!changed || saving} onClick={save}>

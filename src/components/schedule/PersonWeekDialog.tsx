@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ShiftField } from "@/components/schedule/ShiftField";
 import { QUICK_WEEKS, type ScheduleRow } from "@/components/schedule/scheduleShared";
+import { useDirtyClose } from "@/hooks/useDirtyClose";
 import { cn } from "@/utils/cn";
 import { weekCellText } from "@/utils/weekTemplate";
 import { sameScheduleHours, WEEK_DOW_SHORT, WEEK_DOWS, type ScheduleHours, type WeekCell } from "@/types";
@@ -70,7 +71,15 @@ export function PersonWeekDialog({
   const [days, setDays] = useState<Record<string, DayDraft>>(() =>
     Object.fromEntries(WEEK_DOWS.map((dow) => [String(dow), toDraft(cells[String(dow)])]))
   );
+  const [openedDays] = useState(days);
   const [copyFrom, setCopyFrom] = useState("");
+  const dirty = WEEK_DOWS.some((dow) => {
+    const now = days[String(dow)];
+    const before = openedDays[String(dow)];
+    return now.kind !== before.kind || !sameScheduleHours(now.hours, before.hours);
+  });
+  // Изменённая неделя не пропадает от клика мимо; Esc, крестик и «Отмена» — выход.
+  const { onInteractOutside } = useDirtyClose(dirty, onClose);
 
   const result = useMemo(() => {
     const out: Record<string, WeekCell> = {};
@@ -131,6 +140,7 @@ export function PersonWeekDialog({
           event.preventDefault();
           (event.currentTarget as HTMLElement | null)?.focus();
         }}
+        onInteractOutside={onInteractOutside}
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">

@@ -1,5 +1,6 @@
 import { isLeadRole } from "@/types/role";
 import { createContext, createElement, useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useLocation } from "react-router";
 import {
   CalendarCheck2,
   CalendarDays,
@@ -54,7 +55,7 @@ import { firestoreErrorText } from "@/utils/dbError";
 import { osDispatchLogState, subscribeOsDispatchLogState } from "@/services/osDispatchLogService";
 import { openOrdersState, subscribeOpenOrdersState } from "@/services/openOrdersPulse";
 import { useGrokPoolSignal } from "@/hooks/useGrokPoolSignal";
-import { brandName, term, useSiteConfig } from "@/config/siteTerms";
+import { brandName, deskEditingTitle, term, useSiteConfig } from "@/config/siteTerms";
 import { HOME_TARGETS, isModuleEnabled, moduleOfPath, type SiteConfig } from "@/types/siteConfig";
 import { applySiteNav } from "@/config/siteNav";
 import { dismissThemeHint, setUiTheme, toggleUiTheme, useUiTheme, type UiTheme } from "@/config/uiBeta";
@@ -520,7 +521,7 @@ function buildDefaultSections(inp: NavInputs, g: NavGates, sig: NavSignals, desk
           show: g.showOsDispatchNav,
           badge: g.showOsDispatchNav ? sig.osDispatchUnseen : 0,
         },
-        { key: "desk-editing", to: "/desk-editing", label: `Правка ${term("desk", "many", site).toLowerCase()}`, icon: PenLine, show: g.showDeskEditingNav },
+        { key: "desk-editing", to: "/desk-editing", label: deskEditingTitle(site), icon: PenLine, show: g.showDeskEditingNav },
         { key: "platform", to: "/platform", label: "Платформа", icon: PlatformIcon, show: g.showPlatformNav },
         { key: "people", to: "/people", label: term("people", "one", site), icon: UsersRound },
         ...(!internsMine ? [internsItem] : []),
@@ -863,6 +864,17 @@ export function isHomeActive(pathname: string, home: Pick<NavHome, "to" | "myDes
 export function usePageMeta(pathname: string): PageMeta {
   const pageMeta = useContext(PageMetaContext) ?? missingProvider();
   return useMemo(() => pageMeta(pathname), [pageMeta, pathname]);
+}
+
+/**
+ * Заголовок, который на телефоне уже стоит в верхней шапке (Topbar). Вне
+ * раскладки приложения (нет провайдера) — null: там шапки нет, и страница
+ * подписывает себя сама.
+ */
+export function useTopbarTitle(): string | null {
+  const pageMeta = useContext(PageMetaContext);
+  const { pathname } = useLocation();
+  return pageMeta ? pageMeta(pathname).title : null;
 }
 
 /** Пункт меню аккаунта — общий для выпадашки Sidebar и нижнего листа «Ещё». */

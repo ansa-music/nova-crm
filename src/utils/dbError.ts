@@ -77,6 +77,14 @@ function noteDbError(code: string | null) {
   quotaListeners.forEach((fn) => fn());
 }
 
+/** Так об обрыве связи говорят Chrome, Firefox, Safari и Node. */
+const NETWORK_ERROR = /Failed to fetch|NetworkError when attempting|Load failed|fetch failed|network request failed/i;
+
+/** «Failed to fetch» и родня — по-русски; не про связь — null. */
+export function networkErrorText(message: string): string | null {
+  return NETWORK_ERROR.test(message) ? "Нет связи с базой — проверьте интернет и попробуйте ещё раз." : null;
+}
+
 export function firestoreErrorText(error: unknown, fallback: string): string {
   const code = errorCode(error);
   // Единственное место, через которое отказ базы доходит до человека, — оно
@@ -86,7 +94,7 @@ export function firestoreErrorText(error: unknown, fallback: string): string {
     const text = CODE_TEXT[code];
     return text ? `${text} (${code})` : `${fallback} (${code})`;
   }
-  if (error instanceof Error && error.message) return error.message;
+  if (error instanceof Error && error.message) return networkErrorText(error.message) ?? error.message;
   return fallback;
 }
 

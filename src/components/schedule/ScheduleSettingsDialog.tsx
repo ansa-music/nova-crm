@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/sonner";
 import { ShiftField } from "@/components/schedule/ShiftField";
 import { initialsName, type ScheduleRow } from "@/components/schedule/scheduleShared";
+import { useDirtyClose } from "@/hooks/useDirtyClose";
 import { updateScheduleSettings } from "@/services/workspaceService";
 import { firestoreErrorText } from "@/utils/dbError";
 import { cn } from "@/utils/cn";
@@ -57,6 +58,11 @@ export function ScheduleSettingsDialog({
   const [hidden, setHidden] = useState<Set<string>>(() => new Set(initial.hidden));
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
+  // Сравниваем со снимком на открытии: `settings` меняется и от чужой правки.
+  const draftKey = JSON.stringify([[...editors].sort(), presets.map((p) => [p.name, p.hours]), minTech, minOs, [...hidden].sort()]);
+  const [openedKey] = useState(draftKey);
+  // Изменённое не пропадает от клика мимо; Esc, крестик и «Отмена» — выход.
+  const { onInteractOutside } = useDirtyClose(draftKey !== openedKey, onClose);
 
   // Owner и Тимлид правят график всегда — в списке их нет, чтобы не казалось,
   // что право можно у них снять.
@@ -112,7 +118,7 @@ export function ScheduleSettingsDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogContent className="max-h-[92vh] max-w-xl overflow-y-auto">
+      <DialogContent className="max-h-[92vh] max-w-xl overflow-y-auto" onInteractOutside={onInteractOutside}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Settings2 className="h-4 w-4 shrink-0 text-primary" />

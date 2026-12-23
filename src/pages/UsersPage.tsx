@@ -185,7 +185,13 @@ export default function UsersPage() {
   const joinLink = `${window.location.origin}/join/${activeWorkspaceId}`;
 
   async function handleCopyLink() {
-    await navigator.clipboard.writeText(joinLink);
+    try {
+      await navigator.clipboard.writeText(joinLink);
+    } catch {
+      // Браузер не дал доступ к буферу — ссылка видна рядом, её можно выделить.
+      toast.error("Не удалось скопировать", { description: "Выделите ссылку и скопируйте её сами." });
+      return;
+    }
     setLinkCopied(true);
     toast.success("Ссылка скопирована");
     setTimeout(() => setLinkCopied(false), 2000);
@@ -356,7 +362,12 @@ export default function UsersPage() {
       toast.error("Нельзя снять доступ у ответственного за этот стол");
       return;
     }
-    await toggleUserPageAccess(activeWorkspaceId!, latest, uid, checked);
+    try {
+      await toggleUserPageAccess(activeWorkspaceId!, latest, uid, checked);
+    } catch (error) {
+      // Галочка сама возвращается на место — без текста было непонятно почему.
+      toast.error(firestoreErrorText(error, checked ? "Не удалось дать доступ к столу" : "Не удалось снять доступ к столу"));
+    }
   }
 
   return (
