@@ -49,11 +49,11 @@ insert into oss_p values ('p1', $j${"v":1,"id":"SheetAAAAAAAA1","title":"StoryLo
   "sheets":["Октябрь оформление","Апсейлы ОС Октябрь",7],
   "tabs":[{"name":"Октябрь оформление","gid":5,"fr":1,"fc":0,"hdr":1,"w":[120,90,130,100],
     "cols":[{"k":"t"},{"k":"d"},{"k":"t"},{"k":"n","f":1}],"key":[0,1,2],"st":{"h":{"b":"#274e13","c":"#ffffff","w":1}},
-    "rows":[["Имя","Дата","Номер телефона","Флаг"],["Александра","01.10.2026","82 10-25332108","95 000"],["Ник","01.10.2026","1 773 595 5343","80 000"]],
+    "rows":[["Имя","Дата","Номер телефона","Флаг"],["Синица","01.10.2026","82 10-55501234","95 000"],["Чиж","01.10.2026","1 773 555 0143","80 000"]],
     "s":[["h","h","h","h"],["","","",""],["","","",""]],
     "fx":[null,[3],[3]]}]}$j$);
--- Та же, у Ника правка имени.
-insert into oss_p select 'p2', jsonb_set(v, '{tabs,0,rows,2,0}', '"Никита"') from oss_p where k = 'p1';
+-- Та же, у Чижа правка имени.
+insert into oss_p select 'p2', jsonb_set(v, '{tabs,0,rows,2,0}', '"Чижик"') from oss_p where k = 'p1';
 -- Та же, без последней строки.
 insert into oss_p select 'p3', jsonb_set(jsonb_set(jsonb_set(v, '{tabs,0,rows}', (v #> '{tabs,0,rows}') - 2),
   '{tabs,0,s}', (v #> '{tabs,0,s}') - 2), '{tabs,0,fx}', (v #> '{tabs,0,fx}') - 2) from oss_p where k = 'p2';
@@ -129,7 +129,7 @@ select tst.expect('версия 1', tst.val('OS1', $q$select os_sheet_get('WOS')
 select tst.expect('ОС читает все строки',
   tst.val('OS1', $q$select jsonb_array_length(os_sheet_get('WOS')->'rows')::text$q$), '3');
 select tst.expect('строка — [лист, номер, ячейки, стили, формулы]',
-  tst.val('OS1', $q$select (os_sheet_get('WOS')->'rows'->1)::text$q$), '["Октябрь оформление", 1, ["Александра", "01.10.2026", "82 10-25332108", "95 000"], ["", "", "", ""], [3]]');
+  tst.val('OS1', $q$select (os_sheet_get('WOS')->'rows'->1)::text$q$), '["Октябрь оформление", 1, ["Синица", "01.10.2026", "82 10-55501234", "95 000"], ["", "", "", ""], [3]]');
 select tst.expect('описание листа — число строк',
   tst.val('OS1', $q$select os_sheet_get('WOS')->'meta'->'tabs'->0->>'n'$q$), '3');
 select tst.expect('описание листа — без самих строк',
@@ -165,7 +165,7 @@ select tst.expect('правка строки — changed',
 select tst.expect('с версии 1 — одна строка, вторая',
   tst.val('OS1', $q$select jsonb_array_length(os_sheet_get('WOS', 1)->'rows')::text || ':' || (os_sheet_get('WOS', 1)->'rows'->0->>1)$q$), '1:2');
 select tst.expect('с версии 1 — в строке новое имя',
-  tst.val('OS1', $q$select os_sheet_get('WOS', 1)->'rows'->0->2->>0$q$), 'Никита');
+  tst.val('OS1', $q$select os_sheet_get('WOS', 1)->'rows'->0->2->>0$q$), 'Чижик');
 select tst.expect('описание не менялось — не отдаётся',
   tst.val('OS1', $q$select coalesce(os_sheet_get('WOS', 1)->>'meta', 'null')$q$), 'null');
 select tst.expect('с нуля — все строки', tst.val('OS1', $q$select jsonb_array_length(os_sheet_get('WOS', 0)->'rows')::text$q$), '3');
@@ -235,12 +235,12 @@ select tst.expect('новая строка за краем листа — отк
   tst.try('OS1', $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","add":[[9,"x"]]}]')$q$), 'deny:22023');
 
 insert into oss_tok values ('e1', tst.val('OS1', $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","r":1,"c":2,
-  "v":"7 700 000 0000","o":"82 10-25332108","k":[[0,"Александра"],[1,"01.10.2026"]]}]')->'ids'->>0$q$));
+  "v":"7 700 000 0000","o":"82 10-55501234","k":[[0,"Синица"],[1,"01.10.2026"]]}]')->'ids'->>0$q$));
 select tst.expect('ОС правит ячейку — номер правки', (tst.os_tok('e1') ~ '^[0-9]+$')::text, 'true');
 insert into oss_tok values ('e2', tst.val('OS1', $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление",
   "add":[[0,"Ольга"],[1,"02.10.2026"]]}]')->'ids'->>0$q$));
 select tst.expect('ОС добавляет строку — номер правки', (tst.os_tok('e2') ~ '^[0-9]+$')::text, 'true');
-insert into oss_tok values ('e3', tst.val('OS2', $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","r":2,"c":0,"v":"Ник"}]')->'ids'->>0$q$));
+insert into oss_tok values ('e3', tst.val('OS2', $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","r":2,"c":0,"v":"Чиж"}]')->'ids'->>0$q$));
 select tst.expect('Тимлид правит',
   tst.val('OTL', $q$select jsonb_array_length(os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","r":2,"c":1,"v":"03.10.2026"}]')->'ids')::text$q$), '1');
 select tst.expect('Технарь + ОС правит, ответ несёт адрес веб-приложения',
@@ -269,7 +269,7 @@ select tst.expect('опрос скрипта отмечает только се�
 select tst.expect('очередь — старые сначала, с ключом строки',
   tst.val('__anon_key__', format($q$select (e->>'id') || '|' || (e->>'r') || '|' || (e->>'c') || '|' || (e->>'v') || '|' || (e->'k')::text
     from (select os_sheet_pull('WOS', %L, 'SheetAAAAAAAA1')->'edits'->0 as e) q$q$, tst.os_tok('t1'))),
-  tst.os_tok('e1') || '|1|2|7 700 000 0000|[[0, "Александра"], [1, "01.10.2026"]]');
+  tst.os_tok('e1') || '|1|2|7 700 000 0000|[[0, "Синица"], [1, "01.10.2026"]]');
 select tst.expect('очередь — новая строка второй',
   tst.val('__anon_key__', format($q$select (os_sheet_pull('WOS', %L, 'SheetAAAAAAAA1')->'edits'->1->'add')::text$q$, tst.os_tok('t1'))),
   '[[0, "Ольга"], [1, "02.10.2026"]]');
@@ -356,7 +356,7 @@ delete from public.os_sheet_edits where workspace_id = 'WOS' and status = 'pendi
 select tst.run('__anon_key__', tst.os_push(tst.os_tok('t1'), 'SheetBBBBBBBB2',
   (select jsonb_set(jsonb_set(v, '{tabs,0,rows,0,2}', '"12 500"'), '{tabs,0,fx,0}', '[1]')::text from oss_p where k = 'p1')));
 insert into oss_tok values ('h1', tst.val('OS1',
-  $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","r":1,"c":0,"k":[[0,"Александра"],[1,"01.10.2026"],[2,"82"],["x","y"],7],"v":"Саша","o":""}]')->'ids'->>0$q$));
+  $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","r":1,"c":0,"k":[[0,"Синица"],[1,"01.10.2026"],[2,"82"],["x","y"],7],"v":"Саша","o":""}]')->'ids'->>0$q$));
 insert into oss_tok values ('h2', tst.val('OS1',
   $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","add":[[0,"Новый"],[2,"1"]]}]')->'ids'->>0$q$));
 insert into oss_tok values ('h3', tst.val('OS1',
