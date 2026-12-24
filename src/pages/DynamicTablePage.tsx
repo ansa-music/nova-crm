@@ -22,6 +22,7 @@ import {
   MoreHorizontal,
   Plus,
   Settings2,
+  SquarePen,
   User,
   Users,
 } from "lucide-react";
@@ -42,7 +43,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import { useIsMobile } from "@/hooks/useMediaQuery";
+import { useIsMobile, useMediaQuery } from "@/hooks/useMediaQuery";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AccessDenied } from "@/components/common/AccessDenied";
 import { DataTable, forgetTabViews } from "@/components/table/DataTable";
@@ -410,6 +411,11 @@ export default function DynamicTablePage() {
   // подписки живут, только пока окно открыто. На телефоне — лист снизу.
   const [statsOpen, setStatsOpen] = useState(false);
   const statsOnPhone = useIsMobile();
+  // Хватает ли места большим «Своя | Финстол» в ряду карточек. На телефоне, и
+  // лёжа тоже, ряд узкий и низкий: там переключатель остаётся в шапке.
+  const roomForTiles = useMediaQuery("(min-width: 640px) and (min-height: 500px)");
+  /** Место в ряду карточек под строку управления «Финстола». */
+  const [finBarSlot, setFinBarSlot] = useState<HTMLElement | null>(null);
   // Воркспейс «NOVA Studio» (06.10.2026): флаг считается ОДИН раз здесь и
   // уходит в таблицу пропами — TableRow/TableCell его не читают (горячий путь,
   // memo по значению). Вид (дедлайн, «Статистика» без процентов) — с
@@ -2219,18 +2225,51 @@ export default function DynamicTablePage() {
       { replace: true, state: locationStateRef.current },
     );
   };
-  /** В шапке стоит «Своя | Финстол». Нет его — шапка прежняя до последнего класса. */
+  /** «Своя | Финстол» есть у этого стола. Нет его — шапка и ряд карточек прежние до последнего класса. */
   const switchShown = original.available && !personalSpaceOpen;
+  // Большие кнопки — в ряду карточек рядом с «ФИНКА» (просьба 24.12.2026).
+  const bigSwitch = switchShown && beta && roomForTiles;
+  const headSwitch = switchShown && !bigSwitch;
   // До 768 px от имени рядом с переключателем оставалось «С…», а целиком оно стоит
   // в верхней панели. В обоих видах: имя выше кнопок, и шапка прыгала бы при
   // переключении. С «!»: в deskBeta.css у подписи свой display.
-  const titleClass = switchShown && "max-md:!hidden";
+  const titleClass = headSwitch && "max-md:!hidden";
   // Под «Финстолом» новое на «Своей» не видно — говорим числом на переключателе.
   const ownNews = !originalOpen
     ? 0
     : page.osDesk
       ? osRequests.requests.length
       : rows.filter((r) => r.highlight).length;
+  const deskSwitch = switchShown ? (
+    <FinDeskSwitch
+      value={originalOpen ? "fin" : "own"}
+      onChange={handleDeskView}
+      label="Вид стола"
+      look={bigSwitch ? "tiles" : "strong"}
+      className={bigSwitch ? undefined : "shrink-0 max-sm:-order-3 max-sm:flex-1"}
+      attrs={{ "data-fin-switch": "" }}
+      options={[
+        {
+          value: "own",
+          label: "Своя",
+          note: canEditData ? "работаем здесь" : "стол в Nova",
+          icon: SquarePen,
+          title: "Стол в Nova — здесь работаем",
+          badge: ownNews || undefined,
+          badgeTitle: `${page.osDesk ? "Запросов технарей" : "Новых заказов"}: ${ownNews}`,
+          attrs: { "data-fin-own": "" },
+        },
+        {
+          value: "fin",
+          label: "Финстол",
+          note: "только просмотр",
+          icon: Eye,
+          title: "Из Google-таблицы — только смотрим",
+          attrs: { "data-desk-original-toggle": "" },
+        },
+      ]}
+    />
+  ) : null;
   // Вкладка текущего месяца: null — «Основная» (стол ОС называет месяцем её),
   // undefined — не знаем, и тогда молчим.
   const currentTab =
@@ -2436,7 +2475,7 @@ export default function DynamicTablePage() {
           // С переключателем на телефоне две строки: «← · Своя | Финстол · ⋯»,
           // под ней месяцы и «Статистика» — в одну они не помещаются. Порядок —
           // `order`, а не вторая копия кнопок.
-          switchShown && "max-sm:flex-wrap max-sm:gap-y-1",
+          headSwitch && "max-sm:flex-wrap max-sm:gap-y-1",
           // На своём столе в «Финстоле» второй строки нет.
           originalOpen && isOwnDesk && "max-sm:[&>[data-past-desk]]:hidden",
           chromeHidden && "hidden",
@@ -2457,12 +2496,12 @@ export default function DynamicTablePage() {
             // На телефоне на СВОЁМ столе «Назад» не нужен (дом — нижняя панель),
             // если сюда не привели из другого раздела. На чужом столе остаётся.
             !cameFrom && isOwnDesk && "max-sm:hidden",
-            switchShown && "max-sm:-order-4",
+            headSwitch && "max-sm:-order-4",
           )}
         >
           <ArrowLeft className="h-4 w-4" />
           {/* До 768 px рядом с переключателем слово отняло бы место у имени стола. */}
-          <span className={switchShown ? "hidden md:inline" : "hidden sm:inline"}>
+          <span className={headSwitch ? "hidden md:inline" : "hidden sm:inline"}>
             {cameFrom?.label ?? "Назад"}
           </span>
         </Button>
@@ -2558,7 +2597,7 @@ export default function DynamicTablePage() {
         {/* На телефоне в «Финстоле» чужого стола на месте месяцев — имя: чей он. */}
         {originalOpen && !isOwnDesk ? <p className="min-w-0 truncate text-[15px] font-semibold sm:hidden">{page.name}</p> : null}
         {/* Перенос на вторую строку: сами по себе месяцы ужались бы в первую. */}
-        {switchShown && !(originalOpen && isOwnDesk) ? (
+        {headSwitch && !(originalOpen && isOwnDesk) ? (
           <div aria-hidden className="h-0 basis-full max-sm:-order-1 sm:hidden" />
         ) : null}
         <div className={cn("flex-1", !personalSpaceOpen && "max-sm:hidden")} />
@@ -2612,38 +2651,14 @@ export default function DynamicTablePage() {
         ) : null}
         {/* Последним перед «⋯»: «Статистика» и «+ Заказ» под «Финстолом»
             пропадают слева от него, и под пальцем он не ездит. */}
-        {switchShown ? (
-          <FinDeskSwitch
-            value={originalOpen ? "fin" : "own"}
-            onChange={handleDeskView}
-            label="Вид стола"
-            className="shrink-0 max-sm:-order-3 max-sm:flex-1"
-            attrs={{ "data-fin-switch": "" }}
-            options={[
-              {
-                value: "own",
-                label: "Своя",
-                title: "Стол в Nova — здесь работаем",
-                badge: ownNews || undefined,
-                badgeTitle: `${page.osDesk ? "Запросов технарей" : "Новых заказов"}: ${ownNews}`,
-                attrs: { "data-fin-own": "" },
-              },
-              {
-                value: "fin",
-                label: "Финстол",
-                title: "Из Google-таблицы — только смотрим",
-                attrs: { "data-desk-original-toggle": "" },
-              },
-            ]}
-          />
-        ) : null}
+        {headSwitch ? deskSwitch : null}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
               size="icon"
               aria-label="Ещё"
-              className={cn("relative shrink-0", switchShown && "max-sm:-order-2")}
+              className={cn("relative shrink-0", headSwitch && "max-sm:-order-2")}
             >
               <MoreHorizontal className="h-4 w-4" />
               {personalSpaceOpen && (
@@ -2777,16 +2792,26 @@ export default function DynamicTablePage() {
       </div>
 
       {/* Бета: итоги «Общий · Готово · В работе · Ждём» крупными карточками
-          под шапкой (без беты они строкой моно в шапке — DeskSummaryInline). */}
+          под шапкой (без беты они строкой моно в шапке — DeskSummaryInline),
+          за ними «ФИНКА» и большие «Своя | Финстол». */}
       {/* Бета, только на СВОЁМ столе: «Добрый день, <ник> · 2 горят · 1 ждёт оплату». */}
       {/* Янтарная «N новых · снять» — одна, в тулбаре (в шапке была дублем). */}
-      {beta && !chromeHidden && !personalSpaceOpen && !originalOpen && isOwnDesk ? (
+      {beta && !chromeHidden && !personalSpaceOpen && (!originalOpen || bigSwitch) && isOwnDesk ? (
         <div className="desk-beta-lead">
-          <DeskBetaGreeting store={summaryStore} nick={myDisplayName(profile, members)} />
+          <DeskBetaGreeting
+            store={summaryStore}
+            nick={myDisplayName(profile, members)}
+            note={originalOpen ? "это Финстол — заказы из Google-таблицы" : undefined}
+            keep={bigSwitch}
+          />
         </div>
       ) : null}
-      {beta && !chromeHidden && !personalSpaceOpen && !originalOpen ? (
-        <DeskBetaMetrics store={summaryStore} />
+      {beta && !chromeHidden && !personalSpaceOpen && (!originalOpen || bigSwitch) ? (
+        <DeskBetaMetrics
+          store={summaryStore}
+          switcher={bigSwitch ? deskSwitch : null}
+          side={originalOpen ? <div ref={setFinBarSlot} className="desk-beta-lane-side" /> : null}
+        />
       ) : null}
 
       {isMyOsDesk && !osGuideHidden && !chromeHidden && !personalSpaceOpen && !originalOpen ? (
@@ -2948,6 +2973,7 @@ export default function DynamicTablePage() {
             ownerInDisguise={permissions.realRole === "owner" && !permissions.actsAsOwner}
             amountsHidden={Boolean(activeWorkspace?.hideAmounts)}
             members={members}
+            barSlot={bigSwitch ? finBarSlot : null}
           />
         </>
       ) : (

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { createPortal } from "react-dom";
 import { CircleHelp, Copy, ExternalLink, FileSpreadsheet, Link2, Lock, UserRoundSearch, Users, X } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { pageChipClass } from "@/components/common/PageHeader";
@@ -92,6 +93,7 @@ export function DeskOriginalView({
   ownerInDisguise,
   amountsHidden,
   members,
+  barSlot = null,
 }: {
   page: WorkspacePage;
   uid: string;
@@ -110,6 +112,8 @@ export function DeskOriginalView({
   /** В компании включено «Скрыть суммы» — тогда «Финстол» только у руководства. */
   amountsHidden: boolean;
   members: WorkspaceMember[];
+  /** Место слева от больших «Своя | Финстол»: туда встаёт строка управления, чтобы не занимать свою. */
+  barSlot?: HTMLElement | null;
 }) {
   const ws = page.workspaceId;
   const now = useNow();
@@ -310,6 +314,82 @@ export function DeskOriginalView({
   const named = known && tabs.length > 0;
   const noColumn = lead && clientsView && named ? all.filter((t) => !t.sheet) : [];
 
+  const bar = tabs.length > 0 && (
+    <div className={cn("flex shrink-0 flex-wrap gap-x-3 gap-y-2", barSlot ? "w-full items-center" : "items-start lg:flex-nowrap")} data-fin-bar>
+      <div className={barSlot ? "contents" : "flex min-w-0 max-w-full flex-1 flex-wrap items-center gap-x-3 gap-y-2 max-lg:basis-full"}>
+        {known && <FinDeskSwitch label="Что показывать" value={view} options={VIEWS} onChange={onView} attrs={{ "data-fin-views": "" }} />}
+        {/* Места мало — переносится текст внутри, а не «?» один на новую строку. На телефоне обёртки нет: «?» стоит у переключателя. */}
+        <div className={barSlot ? "contents" : "max-sm:contents sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-x-3"}>
+          <p
+            className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground max-sm:order-last max-sm:basis-full"
+            data-desk-original-status
+          >
+            <span
+              className={cn("inline-block h-2 w-2 shrink-0 rounded-full", link !== "ok" || state.stale ? "bg-warning" : "bg-success")}
+              aria-hidden
+            />
+            {state.stale ? (
+              <span>Нет связи — показываем то, что пришло раньше</span>
+            ) : link === "silent" && aliveAt ? (
+              <span>Таблица не выходит на связь: {timeAgo(aliveAt)}</span>
+            ) : link === "stuck" && state.seenAt ? (
+              <span>Листы не обновляются: последняя передача {timeAgo(state.seenAt)}</span>
+            ) : seen ? (
+              <span title={formatDate(seen)}>Таблица менялась {timeAgo(Math.min(seen, now))}</span>
+            ) : (
+              <span>Обновляется само</span>
+            )}
+            <span aria-hidden>·</span>
+            <span className="inline-flex items-center gap-1">
+              <Lock className="h-3 w-3" aria-hidden />
+              только просмотр
+            </span>
+            {!clientsView && known && tab?.sheet && tab.count > 0 && (
+              <>
+                <span aria-hidden>·</span>
+                <span>
+                  {sheetRowsWord(tab.name, tab.count)}, имя в таблице: {state.names.join(", ")}
+                </span>
+              </>
+            )}
+          </p>
+          {clientsView && known && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8 shrink-0 text-muted-foreground"
+              aria-label="Как читать"
+              title="Как читать"
+              aria-expanded={hint}
+              onClick={hint ? closeHint : () => setHint(true)}
+            >
+              <CircleHelp className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+      </div>
+      {lead && (
+        <div className={cn("flex shrink-0 items-center gap-1.5", barSlot && "ml-auto")}>
+          <Button size="sm" variant="ghost" className={TOUCH} onClick={() => setNamesOpen(true)}>
+            <UserRoundSearch className="h-4 w-4" />
+            Кто есть кто
+          </Button>
+          {state.source && (
+            <a
+              href={`https://docs.google.com/spreadsheets/d/${state.source}/edit${tab?.gid != null ? `#gid=${tab.gid}` : ""}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs hover:bg-accent [@media(pointer:coarse)]:min-h-11"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              В Google Таблицах
+            </a>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div
       // Прокручивается и целиком: на телефоне полосы сверху и итоги снизу иначе сплющили бы список или сетку.
@@ -351,81 +431,7 @@ export function DeskOriginalView({
           </Button>
         </div>
       )}
-      {tabs.length > 0 && (
-        <div className="flex shrink-0 flex-wrap items-start gap-x-3 gap-y-2 lg:flex-nowrap">
-          <div className="flex min-w-0 max-w-full flex-1 flex-wrap items-center gap-x-3 gap-y-2 max-lg:basis-full">
-            {known && <FinDeskSwitch label="Что показывать" value={view} options={VIEWS} onChange={onView} attrs={{ "data-fin-views": "" }} />}
-            {/* Места мало — переносится текст внутри, а не «?» один на новую строку. На телефоне обёртки нет: «?» стоит у переключателя. */}
-            <div className="max-sm:contents sm:flex sm:min-w-0 sm:flex-1 sm:items-center sm:gap-x-3">
-              <p
-                className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground max-sm:order-last max-sm:basis-full"
-                data-desk-original-status
-              >
-                <span
-                  className={cn("inline-block h-2 w-2 shrink-0 rounded-full", link !== "ok" || state.stale ? "bg-warning" : "bg-success")}
-                  aria-hidden
-                />
-                {state.stale ? (
-                  <span>Нет связи — показываем то, что пришло раньше</span>
-                ) : link === "silent" && aliveAt ? (
-                  <span>Таблица не выходит на связь: {timeAgo(aliveAt)}</span>
-                ) : link === "stuck" && state.seenAt ? (
-                  <span>Листы не обновляются: последняя передача {timeAgo(state.seenAt)}</span>
-                ) : seen ? (
-                  <span title={formatDate(seen)}>Таблица менялась {timeAgo(Math.min(seen, now))}</span>
-                ) : (
-                  <span>Обновляется само</span>
-                )}
-                <span aria-hidden>·</span>
-                <span className="inline-flex items-center gap-1">
-                  <Lock className="h-3 w-3" aria-hidden />
-                  только просмотр
-                </span>
-                {!clientsView && known && tab?.sheet && tab.count > 0 && (
-                  <>
-                    <span aria-hidden>·</span>
-                    <span>
-                      {sheetRowsWord(tab.name, tab.count)}, имя в таблице: {state.names.join(", ")}
-                    </span>
-                  </>
-                )}
-              </p>
-              {clientsView && known && (
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="h-8 w-8 shrink-0 text-muted-foreground"
-                  aria-label="Как читать"
-                  title="Как читать"
-                  aria-expanded={hint}
-                  onClick={hint ? closeHint : () => setHint(true)}
-                >
-                  <CircleHelp className="h-4 w-4" />
-                </Button>
-              )}
-            </div>
-          </div>
-          {lead && (
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button size="sm" variant="ghost" className={TOUCH} onClick={() => setNamesOpen(true)}>
-                <UserRoundSearch className="h-4 w-4" />
-                Кто есть кто
-              </Button>
-              {state.source && (
-                <a
-                  href={`https://docs.google.com/spreadsheets/d/${state.source}/edit${tab?.gid != null ? `#gid=${tab.gid}` : ""}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs hover:bg-accent [@media(pointer:coarse)]:min-h-11"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  В Google Таблицах
-                </a>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      {barSlot && bar ? createPortal(bar, barSlot) : bar}
       {isOwner && (
         <MonthSheetsNotice key={ws} workspaceId={ws} shown={all.map((t) => t.name)} setupOpen={setupOpen} onSetup={() => setSetupOpen(true)} />
       )}

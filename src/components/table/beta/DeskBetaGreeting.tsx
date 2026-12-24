@@ -29,8 +29,20 @@ function greetingFor(hour: number): string {
  * и коротко, что важно — «2 горят · 1 ждёт оплату» или «всё спокойно ✓».
  * Числа — из того же стора сводки, что считает DataTable по уже загруженным
  * строкам (hotCount / waitingCount в DeskSummary): новых запросов нет.
+ * `note` — вместо новостей «Своей», `keep` — здороваемся и до сводки: под
+ * строкой стоят «Своя | Финстол», исчезни она — они бы прыгнули.
  */
-export function DeskBetaGreeting({ store, nick }: { store: SummarySource; nick: string }) {
+export function DeskBetaGreeting({
+  store,
+  nick,
+  note,
+  keep = false,
+}: {
+  store: SummarySource;
+  nick: string;
+  note?: string;
+  keep?: boolean;
+}) {
   const summary = useSyncExternalStore(store.subscribe, store.get, store.get);
   // Приветствие меняется с часом — проверяем раз в 5 минут, без перерисовки стола.
   const [hour, setHour] = useState(companyHour);
@@ -39,10 +51,10 @@ export function DeskBetaGreeting({ store, nick }: { store: SummarySource; nick: 
     return () => window.clearInterval(id);
   }, []);
 
-  if (!summary) return null;
+  if (!summary && !note && !keep) return null;
   const name = nick && nick !== NO_NICK_LABEL ? nick : null;
-  const hot = summary.hotCount ?? 0;
-  const waiting = summary.waitingCount ?? 0;
+  const hot = summary?.hotCount ?? 0;
+  const waiting = summary?.waitingCount ?? 0;
   const parts: string[] = [];
   if (hot > 0) parts.push(`${hot} ${pluralRu(hot, ["горит", "горят", "горят"])}`);
   if (waiting > 0) parts.push(`${waiting} ${pluralRu(waiting, ["ждёт", "ждут", "ждут"])} оплату`);
@@ -53,16 +65,20 @@ export function DeskBetaGreeting({ store, nick }: { store: SummarySource; nick: 
         {greetingFor(hour)}
         {name ? `, ${name}` : ""}
       </span>
-      <span className="desk-beta-greeting-sep" aria-hidden>
-        {" · "}
-      </span>
-      {parts.length > 0 ? (
+      {summary || note ? (
+        <span className="desk-beta-greeting-sep" aria-hidden>
+          {" · "}
+        </span>
+      ) : null}
+      {note ? (
+        <span className="desk-beta-greeting-note">{note}</span>
+      ) : parts.length > 0 ? (
         <span className="desk-beta-greeting-news" data-hot={hot > 0 ? "" : undefined}>
           {parts.join(" · ")}
         </span>
-      ) : (
+      ) : summary ? (
         <span className="desk-beta-greeting-calm">всё спокойно ✓</span>
-      )}
+      ) : null}
     </p>
   );
 }

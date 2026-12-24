@@ -138,7 +138,7 @@ html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metric-meter i {
   transition: width 0.3s;
 }
 
-/* «ФИНКА» — кнопка размером с карточку, последняя в ряду: ведёт на фин. отчёт. */
+/* «ФИНКА» — кнопка размером с карточку, после карточек: ведёт на фин. отчёт. */
 html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics-box {
   container: desk-metrics / inline-size;
   flex-shrink: 0;
@@ -195,6 +195,216 @@ html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-finka:focus-visible
   html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-metrics .desk-beta-finka-ico {
     width: 18px;
     height: 18px;
+  }
+}
+
+/* ───────── «Своя | Финстол»: залитая выбранная часть ─────────
+   Без .desk-beta, как у сегмента видов. Контраст тот же: «Строгая» тёмный на
+   бирюзе 11.4, «Живая» белый на тёмно-розовом 6.3. */
+html[data-ui-beta] .desk-fin-seg {
+  border-color: hsl(var(--primary) / 0.45);
+  background: hsl(var(--primary) / 0.08);
+}
+html[data-ui-beta] .desk-fin-seg > button {
+  color: hsl(var(--foreground));
+}
+html[data-ui-beta] .desk-fin-seg > button[aria-pressed="true"] {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25), 0 4px 12px -6px hsl(var(--primary) / 0.8);
+}
+html[data-ui-beta][data-ui-theme="live"] .desk-fin-seg {
+  background: var(--beta-accent-soft, hsl(var(--primary) / 0.08));
+}
+html[data-ui-beta][data-ui-theme="live"] .desk-fin-seg > button[aria-pressed="true"] {
+  background: var(--beta-accent-ink, hsl(337 69% 42%));
+  color: #fff;
+  box-shadow: 0 1px 2px rgb(80 40 20 / 0.2), 0 6px 14px -8px var(--beta-accent-ink, hsl(337 69% 42%));
+}
+@media (hover: hover) {
+  html[data-ui-beta] .desk-fin-seg > button[aria-pressed="false"]:hover {
+    background: hsl(var(--primary) / 0.14);
+  }
+}
+
+/* Большие кнопки ростом с карточку, рядом с «ФИНКА» (просьба 24.12.2026).
+   Слева карточки «Своей» или строка управления «Финстола», справа кнопки:
+   место у них одно в обоих видах, под рукой они не ездят. */
+html[data-ui-beta] .desk-beta .desk-beta-lane-box {
+  container: desk-lane / inline-size;
+  flex-shrink: 0;
+}
+html[data-ui-beta] .desk-beta .desk-beta-lane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 2px 24px 12px;
+}
+html[data-ui-beta] .desk-beta .desk-beta-lane > * {
+  grid-area: 1 / 1;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-lane .desk-beta-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  padding: 0;
+}
+html[data-ui-beta] .desk-beta .desk-beta-lane-side {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+/* Рост ряда — по карточкам «Своей»: в «Финстоле» их нет, и без него кнопки
+   стали бы ниже, а всё под ними прыгало бы на каждом нажатии. */
+html[data-ui-beta] .desk-beta .desk-beta-lane > .desk-beta-modes {
+  display: flex;
+  grid-area: 1 / 2;
+  gap: 10px;
+  min-height: 91px;
+}
+html[data-ui-beta][data-ui-theme="live"] .desk-beta .desk-beta-lane > .desk-beta-modes {
+  min-height: 105px;
+}
+/* «ФИНКА» — шириной с карточку: пять равных и переключатель. */
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-modes .desk-beta-finka {
+  flex: none;
+  width: calc((100cqw - 48px - 312px - 50px) / 5);
+  padding-inline: 10px;
+}
+/* Рядом места на число меньше, чем у ряда без переключателя: «12 345 678»
+   должно входить целиком. Второй класс — чтобы пересилить «Живую» ниже. */
+@container desk-lane (max-width: 1299.9px) {
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-lane .desk-beta-metrics .desk-beta-metric-value {
+    font-size: 19px;
+  }
+}
+/* Ширина постоянная: число на «Своя» не сдвигает соседей. */
+html[data-ui-beta] .desk-beta .desk-fin-tiles {
+  flex: none;
+  width: 312px;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+}
+html[data-ui-beta] .desk-beta .desk-fin-tiles > button {
+  flex: 1 1 0;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 9px;
+}
+html[data-ui-beta] .desk-beta .desk-fin-tile-ico {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+html[data-ui-beta] .desk-beta .desk-fin-tile-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+html[data-ui-beta] .desk-beta .desk-fin-tile-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+html[data-ui-beta] .desk-beta .desk-fin-tile-note {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+html[data-ui-beta] .desk-beta .desk-fin-tiles [data-fin-badge] {
+  font-size: 12px;
+  line-height: 18px;
+}
+html[data-ui-beta][data-ui-theme="live"] .desk-beta .desk-fin-tiles {
+  border-radius: 18px;
+}
+html[data-ui-beta][data-ui-theme="live"] .desk-beta .desk-fin-tiles > button {
+  border-radius: 14px;
+}
+/* Место есть, но мало: кнопки поменьше, без второй строчки. */
+@container desk-lane (max-width: 1139.9px) {
+  html[data-ui-beta] .desk-beta .desk-beta-lane > .desk-beta-modes {
+    min-height: 86px;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-modes .desk-beta-finka {
+    gap: 6px;
+    width: auto;
+    padding-inline: 12px;
+    font-size: 16px;
+  }
+  html[data-ui-beta] .desk-beta .desk-fin-tiles {
+    width: 232px;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-modes .desk-beta-finka-ico,
+  html[data-ui-beta] .desk-beta .desk-fin-tile-ico {
+    width: 18px;
+    height: 18px;
+  }
+  html[data-ui-beta] .desk-beta .desk-fin-tiles > button {
+    gap: 7px;
+    padding-inline: 6px;
+  }
+  /* Подписи нет, и число встало бы в строку с именем — выносим на угол. */
+  html[data-ui-beta] .desk-beta .desk-fin-tiles [data-fin-badge] {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+  }
+  html[data-ui-beta] .desk-beta .desk-fin-tile-name {
+    font-size: 17px;
+  }
+  html[data-ui-beta] .desk-beta .desk-fin-tile-note {
+    display: none;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-lane .desk-beta-metric:not(.desk-beta-finka) {
+    padding-inline: 11px;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-lane .desk-beta-metrics .desk-beta-metric-value {
+    font-size: 18px;
+  }
+}
+/* В один ряд не входит: кнопки — первой строкой на всю ширину, под ними
+   карточки. Сверху, а не снизу: в «Финстоле» карточек нет, и снизу кнопки
+   подпрыгнули бы на их место. */
+@container desk-lane (max-width: 959.9px) {
+  html[data-ui-beta] .desk-beta .desk-beta-lane {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-ui-beta] .desk-beta .desk-beta-lane > * {
+    grid-area: 2 / 1;
+  }
+  html[data-ui-beta] .desk-beta .desk-beta-lane > .desk-beta-modes,
+  html[data-ui-beta][data-ui-theme="live"] .desk-beta .desk-beta-lane > .desk-beta-modes {
+    grid-area: 1 / 1;
+    min-height: 56px;
+  }
+  html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-modes .desk-beta-finka {
+    min-height: 0;
+    padding-inline: 20px;
+    font-size: 18px;
+  }
+  html[data-ui-beta] .desk-beta .desk-fin-tiles {
+    flex: 1;
+    width: auto;
+  }
+  html[data-ui-beta] .desk-beta .desk-fin-tile-name {
+    font-size: 19px;
+  }
+  html[data-ui-beta] .desk-beta .desk-fin-tiles [data-fin-badge] {
+    position: static;
+  }
+}
+/* В один ряд с кнопками: строка состояния — под «Клиенты | Листы», во всю
+   ширину; рядом с кнопками руководства она сжималась в столбик. */
+@container desk-lane (min-width: 960px) {
+  html[data-ui-beta] .desk-beta .desk-beta-lane-side [data-desk-original-status] {
+    order: 9;
+    flex-basis: 100%;
   }
 }
 
@@ -622,6 +832,7 @@ html[data-ui-beta] .desk-beta-greeting-hello {
   text-overflow: ellipsis;
   min-width: 0;
 }
+html[data-ui-beta] .desk-beta-greeting-note,
 html[data-ui-beta] .desk-beta-greeting-sep {
   white-space: pre;
   flex-shrink: 0;
