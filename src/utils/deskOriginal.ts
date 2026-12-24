@@ -1,5 +1,5 @@
 /**
- * «Оригинал» на столе (23.12.2026, SQL 20261070_desk_original.sql): разбор
+ * «Финстол» на столе (23.12.2026, SQL 20261070_desk_original.sql): разбор
  * ответа `os_sheet_mine` — листы Google-таблицы ОС, в каждом шапка и строки
  * ТОЛЬКО человека этого стола (чужие отсекает база, сюда они не приходят).
  *
@@ -22,6 +22,8 @@ export interface DeskOriginalTab {
   count: number;
   /** null — на листе нет столбца «ОС» / «Технарь», отобрать свои нельзя. */
   sheet: OsSheetTab | null;
+  /** Номера строк в Google-таблице (с 1): `rowNos[i]` ↔ `sheet.rows[i + 1]`; 0 — неизвестен. */
+  rowNos: number[];
 }
 
 export interface DeskOriginalState {
@@ -31,7 +33,7 @@ export interface DeskOriginalState {
   allowed: boolean;
   connected: boolean;
   amountsHidden: boolean;
-  /** Owner выключил «Оригинал» на столах; сам он его по-прежнему видит. */
+  /** Owner выключил «Финстол» на столах; сам он его по-прежнему видит. */
   off: boolean;
   /** Руководство: видит, чьё имя, и связывает имена. */
   lead: boolean;
@@ -92,7 +94,7 @@ function millis(v: unknown): number | null {
 }
 
 /** «Column 14», «Столбец 20» — название Google дал сам, человек столбец не заводил. */
-const AUTO_HEADER = /^(column|столбец)\s*\d+$/i;
+export const AUTO_HEADER = /^(column|столбец)\s*\d+$/i;
 
 /** Служебные столбцы расчётов: «Флаг чистой кассы ОП», «Фикс чистая ОП 1–15 (НЕ ТРОГАТЬ)», «НЕ ТРОГАТЬ». */
 const SERVICE_HEADER = /^(флаг|фикс)(?![а-яё])|не\s+трогать/i;
@@ -102,7 +104,7 @@ function parseTab(raw: unknown): DeskOriginalTab | null {
   const name = str(o.name, 100);
   if (!name) return null;
   const gid = Number.isInteger(o.gid) ? (o.gid as number) : null;
-  if (o.noColumn === true) return { name, gid, count: 0, sheet: null };
+  if (o.noColumn === true) return { name, gid, count: 0, sheet: null, rowNos: [] };
   const [headCells, headStyles] = [list(list(o.head)[0]), list(list(o.head)[1])];
   const kinds = list(o.k);
   const widths = list(o.w);
@@ -131,8 +133,13 @@ function parseTab(raw: unknown): DeskOriginalTab | null {
   });
   if (!meta) return null;
   const rows = [parseOsSheetRow(take(headCells), take(headStyles), null, keep.length)];
-  for (const r of body.slice(0, meta.n - 1)) rows.push(parseOsSheetRow(take(list(r[1])), take(list(r[2])), null, keep.length));
-  return { name, gid, count: rows.length - 1, sheet: { meta, rows } };
+  const rowNos: number[] = [];
+  for (const r of body.slice(0, meta.n - 1)) {
+    rows.push(parseOsSheetRow(take(list(r[1])), take(list(r[2])), null, keep.length));
+    // База считает строки листа с нуля, в таблице — с единицы.
+    rowNos.push(Number.isInteger(r[0]) && (r[0] as number) >= 0 ? (r[0] as number) + 1 : 0);
+  }
+  return { name, gid, count: rows.length - 1, sheet: { meta, rows }, rowNos };
 }
 
 /** Ответ базы поверх прежнего состояния (`same` — листы прежние). */
@@ -171,7 +178,7 @@ export function applyDeskOriginal(prev: DeskOriginalState, raw: unknown, now = D
   return next;
 }
 
-const PERSON_TITLES: Record<DeskOriginalKind, string[]> = {
+export const PERSON_TITLES: Record<DeskOriginalKind, string[]> = {
   os: ["менеджер ос", "мос", "ос"],
   tech: ["технарь", "тех", "техник"],
 };
@@ -252,7 +259,7 @@ export function sheetRowsWord(name: string, n: number): string {
 }
 
 /** Вид листа: 0 — оформление, 1 — апсейлы, 2 — остатки, 3 — другой. */
-function sheetRank(name: string): number {
+export function sheetRank(name: string): number {
   if (/оформлен/i.test(name)) return 0;
   if (isUpsellSheet(name)) return 1;
   return /остат/i.test(name) ? 2 : 3;
@@ -321,7 +328,20 @@ export function newestMonthSheets(sheets: string[], month: number): string[] {
 /** Что складываем: кассу с учётом рассрочки, а где такого столбца нет (остатки) — «Чистую кассу». */
 const CASH_TITLES = ["чистая касса с учетом рассрочки", "чистая касса"];
 const SHORT_NAMES = ["Оформление", "Апсейлы", "Остатки"];
-const titleKey = (t: string) => t.replace(/[\s\u00a0\u202f]+/g, " ").trim().toLowerCase().replace(/ё/g, "е");
+export const titleKey = (t: string) => t.replace(/[\s\u00a0\u202f]+/g, " ").trim().toLowerCase().replace(/ё/g, "е");
+
+/** Столбец кассы на листе по названиям из шапки (уже через `titleKey`); -1 — его нет. */
+export function cashColumn(titles: string[]): number {
+  return CASH_TITLES.map((want) => titles.indexOf(want)).find((c) => c >= 0) ?? -1;
+}
+
+/** Деньги из ячейки: тиыны; null — пусто или прочерк; "bad" — вместо числа другое. */
+export function moneyCell(text: string | undefined): number | null | "bad" {
+  const s = (text ?? "").trim();
+  if (/^[-–—]*$/.test(s)) return null;
+  const n = parseLooseNumber(s);
+  return n === null ? "bad" : toMinor(n);
+}
 
 export interface SheetCash {
   name: string;
@@ -349,17 +369,15 @@ export function deskOriginalCash(tabs: DeskOriginalTab[] | null): DeskCash | nul
     if (!tab.sheet) continue;
     const [head, ...body] = tab.sheet.rows;
     const titles = (head?.cells ?? []).map(titleKey);
-    const col = CASH_TITLES.map((want) => titles.indexOf(want)).find((c) => c >= 0) ?? -1;
+    const col = cashColumn(titles);
     // Прайс и сводка кассы и не обещают; на листе заказов её нет — об этом надо сказать.
     if (col < 0 && sheetRank(tab.name) === 3) continue;
     const sums: number[] = [];
     let skipped = 0;
     for (const row of col < 0 ? [] : body) {
-      const text = (row?.cells[col] ?? "").trim();
-      if (/^[-–—]*$/.test(text)) continue;
-      const n = parseLooseNumber(text);
-      if (n === null) skipped++;
-      else sums.push(toMinor(n));
+      const money = moneyCell(row?.cells[col]);
+      if (money === "bad") skipped++;
+      else if (money !== null) sums.push(money);
     }
     sheets.push({ name: tab.name, label: tab.name, column: col < 0 ? null : (head?.cells[col] ?? "").replace(/\s+/g, " ").trim(), sum: sumMinor(sums), skipped });
   }

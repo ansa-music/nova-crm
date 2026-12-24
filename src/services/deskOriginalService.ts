@@ -13,16 +13,16 @@ import {
 } from "@/utils/deskOriginal";
 
 /**
- * «Оригинал» на столе (23.12.2026, SQL 20261070_desk_original.sql): копия
- * Google-таблицы ОС, где видны только заказы человека этого стола. ТОЛЬКО
- * ЧТЕНИЕ: функций записи в таблицу здесь нет и быть не должно.
+ * «Финстол» (23.12.2026, SQL 20261070_desk_original.sql): копия Google-таблицы
+ * ОС, где видны только заказы человека этого стола. ТОЛЬКО ЧТЕНИЕ: функций
+ * записи в таблицу здесь нет и быть не должно.
  *
- * Пока человек в обычном виде, стол один раз спрашивает «есть ли что
- * показать» (без строк) — от ответа зависит кнопка. Открыл «Оригинал» —
+ * Пока человек в «Своей», стол один раз спрашивает «есть ли что показать»
+ * (без строк) — от ответа зависит переключатель. Открыл «Финстол» —
  * читаются листы; дальше запрос несёт отпечаток прошлого ответа, и пока в
  * таблице ничего не сменилось, база отвечает «то же самое». Живость — звонок
  * «Таблицы ОС» и опрос раз в 20 с, пока вид открыт и на виду. Вид закрыт —
- * вопрос о кнопке раз в 5 минут: Owner мог включить «Оригинал» или выключить.
+ * тот же вопрос раз в 5 минут: Owner мог включить «Финстол» или выключить.
  *
  * Ключ состояния — с uid: вышли и вошли под другим человеком в той же вкладке
  * — прежние листы ему не достанутся.
@@ -64,7 +64,7 @@ const visible = () => typeof document === "undefined" || document.visibilityStat
 
 function load(entry: Entry, rows: boolean): Promise<void> {
   if (entry.inflight) {
-    // Уже читаем: после — ещё раз (открыли вид, пока шёл вопрос о кнопке, или позвонили).
+    // Уже читаем: после — ещё раз (открыли вид, пока шёл вопрос о переключателе, или позвонили).
     if (rows) entry.again = true;
     return entry.inflight;
   }
@@ -84,8 +84,8 @@ function load(entry: Entry, rows: boolean): Promise<void> {
       if (!missing) console.warn("[desk-original] read failed", error);
       const checkedAt = missing || rows ? Date.now() : Date.now() - PROBE_MS + RETRY_MS;
       // Листы уже на экране — оставляем их и говорим, что обновить не вышло. Не
-      // вышел фоновый вопрос о кнопке — кнопка остаётся: иначе она пропадала бы
-      // от одного обрыва связи.
+      // вышел фоновый вопрос — переключатель остаётся: иначе он пропадал бы от
+      // одного обрыва связи.
       const keep = !missing && (entry.state.tabs !== null || (!rows && entry.state.status === "ready"));
       if (keep) setState(entry, { ...entry.state, status: "ready", stale: true, checkedAt });
       else setState(entry, { ...IDLE, status: missing ? "missing" : "error", checkedAt });
@@ -106,7 +106,7 @@ function subscribe(listener: () => void) {
 }
 
 /**
- * Состояние «Оригинала» стола. `enabled` — человеку его вообще можно
+ * Состояние «Финстола» этого стола. `enabled` — человеку его вообще можно
  * показывать (свой стол или руководство), `open` — вид открыт.
  */
 export function useDeskOriginal(
@@ -168,17 +168,17 @@ export function refreshDeskOriginal(uid: string, ws: string, page: string): Prom
   return load(entryOf(uid, ws, page), true);
 }
 
-/** Включить или выключить «Оригинал» на всех столах — только Owner (`page` — стол, с которого он это делает). */
+/** Включить или выключить «Финстол» на всех столах — только Owner (`page` — стол, с которого он это делает). */
 export async function setDeskOriginalOn(uid: string, ws: string, page: string, on: boolean): Promise<void> {
   const { error } = await supabaseRows.rpc("os_sheet_desks_set", { p_workspace: ws, p_on: on });
   if (error) throw error;
-  // Открытые «Оригиналы» закроются сразу, а не через опрос.
+  // Открытые «Финстолы» закроются сразу, а не через опрос.
   ringTopic(osSheetTopic(ws));
   const entry = entryOf(uid, ws, page);
   // Чтение, начатое до записи, принесло бы прежнее положение — ждём его и читаем заново.
   if (entry.inflight) await entry.inflight;
   await load(entry, true);
-  // Перечитать не вышло — запись всё равно прошла, и переключатель стоит верно.
+  // Перечитать не вышло — запись всё равно прошла, и выключатель стоит верно.
   if (entry.state.status === "ready" && entry.state.off === on) setState(entry, { ...entry.state, off: !on });
 }
 
@@ -195,7 +195,7 @@ export async function fetchSheetNames(ws: string, kind: DeskOriginalKind): Promi
 export async function assignSheetName(ws: string, kind: DeskOriginalKind, name: string, uid: string | null): Promise<void> {
   const { error } = await supabaseRows.rpc("os_sheet_assign", { p_workspace: ws, p_kind: kind, p_name: name, p_uid: uid });
   if (error) throw error;
-  // Открытые «Оригиналы» перечитают свои строки сразу.
+  // Открытые «Финстолы» перечитают свои строки сразу.
   ringTopic(osSheetTopic(ws));
 }
 
@@ -203,7 +203,7 @@ export function sheetNameErrorText(error: unknown, fallback = "Не удалос
   const msg = (error as { message?: string } | null)?.message ?? "";
   if (isSbMissingError(error)) return "Это ещё не включено в базе — Owner должен обновить SQL.";
   if (msg.includes("only owner")) return "Включает и выключает только Owner.";
-  if (msg.includes("desks off")) return "«Оригинал» сейчас выключен — включает его Owner.";
+  if (msg.includes("desks off")) return "«Финстол» сейчас выключен — включает его Owner.";
   if (msg.includes("only lead")) return "Имена связывает руководство.";
   if (msg.includes("read-only")) return "Доступ компании приостановлен.";
   if (msg.includes("no such member")) return "Этого человека уже нет в команде — обновите страницу.";

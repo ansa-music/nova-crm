@@ -13,7 +13,6 @@ import {
   BarChart3,
   Eye,
   EyeOff,
-  FileSpreadsheet,
   HardHat,
   HelpCircle,
   History,
@@ -59,6 +58,7 @@ import { PersonalSpacePanel } from "@/components/personal/PersonalSpacePanel";
 import { CarryOverBanner } from "@/components/table/CarryOverBanner";
 import { CarryOverDialog } from "@/components/table/CarryOverDialog";
 import { DeskOriginalView } from "@/components/ossheet/DeskOriginalView";
+import { FinDeskSwitch } from "@/components/ossheet/FinDeskSwitch";
 import { useDeskOriginalMode } from "@/hooks/useDeskOriginal";
 import { useAmountsHidden } from "@/hooks/useAmountsHidden";
 import { hasFullAccess } from "@/utils/permissions";
@@ -384,12 +384,6 @@ export default function DynamicTablePage() {
     isLoading: viewRequestsLoading,
   } = useViewRequests(activeWorkspaceId, profile?.uid ?? null);
   const clearDeskAlert = useUiStore((s) => s.clearDeskAlert);
-  // Стол открыли — зелёная метка «сюда приехал заказ» в меню гаснет.
-  // Именно здесь, а не на клике по пункту меню: стол открывают и с обложки,
-  // и по ссылке из уведомления, и метка повисла бы навсегда.
-  useEffect(() => {
-    if (pageId) clearDeskAlert(pageId);
-  }, [pageId, clearDeskAlert]);
   const setTableFullscreen = useUiStore((s) => s.setTableFullscreen);
   const setTableImmersive = useUiStore((s) => s.setTableImmersive);
   const tableFullscreen = useUiStore((s) => s.tableFullscreen);
@@ -516,15 +510,17 @@ export default function DynamicTablePage() {
   // Owner / responsible / allowedUsers — the same three cases canAccessPage
   // authorizes in firestore.rules, so the screen and the server agree.
   const hasAccess = permissions.isResolved && Boolean(page && personalOpen);
-  // «Оригинал» (23.12.2026): вместо таблицы стола — листы Google-таблицы ОС с
-  // заказами ТОЛЬКО этого человека, без правки у всех. Чужие строки отсекает
-  // база; чужой «Оригинал» открывает одно руководство.
+  // «Финстол» (24.12.2026): вместо таблицы стола — заказы ТОЛЬКО этого человека
+  // из Google-таблицы ОС, без правки у всех. Чужие строки отсекает база; чужой
+  // «Финстол» открывает одно руководство. Это ветка отрисовки, а не отдельная
+  // страница: выдача, «Итого», занятость и звук живут в хуках стола ниже и
+  // работают в обоих видах.
   const isLead = permissions.isResolved && hasFullAccess(permissions.role);
   const amountsHidden = useAmountsHidden();
   const original = useDeskOriginalMode({
     uid: permissions.uid,
     ws: page?.workspaceId,
-    page: page?.id,
+    page: pageId,
     enabled:
       hasAccess &&
       Boolean(page) &&
@@ -533,16 +529,27 @@ export default function DynamicTablePage() {
       (isLead || !amountsHidden),
     canConnect: permissions.actsAsOwner,
     revoked: permissions.isResolved && !isLead && Boolean(activeWorkspace?.hideAmounts),
-    rowLink: focusRowId ? `${location.key}|${focusRowId}` : null,
   });
-  /** Открыт «Оригинал»: таблица стола, её кнопки, итоги и плашки спрятаны. */
+  /** Открыт «Финстол»: таблица стола, её кнопки, итоги и плашки спрятаны. */
   const originalOpen = original.open && !personalSpaceOpen;
-  const toggleOriginal = () => {
+  // Статистика и полный экран — про таблицу «Своей». Эффектом, а не в кнопке:
+  // «Финстол» открывается и сам — входом на стол из меню.
+  useEffect(() => {
+    if (!originalOpen) return;
     setStatsOpen(false);
     setTableFullscreen(false);
     setTableImmersive(false);
-    original.setOpen(!original.open);
-  };
+  }, [originalOpen, setTableFullscreen, setTableImmersive]);
+  // Зелёная метка «сюда приехал заказ» в меню гаснет, когда человек видит
+  // «Свою»: новый заказ стоит там, под «Финстолом» его не видно. Именно здесь,
+  // а не на клике по пункту меню: стол открывают и с обложки, и по ссылке из
+  // уведомления, и метка повисла бы навсегда. Пока права и люди не
+  // загрузились, «Финстол закрыт» ещё ничего не значит — F5 погасил бы метку,
+  // которую человек не видел.
+  const ownDeskSeen = hasAccess && members.length > 0 && !original.open;
+  useEffect(() => {
+    if (pageId && ownDeskSeen) clearDeskAlert(pageId);
+  }, [pageId, ownDeskSeen, clearDeskAlert]);
   const { subPages, isLoading: subPagesLoading } = useSubPages(
     activeWorkspaceId,
     hasAccess && page ? page.id : null,
@@ -2197,6 +2204,48 @@ export default function DynamicTablePage() {
 
   const canEditData = permissions.canEditPageData(page);
   const isResponsible = permissions.isResponsibleForPage(page);
+  const handleDeskView = (view: "own" | "fin") => {
+    original.setOpen(view === "fin");
+    if (view !== "fin" || !focusRowId) return;
+    // Ссылка на заказ своё отработала: останься она в адресе, каждый возврат в
+    // «Свою» сбрасывал бы отбор и снова прыгал на тот же заказ.
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("row");
+        next.delete("card");
+        return next;
+      },
+      { replace: true, state: locationStateRef.current },
+    );
+  };
+  /** В шапке стоит «Своя | Финстол». Нет его — шапка прежняя до последнего класса. */
+  const switchShown = original.available && !personalSpaceOpen;
+  // До 768 px от имени рядом с переключателем оставалось «С…», а целиком оно стоит
+  // в верхней панели. В обоих видах: имя выше кнопок, и шапка прыгала бы при
+  // переключении. С «!»: в deskBeta.css у подписи свой display.
+  const titleClass = switchShown && "max-md:!hidden";
+  // Под «Финстолом» новое на «Своей» не видно — говорим числом на переключателе.
+  const ownNews = !originalOpen
+    ? 0
+    : page.osDesk
+      ? osRequests.requests.length
+      : rows.filter((r) => r.highlight).length;
+  // Вкладка текущего месяца: null — «Основная» (стол ОС называет месяцем её),
+  // undefined — не знаем, и тогда молчим.
+  const currentTab =
+    page.mainTabMonthKey === monthKey
+      ? null
+      : page.autoMonthKey === monthKey
+        ? subPages.find((s) => s.id === page.autoMonthSubPageId && !s.isArchived)?.id
+        : undefined;
+  // Выдача и счётчики идут по ОТКРЫТОЙ вкладке, а месяцев под «Финстолом» не видно.
+  const staleTabUnderFin =
+    originalOpen &&
+    canEditData &&
+    tabScopeReady &&
+    currentTab !== undefined &&
+    currentTab !== activeSubPageId;
   // Счётчик у «Доступ к столу» в меню ⋯: сколько запросов на просмотр ждут
   // именно меня по этому столу.
   const pendingDeskRequests = requests.filter(
@@ -2384,6 +2433,12 @@ export default function DynamicTablePage() {
           // большим пальцем; теперь он плавающей кнопкой над списком.
           "page-header flex-wrap gap-x-4 gap-y-2 border-transparent bg-transparent py-2.5 max-sm:flex-nowrap max-sm:gap-x-2 max-sm:py-1.5 sm:flex-nowrap",
           beta && "desk-beta-head",
+          // С переключателем на телефоне две строки: «← · Своя | Финстол · ⋯»,
+          // под ней месяцы и «Статистика» — в одну они не помещаются. Порядок —
+          // `order`, а не вторая копия кнопок.
+          switchShown && "max-sm:flex-wrap max-sm:gap-y-1",
+          // На своём столе в «Финстоле» второй строки нет.
+          originalOpen && isOwnDesk && "max-sm:[&>[data-past-desk]]:hidden",
           chromeHidden && "hidden",
         )}
       >
@@ -2402,29 +2457,36 @@ export default function DynamicTablePage() {
             // На телефоне на СВОЁМ столе «Назад» не нужен (дом — нижняя панель),
             // если сюда не привели из другого раздела. На чужом столе остаётся.
             !cameFrom && isOwnDesk && "max-sm:hidden",
+            switchShown && "max-sm:-order-4",
           )}
         >
           <ArrowLeft className="h-4 w-4" />
-          <span className="hidden sm:inline">
+          {/* До 768 px рядом с переключателем слово отняло бы место у имени стола. */}
+          <span className={switchShown ? "hidden md:inline" : "hidden sm:inline"}>
             {cameFrom?.label ?? "Назад"}
           </span>
         </Button>
         {beta ? (
           // Бета: «герой» — над названием стола подпись «Мой стол · Ноябрь».
-          <div className="desk-beta-title min-w-0 shrink max-sm:hidden">
+          <div className={cn("desk-beta-title min-w-0 shrink max-sm:hidden", titleClass)}>
             <span className="desk-beta-eyebrow">
               {(isOwnDesk ? "Мой стол" : "Стол") + (page.osDesk ? " ОС" : "")}
               {!personalSpaceOpen ? (
                 <>
                   {" · "}
-                  {originalOpen ? "Оригинал" : (activeSubPage?.name ?? page.mainTabName ?? "Основная")}
+                  {originalOpen ? "Финстол" : (activeSubPage?.name ?? page.mainTabName ?? "Основная")}
                 </>
               ) : null}
             </span>
             <h1 className="truncate font-serif leading-none">{page.name}</h1>
           </div>
         ) : (
-          <h1 className="min-w-0 shrink truncate font-serif text-[22px] font-light leading-none tracking-[-0.01em] max-sm:hidden sm:text-[26px]">
+          <h1
+            className={cn(
+              "min-w-0 shrink truncate font-serif text-[22px] font-light leading-none tracking-[-0.01em] max-sm:hidden sm:text-[26px]",
+              titleClass,
+            )}
+          >
             {page.name}
           </h1>
         )}
@@ -2437,7 +2499,10 @@ export default function DynamicTablePage() {
                 active
                 tone="primary"
                 size="sm"
-                className="h-6 cursor-default gap-1 px-1.5 text-[11.5px] sm:h-6"
+                className={cn(
+                  "h-6 cursor-default gap-1 px-1.5 text-[11.5px] sm:h-6",
+                  originalOpen && isOwnDesk && "max-sm:hidden",
+                )}
               >
                 <Lock className="h-3 w-3" />
                 <span className="max-sm:sr-only">Только Owner</span>
@@ -2452,7 +2517,8 @@ export default function DynamicTablePage() {
         )}
         {/* На телефоне — только замок: с подписью сегменту месяцев оставалось
             90 px из 177, и «Ноя» с «···» уезжали за прокрутку. */}
-        {!canEditData && (
+        {/* В «Финстоле» правки нет ни у кого — там об этом говорит строка состояния. */}
+        {!canEditData && !originalOpen && (
           <Tooltip>
             <TooltipTrigger asChild>
               <span className="inline-flex shrink-0 cursor-default items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground max-sm:py-1.5">
@@ -2489,44 +2555,16 @@ export default function DynamicTablePage() {
             />
           </div>
         )}
-        {/* На телефоне месяцев в «Оригинале» нет — на их месте имя стола. */}
-        {originalOpen ? <p className="min-w-0 truncate text-[15px] font-semibold sm:hidden">{page.name}</p> : null}
-        <div className={cn("flex-1", !personalSpaceOpen && !originalOpen && "max-sm:hidden")} />
+        {/* На телефоне в «Финстоле» чужого стола на месте месяцев — имя: чей он. */}
+        {originalOpen && !isOwnDesk ? <p className="min-w-0 truncate text-[15px] font-semibold sm:hidden">{page.name}</p> : null}
+        {/* Перенос на вторую строку: сами по себе месяцы ужались бы в первую. */}
+        {switchShown && !(originalOpen && isOwnDesk) ? (
+          <div aria-hidden className="h-0 basis-full max-sm:-order-1 sm:hidden" />
+        ) : null}
+        <div className={cn("flex-1", !personalSpaceOpen && "max-sm:hidden")} />
         {/* Итоги по видимым строкам — свой маленький компонент на сторе:
             правка в таблице перерисовывает только его, а не всю страницу. */}
         {!beta && !originalOpen ? <DeskSummaryInline store={summaryStore} /> : null}
-        {/* «Обычный вид ↔ Оригинал». На телефоне на чужом столе (там ещё
-            «Назад» и замок) кнопка живёт в ⋯ — месяцам иначе нет места. */}
-        {original.available && !personalSpaceOpen ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-desk-original-toggle
-            aria-pressed={originalOpen}
-            aria-label={originalOpen ? "Вернуться в обычный вид" : "Оригинал — Google-таблица"}
-            title={
-              originalOpen
-                ? "Вернуться к таблице стола"
-                : isOwnDesk
-                  ? "Google-таблица: только ваши заказы, без правки"
-                  : "Google-таблица: заказы этого человека, без правки"
-            }
-            onClick={toggleOriginal}
-            className={cn(
-              "h-9 shrink-0 gap-1.5 rounded-lg px-2.5 text-[12.5px] font-semibold sm:h-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11",
-              originalOpen
-                ? "border-primary bg-primary/20 text-primary hover:bg-primary/25 hover:text-primary"
-                : "max-xl:min-w-9 max-xl:justify-center max-xl:px-0",
-              !originalOpen && !isOwnDesk && "max-sm:hidden",
-            )}
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
-            <span className={cn(!originalOpen && "hidden xl:inline")}>
-              {originalOpen ? "Обычный вид" : "Оригинал"}
-            </span>
-          </Button>
-        ) : null}
         {!personalSpaceOpen && !originalOpen ? (
           <Button
             type="button"
@@ -2572,13 +2610,40 @@ export default function DynamicTablePage() {
             <Plus className="h-3.5 w-3.5" /> Строка
           </Button>
         ) : null}
+        {/* Последним перед «⋯»: «Статистика» и «+ Заказ» под «Финстолом»
+            пропадают слева от него, и под пальцем он не ездит. */}
+        {switchShown ? (
+          <FinDeskSwitch
+            value={originalOpen ? "fin" : "own"}
+            onChange={handleDeskView}
+            label="Вид стола"
+            className="shrink-0 max-sm:-order-3 max-sm:flex-1"
+            attrs={{ "data-fin-switch": "" }}
+            options={[
+              {
+                value: "own",
+                label: "Своя",
+                title: "Стол в Nova — здесь работаем",
+                badge: ownNews || undefined,
+                badgeTitle: `${page.osDesk ? "Запросов технарей" : "Новых заказов"}: ${ownNews}`,
+                attrs: { "data-fin-own": "" },
+              },
+              {
+                value: "fin",
+                label: "Финстол",
+                title: "Из Google-таблицы — только смотрим",
+                attrs: { "data-desk-original-toggle": "" },
+              },
+            ]}
+          />
+        ) : null}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
               size="icon"
               aria-label="Ещё"
-              className="relative shrink-0"
+              className={cn("relative shrink-0", switchShown && "max-sm:-order-2")}
             >
               <MoreHorizontal className="h-4 w-4" />
               {personalSpaceOpen && (
@@ -2595,12 +2660,7 @@ export default function DynamicTablePage() {
             <DropdownMenuItem onClick={() => setChatOpen(true)}>
               <MessageSquare className="h-4 w-4" /> Чат страницы
             </DropdownMenuItem>
-            {original.available && !personalSpaceOpen && !originalOpen && !isOwnDesk ? (
-              <DropdownMenuItem className="sm:hidden" onClick={toggleOriginal}>
-                <FileSpreadsheet className="h-4 w-4" /> Оригинал
-              </DropdownMenuItem>
-            ) : null}
-            {/* Статистика и «На весь экран» — про таблицу стола; в «Оригинале» её на экране нет. */}
+            {/* Статистика и «На весь экран» — про таблицу стола; в «Финстоле» её на экране нет. */}
             {!originalOpen ? (
               <>
                 {/* В Signature пункт скрыт, пока в шапке видна кнопка «Статистика» — одна кнопка на действие. */}
@@ -2776,11 +2836,14 @@ export default function DynamicTablePage() {
         </div>
       )}
 
-      {rowsReadError && !rowsAccessPending && !rowsAccessDenied && !originalOpen && (
+      {/* И под «Финстолом»: пока строк нет, выдача и счётчики стоят. */}
+      {rowsReadError && !rowsAccessPending && !rowsAccessDenied && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-destructive/30 bg-destructive/[0.07] px-4 py-2 text-sm">
           <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
           <span className="min-w-0 flex-1">
-            <span className="font-medium">Строки не загрузились.</span>{" "}
+            <span className="font-medium">
+              {originalOpen ? "Строки «Своей» не загрузились." : "Строки не загрузились."}
+            </span>{" "}
             <span className="text-muted-foreground">
               {rowsReadError} Повторяем попытку сами.
             </span>
@@ -2847,21 +2910,46 @@ export default function DynamicTablePage() {
           />
         </div>
       ) : originalOpen ? (
-        <DeskOriginalView
-          key={page.id}
-          page={page}
-          uid={permissions.uid ?? ""}
-          state={original.state}
-          tab={original.tab}
-          onTab={original.setTab}
-          deskTabName={activeSubPage?.name ?? page.mainTabName ?? null}
-          isOwnDesk={isOwnDesk}
-          isLead={isLead}
-          isOwner={permissions.actsAsOwner}
-          ownerInDisguise={permissions.realRole === "owner" && !permissions.actsAsOwner}
-          amountsHidden={Boolean(activeWorkspace?.hideAmounts)}
-          members={members}
-        />
+        <>
+          {staleTabUnderFin ? (
+            <div
+              data-fin-tab-notice
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-warning/30 bg-warning/[0.07] px-4 py-2 text-sm"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+              <span className="min-w-0 flex-1">
+                <span className="font-medium">
+                  В «Своей» открыта вкладка «{activeSubPage?.name ?? page.mainTabName ?? "Основная"}».
+                </span>{" "}
+                <span className="text-muted-foreground">
+                  {page.osDesk
+                    ? "Пока она открыта, заказы текущего месяца не выдаются и не считаются."
+                    : "Пока она открыта, новые заказы этого месяца в ней не видны и не считаются."}
+                </span>
+              </span>
+              <Button size="sm" variant="outline" className="min-h-9 [@media(pointer:coarse)]:min-h-11" onClick={() => handleSelectTab(currentTab)}>
+                Открыть текущий месяц
+              </Button>
+            </div>
+          ) : null}
+          <DeskOriginalView
+            key={page.id}
+            page={page}
+            uid={permissions.uid ?? ""}
+            state={original.state}
+            view={original.view}
+            onView={original.setView}
+            tab={original.tab}
+            onTab={original.setTab}
+            deskTabName={activeSubPage?.name ?? page.mainTabName ?? null}
+            isOwnDesk={isOwnDesk}
+            isLead={isLead}
+            isOwner={permissions.actsAsOwner}
+            ownerInDisguise={permissions.realRole === "owner" && !permissions.actsAsOwner}
+            amountsHidden={Boolean(activeWorkspace?.hideAmounts)}
+            members={members}
+          />
+        </>
       ) : (
         <>
           {statsOpen ? (

@@ -1970,6 +1970,9 @@ html[data-ui-beta][data-ui-theme="strict"]:not([data-site-fx]) {
   --radius: 0.5rem;
   --os-radius: 8px;
   --desk-accent: 178 70% 55%;
+  /* «Финстол»: статусы «В работе» и «До работы». */
+  --fin-work: 210 90% 65%;
+  --fin-prep: 40 30% 62%;
 
   /* Второй цвет и градиент акцента: бирюза → фиолет. */
   --beta-violet: 258 90% 76%;
@@ -2026,6 +2029,9 @@ html[data-ui-beta][data-ui-theme="live"]:not([data-site-fx]) {
   --radius: 0.75rem;
   --os-radius: 14px;
   --desk-accent: 339 68% 54% !important;
+  /* «Финстол»: те же два тона, темнее — под светлый фон. */
+  --fin-work: 215 75% 42%;
+  --fin-prep: 40 45% 34%;
 
   --beta-accent-soft: hsl(340 75% 94%);
   --beta-accent-ink: hsl(337 69% 42%);
