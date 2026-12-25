@@ -232,6 +232,8 @@ export async function signInWithEmail(email: string, password: string) {
 
 /** Explicit user logout only. Never call this from a Firestore permission error. */
 export async function signOutUser() {
+  // Кабинет стажёра — у него свой вход, на лендинге компании ему делать нечего.
+  const home = /^\/intern\/?$/.test(window.location.pathname) ? "/intern" : "/";
   clearRedirectFlag();
   // Метка «стереть кэш» — ДО выхода: реакция приложения на выход может
   // увести страницу раньше, чем мы дойдём до следующих строк.
@@ -244,7 +246,7 @@ export async function signOutUser() {
   // кэши на модулях (столы дашборда, сводки ОС, leaderboard) принадлежат
   // вышедшему. Следующий, кто войдёт в этой же вкладке, иначе сначала получал
   // бы его снимки — заказы, выданные «ему», строки его столов.
-  window.location.replace("/");
+  window.location.replace(home);
 }
 
 export function subscribeToAuthChanges(callback: (user: User | null) => void) {

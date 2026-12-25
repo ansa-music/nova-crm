@@ -12,6 +12,7 @@ import { useWorkspaceListBootstrap } from "@/hooks/useWorkspace";
 import { useAppBootstrap } from "@/hooks/useAppBootstrap";
 import { wasGoogleRedirectPending } from "@/firebase/auth";
 import { joinPathAfterLogin, rememberCompanyIntentFromLocation, rememberJoinIntentFromPath } from "@/utils/joinIntent";
+import { useInternGate, type InternGateScreen } from "@/utils/internGate";
 import { SiteStatusBanner } from "@/components/common/SiteStatusBanner";
 import { TableDiagPanel } from "@/components/table/TableDiagPanel";
 import { useBootstrapStore } from "@/store/bootstrapStore";
@@ -256,6 +257,23 @@ function RedirectIfAuthed({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/**
+ * Действующему стажёру открыт только его кабинет — с любого адреса
+ * (`utils/internGate.ts`). Заставка остаётся и под самим переходом: пока
+ * качается код кабинета, экран иначе был бы пустым.
+ */
+function InternGate({ screen, children }: { screen: InternGateScreen; children: React.ReactNode }) {
+  const { phase } = useAppBootstrap();
+  const gate = useInternGate(screen);
+  if (gate === "site") return <>{children}</>;
+  return (
+    <>
+      <AppBootScreen phase={phase === "no-workspace" ? "workspaces" : phase} />
+      {gate === "intern" ? <Navigate to="/intern" replace /> : null}
+    </>
+  );
+}
+
 function RouteFallback() {
   return <AppBootScreen phase="workspace-data" />;
 }
@@ -283,6 +301,7 @@ function AppShell() {
             path="/join/p/:token"
             element={
               <RequireAuth>
+                {/* Без InternGate: личную ссылку даёт руководство — это и есть «взяли в команду». */}
                 <PersonInvitePage />
               </RequireAuth>
             }
@@ -291,20 +310,20 @@ function AppShell() {
             path="/join/:workspaceId"
             element={
               <RequireAuth>
-                <JoinWorkspacePage />
+                <InternGate screen="bare"><JoinWorkspacePage /></InternGate>
               </RequireAuth>
             }
           />
           {/* Кабинет стажёра: свой вход и своя страница, без AppLayout (раздел «Стажёры»). */}
-          <Route path="/intern" element={<InternPortalPage />} />
-          <Route path="/welcome" element={<LandingPage />} />
+          <Route path="/intern" element={<InternGate screen="portal"><InternPortalPage /></InternGate>} />
+          <Route path="/welcome" element={<InternGate screen="bare"><LandingPage /></InternGate>} />
           <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/terms" element={<TermsPage />} />
           <Route
             path="/start"
             element={
               <RequireAuth>
-                <StartCompanyPage />
+                <InternGate screen="bare"><StartCompanyPage /></InternGate>
               </RequireAuth>
             }
           />
@@ -312,7 +331,7 @@ function AppShell() {
             path="/"
             element={
               <RequireAuth>
-                <AppLayout />
+                <InternGate screen="app"><AppLayout /></InternGate>
               </RequireAuth>
             }
           >
@@ -354,7 +373,7 @@ function AppShell() {
             <Route path="messages/:peerUid" element={<ModuleGate module="chat"><MessagesPage /></ModuleGate>} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>
-          <Route path="*" element={<NotFoundPage />} />
+          <Route path="*" element={<InternGate screen="bare"><NotFoundPage /></InternGate>} />
         </Routes>
       </Suspense>
     </BrowserRouter>

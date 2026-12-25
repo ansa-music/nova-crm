@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { supabaseRows } from "@/lib/supabaseRows";
 import { isSbMissingError } from "@/services/sb/sbCollections";
-import { withDbTimeout } from "@/utils/dbError";
+import { networkErrorText, withDbTimeout } from "@/utils/dbError";
 
 /**
  * «Стажёры» (14.11.2026, SQL 20261055_interns.sql).
@@ -291,18 +291,6 @@ export function internStateOf(intern: Intern): InternState {
   return nextStage(intern.tasks) === null ? "done" : "waiting";
 }
 
-export const INTERN_STATE_LABEL: Record<InternState, string> = {
-  promoted: "В команде",
-  archived: "В архиве",
-  confirm: "Ждёт подтверждения",
-  invited: "Не вошёл",
-  review: "На проверке",
-  returned: "На доработке",
-  working: "В работе",
-  waiting: "Ждёт задание",
-  done: "Все этапы пройдены",
-};
-
 /** Порядок списка: сначала то, что ждёт ответственного. */
 const STATE_ORDER: Record<InternState, number> = {
   confirm: 0,
@@ -361,6 +349,8 @@ export function normalizeInternCode(raw: string): string {
 
 export function internErrorText(error: { code?: string; message?: string }, fallback: string): string {
   const msg = error.message ?? "";
+  const offline = networkErrorText(msg);
+  if (offline) return offline;
   if (isSbMissingError(error)) return "Раздел «Стажёры» ещё не включён в базе — нужен свежий SQL (деплой его накатывает сам).";
   if (msg.includes("suspended")) return "Доступ компании приостановлен.";
   if (msg.includes("only owner")) return "Это может только Owner.";
@@ -384,7 +374,7 @@ export function internErrorText(error: { code?: string; message?: string }, fall
   if (msg.includes("scenario required")) return "Впишите сценарий.";
   if (msg.includes("title required")) return "Впишите название.";
   if (msg.includes("too many templates")) return "В библиотеке уже 300 заданий — удалите ненужные.";
-  if (msg.includes("bad stage")) return "Неизвестный этап.";
+  if (msg.includes("bad stage")) return "Такого уровня нет.";
   if (msg.includes("note required")) return "Напишите, что исправить.";
   if (msg.includes("too long")) return "Слишком длинный текст.";
   if (msg.includes("too many interns")) return "Слишком много стажёров — уберите ушедших в архив.";
@@ -572,7 +562,7 @@ export async function manageIntern(ws: string, id: string, action: InternManageA
 }
 
 export async function saveInternStageNote(ws: string, stage: InternStage, text: string) {
-  await rpc("intern_set_stage_note", { p_workspace: ws, p_stage: stage, p_text: text }, "Не удалось сохранить инструкцию этапа", () => null);
+  await rpc("intern_set_stage_note", { p_workspace: ws, p_stage: stage, p_text: text }, "Не удалось сохранить промпты уровня", () => null);
   await afterStaffWrite(ws);
 }
 
@@ -607,17 +597,6 @@ export async function deleteInternTemplate(ws: string, id: string) {
 }
 
 // --- Полный контроль ответственного (SQL 20261057) ---------------------
-
-/** Правка выданного задания: этап, сценарий, инструкция. */
-export async function editInternTask(ws: string, taskId: string, stage: InternStage, scenario: string, instructions: string) {
-  await rpc(
-    "intern_task_edit",
-    { p_workspace: ws, p_task: taskId, p_stage: stage, p_scenario: scenario, p_instructions: instructions },
-    "Не удалось изменить задание",
-    () => null
-  );
-  await afterStaffWrite(ws);
-}
 
 /** Изменить поставленную оценку и комментарий. */
 export async function regradeInternTask(ws: string, taskId: string, score: number, review: string) {
@@ -719,11 +698,6 @@ export async function gradeInternTask(ws: string, taskId: string, score: number,
 
 export async function returnInternTask(ws: string, taskId: string, note: string) {
   await rpc("intern_return", { p_workspace: ws, p_task: taskId, p_note: note }, "Не удалось вернуть на доработку", () => null);
-  await afterStaffWrite(ws);
-}
-
-export async function cancelInternTask(ws: string, taskId: string) {
-  await rpc("intern_cancel", { p_workspace: ws, p_task: taskId }, "Не удалось отменить задание", () => null);
   await afterStaffWrite(ws);
 }
 

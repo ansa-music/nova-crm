@@ -166,7 +166,7 @@ export default function JoinWorkspacePage() {
         {/* Стажёр не участник компании — его кабинет отдельно (раздел «Стажёры»). */}
         <p className="-mt-2 text-[12px] text-muted-foreground">
           Вы стажёр?{" "}
-          <Link to="/intern" className="text-primary underline-offset-2 hover:underline">
+          <Link to="/intern" className="inline-block text-primary underline-offset-2 hover:underline [@media(pointer:coarse)]:py-3.5">
             Кабинет стажёра
           </Link>
         </p>

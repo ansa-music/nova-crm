@@ -32,6 +32,14 @@ export default function LoginPage() {
           О продукте
         </Link>
       </p>
+      {company ? null : (
+        <p className="mt-1 text-center text-[12px] text-muted-foreground">
+          Вы стажёр?{" "}
+          <Link to="/intern" className="inline-block py-2 text-primary underline-offset-2 hover:underline [@media(pointer:coarse)]:py-3.5">
+            Кабинет стажёра
+          </Link>
+        </p>
+      )}
     </AuthLayout>
   );
 }

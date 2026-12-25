@@ -26,7 +26,7 @@ export const loadOsSheetPage = () => import("@/pages/OsSheetPage");
 export const loadAbsPage = () => import("@/pages/AbsPage");
 export const loadWeeklyRatingPage = () => import("@/pages/WeeklyRatingPage");
 export const loadPromptsPage = () => import("@/pages/PromptsPage");
-export const loadInternsPage = () => import("@/pages/InternsPage");
+export const loadInternsPage = () => import("@/components/interns/desk/DeskPage");
 export const loadLeadBoardPage = () => import("@/pages/LeadBoardPage");
 export const loadBigOrdersPage = () => import("@/pages/BigOrdersPage");
 export const loadReportsPage = () => import("@/pages/ReportsPage");

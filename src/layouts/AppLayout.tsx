@@ -35,6 +35,7 @@ import { Button } from "@/components/ui/button";
 import { TableChromeExit } from "@/components/table/TableChromeExit";
 import { useActiveWorkspaceDataBootstrap } from "@/hooks/useWorkspace";
 import { NavModelProvider } from "@/hooks/useNavModel";
+import { useAuthStore } from "@/store/authStore";
 import { useWorkspaceStore } from "@/store/workspaceStore";
 import { useAppBootstrap } from "@/hooks/useAppBootstrap";
 import { usePresenceHeartbeat } from "@/hooks/usePresenceHeartbeat";
@@ -75,20 +76,35 @@ import { MiniGameHost } from "@/components/common/MiniGameHost";
 import { isWorkspaceAdmin } from "@/utils/adminAccess";
 import { companyStartPath, FALLBACK_JOIN_WORKSPACE_ID, getJoinIntent, getPersonInvite } from "@/utils/joinIntent";
 import { isInternDevice } from "@/utils/internDevice";
+import { internSeatOf, useInternGate } from "@/utils/internGate";
 
 
 function NoWorkspaceJoinRedirect() {
+  const uid = useAuthStore((s) => s.firebaseUser?.uid ?? null);
   // Пришёл по ссылке регистрации компании — туда, а не заявкой в чужую.
   const company = companyStartPath();
   if (company) return <Navigate to={company} replace />;
-  // На этом устройстве входил стажёр (не участник компании) — в его кабинет,
-  // а не заявкой в компанию.
-  if (isInternDevice()) return <Navigate to="/intern" replace />;
+  // Действующего стажёра сюда не пускает InternGate (App.tsx). Стажировку
+  // закрыли — кабинет это объяснит. Метка общая на компьютер, поэтому человека,
+  // про которого база ответила «не стажёр», она не касается.
+  if (isInternDevice() && internSeatOf(uid) !== "none") return <Navigate to="/intern" replace />;
   // Пришёл по ссылке «Это вы?» (этап E) — туда, а не заявкой.
   const personToken = getPersonInvite();
   if (personToken) return <Navigate to={`/join/p/${encodeURIComponent(personToken)}`} replace />;
   const id = getJoinIntent() || FALLBACK_JOIN_WORKSPACE_ID;
   return <Navigate to={`/join/${id}`} replace />;
+}
+
+/** Убрали из компании, но место стажёра действует — в его кабинет, а не к форме «попросить доступ». */
+function RemovedOrIntern() {
+  const gate = useInternGate("removed");
+  if (gate === "site") return <RemovedFromWorkspace />;
+  return (
+    <>
+      <AppBootScreen phase="workspace-data" />
+      {gate === "intern" ? <Navigate to="/intern" replace /> : null}
+    </>
+  );
 }
 
 export function AppLayout() {
@@ -223,7 +239,7 @@ export function AppLayout() {
   // workspace (id остался в профиле), либо заявку ещё не приняли. Без этой
   // ветки человек попадал в пустую оболочку без единой кнопки.
   if (permissions.isResolved && !permissions.hasMembership) {
-    return <RemovedFromWorkspace />;
+    return <RemovedOrIntern />;
   }
 
   // Администратор платформы проходит всегда — иначе он не смог бы посмотреть

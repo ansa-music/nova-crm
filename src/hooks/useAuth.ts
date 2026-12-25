@@ -278,9 +278,12 @@ export function useAuthBootstrap() {
           setBootError(error instanceof Error ? error.message : String(error));
         }
         setProfileResolved(true);
-        toast.error("Не удалось загрузить профиль", {
-          description: error instanceof Error ? error.message : "Попробуйте обновить страницу.",
-        });
+        // Кабинету стажёра профиль не нужен: там своё сообщение о связи.
+        if (window.location.pathname !== "/intern") {
+          toast.error("Не удалось загрузить профиль", {
+            description: error instanceof Error ? error.message : "Попробуйте обновить страницу.",
+          });
+        }
       } finally {
         setLoading(false);
       }

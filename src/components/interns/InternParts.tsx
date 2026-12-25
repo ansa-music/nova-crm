@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { Check, Copy, Trophy } from "lucide-react";
-import { INTERN_STAGES, openTaskOf, stageScore, type InternStage, type InternTask } from "@/services/internService";
+import { Check, Copy } from "lucide-react";
+import { INTERN_STAGES, stageScore, type InternStage, type InternTask } from "@/services/internService";
 import { cn } from "@/utils/cn";
 
 /**
@@ -269,58 +269,6 @@ export function countSections(text: string): number {
   return splitSections(splitBlocks(text)).filter((s) => s.heading !== null).length;
 }
 
-/**
- * Путь стажировки для кабинета: четыре этапа кружками с линией между ними,
- * пройденный — с оценкой, текущий — пульсирует, впереди — номер; в конце —
- * «В команду».
- */
-export function JourneyMap({ tasks }: { tasks: readonly InternTask[] }) {
-  const open = openTaskOf(tasks);
-  const steps = INTERN_STAGES.map((s, i) => {
-    const score = stageScore(tasks, s.key);
-    const current = open?.stage === s.key;
-    return { ...s, i, score, current, done: score !== null && !current };
-  });
-  return (
-    <ol className="relative grid grid-cols-5" aria-label="Путь стажировки">
-      <span className="pointer-events-none absolute left-[10%] right-[10%] top-[18px] h-0.5 bg-border" aria-hidden />
-      {steps.map((s) => (
-        <li key={s.key} className="relative flex flex-col items-center gap-1 text-center" aria-current={s.current ? "step" : undefined}>
-          <span
-            className={cn(
-              "relative z-[1] flex h-9 w-9 items-center justify-center rounded-full border-2 text-sm font-semibold",
-              s.current
-                ? "border-primary bg-primary text-primary-foreground"
-                : s.done
-                  ? "border-success bg-success text-white"
-                  : "border-border bg-background text-muted-foreground"
-            )}
-          >
-            {s.done ? <Check className="h-4 w-4" aria-hidden /> : s.i + 1}
-          </span>
-          <span className={cn("text-[12px] font-medium leading-tight", s.current ? "text-primary" : s.done ? "text-foreground" : "text-muted-foreground")}>
-            {s.label}
-          </span>
-          <span className="h-4 text-[11px] leading-4">
-            {s.current ? (
-              <span className="text-primary">сейчас</span>
-            ) : s.score !== null ? (
-              <span className={cn("rounded px-1 font-mono font-semibold", scoreTone(s.score))}>{s.score}/10</span>
-            ) : null}
-          </span>
-        </li>
-      ))}
-      <li className="relative flex flex-col items-center gap-1 text-center">
-        <span className="relative z-[1] flex h-9 w-9 items-center justify-center rounded-full border-2 border-dashed border-success/50 bg-background text-success">
-          <Trophy className="h-4 w-4" aria-hidden />
-        </span>
-        <span className="text-[12px] font-medium leading-tight text-muted-foreground">В команду</span>
-        <span className="h-4" />
-      </li>
-    </ol>
-  );
-}
-
 /** Тон оценки: 1–4 красный, 5–7 янтарь, 8–10 зелёный. */
 export function scoreTone(score: number): string {
   if (score >= 8) return "border-success/40 bg-success/[0.12] text-success";
@@ -342,45 +290,7 @@ export function ScoreChip({ score, className }: { score: number; className?: str
   );
 }
 
-/**
- * Четыре этапа по очереди: пройденный — с оценкой, текущий (открытое задание)
- * — подсвечен, остальные — пустые.
- */
-export function StageTrack({ tasks, size = "md" }: { tasks: readonly InternTask[]; size?: "sm" | "md" }) {
-  const open = openTaskOf(tasks);
-  return (
-    <ol className={cn("grid grid-cols-4 gap-1", size === "md" ? "text-[12px]" : "text-[11px]")} aria-label="Этапы стажировки">
-      {INTERN_STAGES.map((s) => {
-        const score = stageScore(tasks, s.key);
-        const current = open?.stage === s.key;
-        return (
-          <li
-            key={s.key}
-            className={cn(
-              "flex min-w-0 items-center justify-between gap-1 rounded-md border px-1.5",
-              size === "md" ? "h-8" : "h-7",
-              current
-                ? "border-primary/50 bg-primary/[0.10] text-primary"
-                : score !== null
-                  ? "border-border bg-muted/40 text-foreground"
-                  : "border-dashed border-border text-muted-foreground"
-            )}
-            aria-current={current ? "step" : undefined}
-          >
-            <span className="truncate font-medium">{s.label}</span>
-            {score !== null ? (
-              <span className={cn("shrink-0 rounded px-1 font-mono font-semibold tabular-nums", scoreTone(score))}>{score}</span>
-            ) : current ? (
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
-            ) : null}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-/** Выбор этапа — четыре кнопки, следующий по очереди отмечен. */
+/** Выбор уровня — четыре кнопки, следующий по очереди отмечен. */
 export function StagePicker({
   value,
   onChange,
@@ -393,7 +303,7 @@ export function StagePicker({
   tasks: readonly InternTask[];
 }) {
   return (
-    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="radiogroup" aria-label="Этап">
+    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="radiogroup" aria-label="Уровень">
       {INTERN_STAGES.map((s) => {
         const on = value === s.key;
         const done = stageScore(tasks, s.key) !== null;
@@ -433,7 +343,7 @@ export function ScorePicker({ value, onChange }: { value: number | null; onChang
             aria-checked={on}
             onClick={() => onChange(n)}
             className={cn(
-              "flex min-h-11 items-center justify-center rounded-lg border font-mono text-base font-semibold tabular-nums transition-colors sm:min-h-10",
+              "flex min-h-11 items-center justify-center rounded-lg border font-mono text-base font-semibold tabular-nums transition-colors sm:min-h-10 [@media(pointer:coarse)]:min-h-11",
               on ? cn(scoreTone(n), "ring-2 ring-current") : "border-border hover:bg-accent"
             )}
           >

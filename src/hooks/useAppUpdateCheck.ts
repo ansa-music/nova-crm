@@ -6,6 +6,7 @@ import { flushHistory } from "@/services/historyService";
 import { sbWaitForPendingWrites } from "@/services/rows/supabaseRowStore";
 import { waitTechSyncIdle } from "@/services/rows/techSync";
 import { dbQuotaHit } from "@/utils/dbError";
+import { currentEntry, latestEntry } from "@/utils/siteVersion";
 import { userIsBusy } from "@/utils/userIsBusy";
 import { useWorkspace } from "@/hooks/useWorkspace";
 
@@ -85,23 +86,6 @@ function markAutoReload() {
 }
 
 /**
- * Главный бандл ЭТОГО сайта. Только свой origin: расширение браузера может
- * вставить свой `…/assets/index-XXXX.js` раньше нашего, и тогда «новая
- * версия» находилась бы всегда.
- */
-function currentEntry(): string | null {
-  for (const script of Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="module"][src*="/assets/index-"]'))) {
-    try {
-      const url = new URL(script.src, window.location.href);
-      if (url.origin === window.location.origin) return url.pathname;
-    } catch {
-      /* кривой src — не наш */
-    }
-  }
-  return null;
-}
-
-/**
  * Перезагрузить, но сначала дождаться, пока уйдут на сервер последние правки
  * (кэш Firestore только в памяти — оборванная запись пропала бы). Не дольше
  * 4 с: без сети ждать бесконечно нельзя.
@@ -166,13 +150,6 @@ function scheduleForcedReload(reason: "owner") {
     void reloadSafely();
   };
   window.setTimeout(attempt, COUNTDOWN_MS);
-}
-
-async function latestEntry(): Promise<string | null> {
-  const res = await fetch(`/index.html?check=${Date.now()}`, { cache: "no-store" });
-  if (!res.ok) return null;
-  const html = await res.text();
-  return html.match(/\/assets\/index-[\w-]+\.js/)?.[0] ?? null;
 }
 
 export function useAppUpdateCheck() {

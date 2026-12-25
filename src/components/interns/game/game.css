@@ -1,0 +1,142 @@
+/*
+  Игра стажёра — своя тема поверх сайта: мир яркий, как макет съёмочной
+  площадки, а панели — белый картон с чернильным текстом. Токены сайта
+  переопределяются, пока открыта игра (`html[data-intern-game]`), поэтому
+  обычные Button/Input/Dialog и тосты сами становятся «игровыми».
+*/
+html[data-intern-game][data-ui-beta][data-ui-theme],
+html[data-intern-game]:root {
+  color-scheme: light;
+  --background: 246 60% 97% !important;
+  --foreground: 247 38% 18% !important;
+  --card: 0 0% 100% !important;
+  --card-foreground: 247 38% 18% !important;
+  --popover: 0 0% 100% !important;
+  --popover-foreground: 247 38% 18% !important;
+  --primary: 351 70% 48% !important;
+  --primary-foreground: 0 0% 100% !important;
+  --secondary: 246 45% 94% !important;
+  --secondary-foreground: 247 38% 18% !important;
+  --muted: 246 45% 95% !important;
+  --muted-foreground: 247 16% 40% !important;
+  --accent: 246 50% 93% !important;
+  --accent-foreground: 247 38% 18% !important;
+  --destructive: 8 74% 42% !important;
+  --destructive-foreground: 0 0% 100% !important;
+  --success: 158 72% 28% !important;
+  --warning: 30 100% 32% !important;
+  --border: 246 34% 87% !important;
+  --input: 246 34% 82% !important;
+  --ring: 351 70% 48% !important;
+  --beta-accent-ink: hsl(351 70% 42%) !important;
+  --game-ink: #221f3d;
+  --game-edge: #c9c4e6;
+  --game-sun: #ffc234;
+  --game-display: "Unbounded", "Onest", "Inter", system-ui, sans-serif;
+  --game-text: "Onest", "Inter", system-ui, sans-serif;
+}
+html[data-intern-game] body {
+  background: hsl(246 60% 97%);
+  color: hsl(247 38% 18%);
+  font-family: var(--game-text) !important;
+}
+
+/* Главная кнопка окон сайта (подтверждение сдачи) в игре — сплошная, без градиента темы. */
+html[data-intern-game] [data-size].bg-primary:not(:disabled) {
+  background-image: none !important;
+  background-color: hsl(var(--primary)) !important;
+  color: #fff !important;
+  box-shadow: none !important;
+}
+/* Рядом с толстыми рамками тонкие значки сайта (1.25) теряются. */
+html[data-intern-game] .lucide { stroke-width: 2.1; }
+
+.ig-root { font-family: var(--game-text); color: hsl(var(--foreground)); }
+.ig-display { font-family: var(--game-display) !important; letter-spacing: -0.02em; }
+
+/* Панель — лист картона: толстая нижняя кромка вместо мягкой тени. */
+.ig-panel {
+  background: #fff;
+  border: 2px solid var(--game-ink);
+  border-radius: 22px;
+  box-shadow: 0 6px 0 rgb(34 31 61 / 0.9);
+}
+.ig-panel-flat { background: #fff; border: 2px solid var(--game-edge); border-radius: 16px; }
+
+/* Кнопка-клавиша: нажимается вниз. */
+.ig-btn {
+  --btn: hsl(351 70% 48%);
+  --btn-edge: hsl(351 70% 34%);
+  --btn-ink: #fff;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-height: 48px;
+  padding: 0.7rem 1.25rem;
+  border-radius: 16px;
+  background: var(--btn);
+  color: var(--btn-ink);
+  font-family: var(--game-display);
+  font-weight: 600;
+  font-size: 0.95rem;
+  line-height: 1.15;
+  text-align: center;
+  box-shadow: 0 5px 0 var(--btn-edge);
+  transition: transform 90ms ease-out, box-shadow 90ms ease-out, filter 120ms;
+  -webkit-tap-highlight-color: transparent;
+}
+.ig-btn:hover { filter: brightness(1.06); }
+.ig-btn:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--btn-edge); }
+/* `!important`: общее кольцо фокуса сайта стёрло бы нижнюю кромку и покрасило бы обводку. */
+.ig-btn:focus-visible { outline: 3px solid var(--game-ink) !important; outline-offset: 3px !important; box-shadow: 0 5px 0 var(--btn-edge) !important; }
+.ig-btn[data-tone="paper"]:focus-visible { box-shadow: 0 4px 0 var(--btn-edge) !important; }
+.ig-btn:disabled { filter: grayscale(0.5) opacity(0.6); pointer-events: none; }
+.ig-btn[data-tone="sun"] { --btn: #ffc234; --btn-edge: #c98a00; --btn-ink: #221f3d; }
+.ig-btn[data-tone="mint"] { --btn: hsl(158 72% 28%); --btn-edge: hsl(158 72% 18%); }
+.ig-btn[data-tone="paper"] { --btn: #fff; --btn-edge: var(--game-ink); --btn-ink: var(--game-ink); border: 2px solid var(--game-ink); box-shadow: 0 4px 0 var(--btn-edge); }
+.ig-btn[data-tone="level"] { --btn: var(--level, #5b57c9); --btn-edge: color-mix(in srgb, var(--level, #5b57c9) 68%, #000); }
+.ig-btn[data-size="lg"] { min-height: 58px; font-size: 1.08rem; border-radius: 18px; }
+.ig-btn[data-size="sm"] { min-height: 44px; padding: 0.5rem 0.9rem; font-size: 0.82rem; border-radius: 13px; }
+
+/* Кинолента: перфорация сверху и снизу. */
+.ig-film {
+  background:
+    repeating-linear-gradient(90deg, transparent 0 6px, #fff 6px 14px, transparent 14px 20px) 0 5px / 20px 7px repeat-x,
+    repeating-linear-gradient(90deg, transparent 0 6px, #fff 6px 14px, transparent 14px 20px) 0 calc(100% - 5px) / 20px 7px repeat-x,
+    var(--game-ink);
+  border-radius: 12px;
+  padding: 17px 10px;
+}
+
+/* Окна сайта в игре (подтверждение сдачи): на касании их кнопки ниже пальца. */
+@media (pointer: coarse) {
+  html[data-intern-game] [role="dialog"] button[data-size]:not(.ig-btn),
+  html[data-intern-game] [role="alertdialog"] button[data-size]:not(.ig-btn) { min-height: 44px; }
+}
+
+/* Телефон на боку: название уровня и шаги — одной строкой, иначе на само задание остаётся щель. */
+@media (max-height: 480px) {
+  .ig-level.ig-root { display: grid; grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr) auto; background: var(--level); }
+  .ig-level > header, .ig-level > header > div:last-child { display: contents; }
+  .ig-level > header > div:first-child, .ig-level > header svg:not(.lucide), .ig-level > header .rounded-full { display: none; }
+  .ig-level-name { grid-area: 1 / 1; align-self: center; max-width: 9.5rem; padding-left: max(14px, env(safe-area-inset-left)); color: #fff; }
+  .ig-level-name > h2 { font-size: 17px; }
+  .ig-level-name > p { display: none; }
+  .ig-level > header button { grid-area: 1 / 3; align-self: center; margin-right: max(4px, env(safe-area-inset-right)); color: #fff; }
+  .ig-level > nav { grid-area: 1 / 2; border: 0; background: none !important; padding-block: 4px !important; }
+  .ig-level > [data-ig-scroll] { grid-area: 2 / 1 / 3 / 4; }
+  .ig-level > [data-ig-scroll] + div { grid-area: 3 / 1 / 4 / 4; padding-block: 6px 9px; }
+  .ig-level .ig-btn[data-size="lg"] { min-height: 44px; padding-block: 0.3rem; font-size: 0.95rem; }
+}
+
+@keyframes ig-pop { 0% { transform: scale(0.4); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes ig-rec { 0%, 55% { opacity: 1; } 60%, 100% { opacity: 0.25; } }
+.ig-pop { animation: ig-pop 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+.ig-rec { animation: ig-rec 1.4s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ig-pop, .ig-rec { animation: none; }
+  .ig-btn { transition: none; }
+}
