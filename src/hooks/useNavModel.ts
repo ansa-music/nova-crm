@@ -420,12 +420,15 @@ function buildDefaultSections(inp: NavInputs, g: NavGates, sig: NavSignals, desk
         {
           key: DESKS_ITEM_KEY,
           to: "/desks",
-          label: term("desk", "many", site),
+          label: term("desk", "many", site) === "Столы" ? "Технари" : term("desk", "many", site),
           icon: LayoutGrid,
           show: g.showDeskNav,
           children: deskShortcuts,
         },
-        { key: "technicians", to: "/technicians", label: term("technician", "many", site), icon: HardHat, show: g.showTechniciansNav },
+        { key: "technicians", to: "/technicians",
+          label: g.showDeskNav && term("desk", "many", site) === "Столы" && term("technician", "many", site) === "Технари"
+            ? "Профили технарей" : term("technician", "many", site),
+          icon: HardHat, show: g.showTechniciansNav },
         // «Очередь ОС» (12.12.2026): кому следующий заказ. Только ОС (любой
         // ролью), Тимлид, Тимлид+ и Owner — база отказывает остальным тоже.
         {

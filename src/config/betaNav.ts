@@ -134,7 +134,7 @@ export function buildBetaNav(
   // столом», и «Грок лимит» — если он у роли есть (ОС его не видит).
   if (desks && !used.has(desks.key)) {
     used.add(desks.key);
-    main.push({ ...desks, key: BETA_KEYS.desks, label: "Столы", icon: LayoutDashboard, children: undefined });
+    main.push({ ...desks, key: BETA_KEYS.desks, label: "Технари", icon: LayoutDashboard, children: undefined });
   }
   const grok = byKey.get("grok");
   if (grok) {
