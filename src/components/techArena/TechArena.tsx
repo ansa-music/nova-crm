@@ -4,6 +4,8 @@ import type {WorkspaceMember,WorkspacePage} from "@/types";
 import {MemberAvatar} from "@/components/common/MemberAvatar";
 import {useAmountsHidden} from "@/hooks/useAmountsHidden";
 import {useUrlState} from "@/hooks/useUrlState";
+import {useNavModel} from "@/hooks/useNavModel";
+import {DESKS_ITEM_KEY} from "@/config/nav";
 import {useAbsSheet} from "@/services/absSheetService";
 import {currentMonthSubPageId} from "@/services/monthTabService";
 import {formatCurrency} from "@/utils/format";
@@ -11,23 +13,25 @@ import {personLabel} from "@/utils/peopleDesks";
 import {deskFromLocation,deskHref,deskNavState} from "@/utils/deskLinks";
 import {monthOfPeriod} from "@/utils/periods";
 import {Portrait} from "./Portrait";
-import {Radar, average, type Values} from "./Radar";
+import {Radar} from "./Radar";
+import {average,rating,scoreLabel,type Values} from "./ranking";
 import {payroll,lookup,payrollUrl,ratingsApp,readRatings,payName} from "./sources";
 import "./arena.css";
 import {Setup,useSnapshot} from "./Sync";
-import {useReport,stamp,ImportScores} from "./Report";
+import {useReport,stamp,ImportScores,QualityEditor} from "./Report";
 import {ChevronLeft,ChevronRight,Search,Wallet,Activity,CheckCircle2,Layers3} from "lucide-react";
 
 type Props = {
  team:{member:WorkspaceMember;desks:WorkspacePage[];summary:{total:number;done:number;busy:number}|null}[];
- workspace:string;period:string;uid:string;owner:boolean;
+ workspace:string;period:string;uid:string;owner:boolean;showOrders:boolean;
 };
-export default function TechArena({team,workspace,period,uid,owner}:Props){
+export default function TechArena({team,workspace,period,uid,owner,showOrders}:Props){
  const location=useLocation();
+ const hasDesks=useNavModel().items.some(item=>item.key===DESKS_ITEM_KEY);
  const [selected,select]=useUrlState<string>("tech","",{replace:true});
  const [other,compare]=useState("");
  const [query,search]=useState("");
- const [mode,changeMode]=useState<"survey"|"skills">("survey");
+ const [mode,changeMode]=useState<"rating"|"survey"|"skills">("rating");
  const [sort,order]=useState("score");
  const hidden=useAmountsHidden();
  const abs=useAbsSheet(workspace,!hidden,true);
@@ -38,7 +42,9 @@ export default function TechArena({team,workspace,period,uid,owner}:Props){
  const payNames=names.map(payName);
  const sync=useSnapshot(workspace,month);
  const report=useReport(workspace,month);
- const survey=mode==="survey"&&report.scores.size>0;
+ const survey=mode!=="skills"&&report.scores.size>0;
+ const ranked=survey&&mode==="rating";
+ const mostAnswers=Math.max(0,...Array.from(report.scores.values(),entry=>entry[1]));
  const payTable=monthly.size?monthly:report.pay;
  const checked=monthly.size?abs.seenAt:report.checked;
  const profiles=team.map(({member,desks,summary},i)=>{
@@ -47,9 +53,13 @@ export default function TechArena({team,workspace,period,uid,owner}:Props){
    const entry=lookup(report.scores,payNames[i],payNames);
    const feedback=entry?.slice(2).map(x=>typeof x==="number"?x:null);
    const skills=row?.slice(2).map(x=>typeof x==="number"?x:null)??lookup(scores,name,names);
+   const quality=report.quality.get(id);
    const values:Values=survey?feedback??[null,null,null,null,null]:skills??[feedback?.[0]??null,null,feedback?.[2]??null,feedback?.[3]??null,null];
+   if(mode!=="survey"&&quality!=null)values[0]=quality;
+   const count=entry?.[1]??0;
+   const score=ranked?rating(values,count,mostAnswers):average(values);
    const pay=payTable?lookup(payTable,payNames[i],payNames):row?.[1];
-   return {id,name,photo:member.photoURL,desks,summary,values,count:entry?.[1],score:average(values),pay:hidden?null:pay};
+   return {id,name,photo:member.photoURL,desks,summary,values,quality,count,score,pay:hidden?null:pay};
  }).sort((a,b)=>(b.score??-1)-(a.score??-1)||a.name.localeCompare(b.name,"ru"));
  const active=profiles.find(p=>p.id===selected)??profiles.find(p=>p.id===uid)??profiles[0];
  const second=profiles.find(p=>p.id===other&&p!==active);
@@ -63,13 +73,18 @@ export default function TechArena({team,workspace,period,uid,owner}:Props){
  const step=(n:number)=>pick(profiles[(profiles.indexOf(active)+n+profiles.length)%profiles.length].id);
  return <div className="ta-wrap">
   <div className="ta-top">
-   <Link to="/technicians">К списку</Link>
-   <h1>Технари</h1><span>{date}</span>
+   <h1>Технари</h1>
+   {hasDesks&&<Link to="/desks?v=directory">Список столов</Link>}
+   <Link to="/technicians?v=techs">Карточки</Link>
+   {showOrders&&<Link to="/technicians?v=orders">Мои заказы</Link>}
+   <span>{date}</span>
    {owner&&<details><summary>Источники</summary><div>
     <a href={payrollUrl} target="_blank" rel="noreferrer">Зарплаты · Google Sheets</a>
     <a href={ratingsApp} target="_blank" rel="noreferrer">Оценка технарей</a>
     <p>{monthly.size?"Заработано · ABS":sync.size?"Синхронизация подключена":"Зарплаты ещё не подключены"}</p>
     {payTable&&!hidden&&<p>Сопоставлено {profiles.filter(p=>p.pay!=null).length} из {payTable.size} строк</p>}
+    {active&&report.scores.size>0&&<QualityEditor key={active.id} workspace={workspace} month={month}
+      uid={active.id} name={active.name} quality={active.quality} reload={report.reload}/>}
     <ImportScores workspace={workspace} month={month} reload={report.reload}/>
     {!monthly.size&&!sync.size&&<Setup workspace={workspace}/>}
     </div></details>}
@@ -82,17 +97,18 @@ export default function TechArena({team,workspace,period,uid,owner}:Props){
     </select>
     <button aria-label="Следующий технарь" onClick={()=>step(1)}><ChevronRight/></button>
     {report.scores.size>0&&<div className="ta-tabs">
-      <button aria-pressed={survey} onClick={()=>changeMode("survey")}>Анкета</button>
+      <button aria-pressed={ranked} onClick={()=>changeMode("rating")}>Рейтинг</button>
+      <button aria-pressed={mode==="survey"} onClick={()=>changeMode("survey")}>Анкета</button>
       <button aria-pressed={!survey} onClick={()=>changeMode("skills")}>Навыки</button>
     </div>}
    </div>
    <div className="ta-grid">
     <div className="ta-hero">
      <Portrait key={active.id} name={active.name} photo={active.photo} id={workspace+":"+active.id}/>
-     <div className="ta-score">{active.score??"—"}<small>ОБЩИЙ БАЛЛ</small></div>
+     <div className="ta-score">{scoreLabel(active.score)}<small>{ranked?"РЕЙТИНГ":"СРЕДНИЙ БАЛЛ"}</small></div>
      <div className="ta-info">
       <h2>{active.name}</h2>
-      <p>{active.score!=null?"Место "+(profiles.findIndex(p=>p.score===active.score)+1)+" в рейтинге":"Без места в рейтинге"}</p>
+      <p>{active.score!=null?(profiles.findIndex(p=>p.score===active.score)+1)+" место "+(ranked?"в команде":survey?"по анкете":"по навыкам"):"Без места в рейтинге"}</p>
       <div>{active.desks.length?active.desks.map(d=><Link key={d.id} state={back}
        to={deskHref(d.id,currentMonthSubPageId(d,period)??undefined)}>
         {active.desks.length===1?"Открыть стол":d.name}</Link>):<span>Нет доступного стола</span>}</div>
@@ -101,7 +117,11 @@ export default function TechArena({team,workspace,period,uid,owner}:Props){
     <div className="ta-data">
      <Radar a={active.values} b={second?.values} survey={survey}/>
      {second&&<div className="ta-legend"><b>{active.name}</b> · <b>{second.name}</b></div>}
+     {mode!=="survey"&&[active,second].map(p=>p&&p.quality!=null&&<p key={p.id} className="ta-quality">
+       {second?p.name+" · ":""}Качество {p.quality} · оценка руководителя
+     </p>)}
      {survey&&<p>Ответов · {active.count??0}　 Сводка от {stamp(report.saved)}</p>}
+     {ranked&&<p className="ta-formula">95% — средний балл по пяти критериям. Ещё до 5 баллов — за число ответов относительно максимума в команде ({mostAnswers}).</p>}
      {active.score==null&&<p>{survey?"Пока нет пяти оценок":"Скорость и стиль в текущей анкете не оцениваются"}</p>}
      {report.failed&&<p>Сводка временно недоступна</p>}
     </div>
@@ -127,7 +147,7 @@ export default function TechArena({team,workspace,period,uid,owner}:Props){
    <div className="ta-list">{visible.map(p=><button key={p.id} aria-pressed={p===active} data-second={p===second}
      onClick={()=>{pick(p.id);document.querySelector(".ta-pick")?.scrollIntoView({block:"nearest"})}}>
      <small>{p.score==null?"—":profiles.findIndex(x=>x.score===p.score)+1}</small><MemberAvatar id={p.id} name={p.name} photoURL={p.photo}/>
-     <span>{p.name}{!hidden&&p.pay!=null&&<em>{formatCurrency(p.pay,"KZT")}</em>}</span><b>{p.score??"—"}</b>
+     <span>{p.name}{!hidden&&p.pay!=null&&<em>{formatCurrency(p.pay,"KZT")}</em>}</span><b>{scoreLabel(p.score)}</b>
    </button>)}</div>
   </>}
  </div>

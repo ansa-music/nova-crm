@@ -6,10 +6,7 @@ const modes = ['3D', 'Фото', 'Медальон'] as const
 type Mode = typeof modes[number]
 
 export function Portrait({ id, photo, name }: { id:string; photo?:string|null; name:string }) {
-  const key = 'nova:arena:portrait:' + id
-  const [mode, setMode] = useState<Mode>(() => {
-    try { return modes.find(m=>m===localStorage.getItem(key)) ?? '3D' } catch { return '3D' }
-  })
+  const [mode, setMode] = useState<Mode>('3D')
   const [error, fail] = useState(false)
   const host = useRef<HTMLDivElement>(null)
   const hero = useRef<Hero|null>(null)
@@ -28,7 +25,7 @@ export function Portrait({ id, photo, name }: { id:string; photo?:string|null; n
   return <div className="ta-portrait">
     <div className="ta-modes">{modes.map(m=><button key={m} type="button" aria-pressed={selected===m}
       disabled={!photo&&m!=='3D'} title={!photo&&m!=='3D'?'Добавьте аватар в профиле CRM':m}
-      onClick={()=>{fail(false);setMode(m);try{localStorage.setItem(key,m)}catch{/* optional preference */}}}>{m}</button>)}</div>
+      onClick={()=>{fail(false);setMode(m)}}>{m}</button>)}</div>
     <div ref={host} className="ta-canvas" role="img" aria-label={name}>
       {selected==='Фото'&&photo&&<img src={photo} alt={name} onError={()=>fail(true)}/>}
     </div>

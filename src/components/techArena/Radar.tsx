@@ -1,9 +1,6 @@
 import {useState} from 'react'
+import {average,type Values} from './ranking'
 export const labels=['Качество','Скорость','Общение','Сроки','Стиль']
-export type Values=(number|null)[]
-export function average(a:Values) {
-  return a.length===5&&a.every(v=>v!==null)?Math.round(a.reduce<number>((n,v)=>n+(v??0),0)/5):null
-}
 const xy=(i:number,r:number)=>[270+Math.sin(i*Math.PI*.4)*r,222-Math.cos(i*Math.PI*.4)*r]
 const points=(arr:Values)=>arr.map((v,i)=>xy(i,(v??0)*1.42).join(',')).join(' ')
 export function Radar({a,b,survey}:{a:Values;b?:Values;survey?:boolean}){

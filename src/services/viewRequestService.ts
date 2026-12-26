@@ -283,7 +283,7 @@ export async function requestDeskView(input: {
       fromName: input.fromName,
       target: "selected",
       // Столов ОС в «Столах» нет — ведём на сам стол.
-      href: input.page.osDesk ? deskHref(input.page.id) : "/desks",
+      href: input.page.osDesk ? deskHref(input.page.id) : "/desks?v=directory",
       pageId: input.page.id,
       kind: "view-request",
       viewRequestId: row.id,
@@ -361,7 +361,7 @@ export async function resolveDeskViewRequest(input: {
           ? deskHref(input.request.pageId)
           : isOsDeskId(input.request.pageId)
             ? "/os-desks"
-            : "/desks",
+            : "/desks?v=directory",
       pageId: input.request.pageId,
       kind: "view-request-result",
       viewRequestId: input.request.id,

@@ -144,7 +144,7 @@ export default function TechniciansPage() {
   const [osOrderDocs, setOsOrderDocs] = useState<OsOrders[]>([]);
   // Фильтр — в адресе (`?f=free`): F5 не сбрасывает, ссылку можно отдать.
   const [filter, setFilter] = useUrlState<Filter>("f", "all", { values: FILTERS });
-  const [viewParam, setView] = useUrlState<View>("v", "techs", { values: VIEWS });
+  const [viewParam, setView] = useUrlState<View>("v", "arena", { values: VIEWS });
   const [orderQuery, setOrderQuery] = useState(readOrderQuery);
   useEffect(() => {
     try {
@@ -538,11 +538,12 @@ export default function TechniciansPage() {
     return <AccessDenied reason="Эта страница недоступна в режиме просмотра." backTo={{ to: "/dashboard", label: "Дашборд" }} />;
   }
 
-  if (viewParam === "arena" && activeWorkspaceId) {
+  if (viewParam === "arena" && filter === "all" && activeWorkspaceId) {
     return (
       <Suspense fallback={<Skeleton className="m-5 h-96 rounded-2xl" />}>
         <Arena key={JSON.stringify([activeWorkspaceId, uid, permissions.role, monthKey])}
           workspace={activeWorkspaceId} period={monthKey} uid={uid}
+          showOrders={Boolean(myOsValue)}
           owner={permissions.actsAsOwner && !permissions.isSimulating}
           team={technicians.map(({ member, desks, summary, updatedAt }) => ({
             member, summary: updatedAt ? summary : null, desks: desks.filter((desk) => permissions.canAccessPage(desk)),

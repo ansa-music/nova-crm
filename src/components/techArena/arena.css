@@ -53,5 +53,10 @@
 .ta-import textarea{background:#0b151d;display:block;width:100%;margin:10px 0;min-height:70px;padding:10px;border-radius:8px;color:white}
 .ta-import button{background:var(--ice);color:#071d22;padding:8px 14px;border-radius:10px;margin:8px 0}
 .ta-import button:hover{color:#071d22;background:white}
+.ta-import input{color:white;width:84px;padding:8px;background:#0b151d;border-radius:8px;margin-right:6px}
+.ta-import button:disabled{opacity:.5}
+.ta-quality{color:var(--ice);margin:5px 0}
+.ta-formula{font-size:12px;max-width:380px;margin:6px auto 0;text-wrap:balance}
+@media(max-width:480px){.ta-pick .ta-tabs{gap:1px}.ta-pick .ta-tabs button{padding:7px;font-size:13px}.ta-top>a{font-size:12px}}
 @media(max-width:760px){.ta-stats{grid-template-columns:repeat(3,1fr);gap:6px}.ta-stats>div{padding:10px}.ta-stats>div:first-child{grid-column:1/-1}.ta-stats span{font-size:12px}.ta-tabs,.ta-bottom label{margin:0}.ta-bottom label{width:100%}.ta-bottom input{flex:1}.ta-pick{justify-content:center}.ta-list{grid-template-columns:1fr!important}.ta-pick button{padding:8px}.ta-data .ta-radar svg{max-height:370px}}
 @media(max-width:960px){.ta-grid{grid-template-columns:1fr}.ta-wrap{margin:8px}.ta-hero{min-height:500px}.ta-top h1{font-size:17px}.ta-turn{bottom:140px}.ta-list{grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr))}.ta-list button{gap:6px}.ta-list small{display:none}.ta-data{padding-bottom:4px}.ta-info h2{font-size:23px}.ta-top details div{position:static}.ta-top details[open]{width:100%}}

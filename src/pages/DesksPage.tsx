@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, useEffect, useMemo, useState } from "react";
 import { Archive, ArchiveRestore, LayoutGrid, List, MoreHorizontal, Search } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -36,7 +36,10 @@ import { canOpenDesk, deskOwnerName, personLabel, resolvedCoverUrl } from "@/uti
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
 import { DesksModeSwitch } from "@/components/layout/SignatureSwitches";
 import { cn } from "@/utils/cn";
-import { useTerms } from "@/config/siteTerms";
+import { useSiteConfig, useTerms } from "@/config/siteTerms";
+import { useStudioMode } from "@/config/studio";
+import { loadTechniciansPage } from "@/config/pageLoaders";
+import { isModuleEnabled } from "@/types/siteConfig";
 import type { WorkspacePage } from "@/types";
 
 type DeskChip = "all" | "mine" | "others" | "hidden";
@@ -65,7 +68,23 @@ function readDesksView(): "list" | "covers" {
   }
 }
 
+const TechniciansPage = lazy(loadTechniciansPage);
+
 export default function DesksPage() {
+  const permissions = usePermissions();
+  const site = useSiteConfig();
+  const studio = useStudioMode();
+  const params = new URLSearchParams(useLocation().search);
+  const profilesEnabled = permissions.canSeeTechnicians && !studio && isModuleEnabled(site, "technicians");
+  const view = params.get("v");
+  // Keep the /desks route active in the sidebar, including when selecting a profile.
+  if (profilesEnabled && (view === "arena" || (!view && !params.has("f")))) {
+    return <TechniciansPage />;
+  }
+  return <DeskDirectory profilesEnabled={profilesEnabled} />;
+}
+
+function DeskDirectory({ profilesEnabled }: { profilesEnabled: boolean }) {
   const t = useTerms();
   const navigate = useNavigate();
   const location = useLocation();
@@ -93,7 +112,8 @@ export default function DesksPage() {
   const [chipParam, setChip] = useUrlState<DeskChip>("f", "all", { values: DESK_CHIPS });
   // Вид: список (умолчание, 25.09.2026 — «страница столы неудобная») или
   // обложки. Помнится в адресе и на устройстве.
-  const [view, setViewState] = useUrlState<"list" | "covers">("v", readDesksView(), { values: ["list", "covers"] });
+  const [directoryView, setViewState] = useUrlState<"directory" | "list" | "covers">("v", "directory", { values: ["directory", "list", "covers"] });
+  const view = directoryView === "directory" ? readDesksView() : directoryView;
   const setView = (v: "list" | "covers") => {
     setViewState(v);
     try {
@@ -277,9 +297,9 @@ export default function DesksPage() {
         description="Обложки видны всем. Свой стол открывается сразу, чужой и скрытый — после разрешения."
         actions={
           <>
-            {permissions.canSeeTechnicians && (
+            {profilesEnabled && (
               <Button asChild className="min-h-11">
-                <Link to="/technicians?v=arena">3D-профили</Link>
+                <Link to="/desks">3D-профили</Link>
               </Button>
             )}
             {/* Только Owner: разом открыть все столы на просмотр или закрыть. */}

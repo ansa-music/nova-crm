@@ -447,7 +447,7 @@ export function useDeskLoadPublisher({
           target: "selected",
           selectedUids: targets,
           pageId,
-          href: "/technicians",
+          href: "/technicians?v=orders",
         },
         targets
       ).catch((error) => console.warn("Не удалось уведомить ОС о смене статуса:", error));

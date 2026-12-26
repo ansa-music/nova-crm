@@ -1,10 +1,10 @@
 import {useEffect,useState} from "react";
 import {supabaseRows} from "@/lib/supabaseRows";
 import {normalize,parsePay} from "./sources";
-import type {Values} from "./Radar";
+import type {Values} from "./ranking";
 
 type Entry=[string,number,...Values];
-type Report={scores:Entry[]|null;saved:string|null;checked:string|null;pay:{name:string;pairs:[string,string][]|null}[]|null};
+type Report={quality?:Record<string,number>;scores:Entry[]|null;saved:string|null;checked:string|null;pay:{name:string;pairs:[string,string][]|null}[]|null};
 
 export function stamp(value:string|number|null|undefined){
  return value?new Date(value).toLocaleString("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"";
@@ -17,7 +17,9 @@ export function useReport(workspace:string,month:string){
    let live=true;
    const load=async()=>{
      try{
-       const res=await supabaseRows.rpc("tech_arena_report",{p_workspace:workspace,p_period:month});
+       const params={p_workspace:workspace,p_period:month};
+       let res=await supabaseRows.rpc("tech_arena_overview",params);
+       if(res.error?.code==="PGRST202")res=await supabaseRows.rpc("tech_arena_report",params);
        if(res.error)throw res.error;
        if(live){set(res.data);fail(false)}
      }catch{if(live){set(undefined);fail(true)}}
@@ -32,7 +34,38 @@ export function useReport(workspace:string,month:string){
    ["","Имя МОП",...Array(9).fill(""),"Заработано"],
    ...(t.pairs??[]).map(([name,pay])=>["",name,...Array(9).fill(""),pay])
  ]},month)).filter(t=>t.size);
- return {scores,saved:data?.saved,checked:data?.checked,pay:tabs.length===1?tabs[0]:null,failed,reload:()=>bump(v=>v+1)};
+ const quality=new Map(Object.entries(data?.quality??{}));
+ return {scores,quality,saved:data?.saved,checked:data?.checked,pay:tabs.length===1?tabs[0]:null,failed,reload:()=>bump(v=>v+1)};
+}
+
+type QualityProps = {workspace:string;month:string;uid:string;name:string;quality?:number;reload:()=>void};
+export function QualityEditor({workspace,month,uid,name,quality,reload}:QualityProps) {
+ const [input,edit]=useState(quality?.toString()??"");
+ const [message,status]=useState("");
+ const [busy,block]=useState(false);
+ async function save(value:number|null){
+   block(true);
+   try{
+     const {error}=await supabaseRows.rpc("tech_arena_quality_set",{
+       p_workspace:workspace,p_period:month,p_uid:uid,p_quality:value
+     });
+     if(error)throw error;
+     edit(value?.toString()??"");
+     status(value===null?"Восстановлен балл анкеты":"Оценка сохранена");
+     reload();
+   }catch{status("Не удалось сохранить оценку. Проверьте права владельца.")}
+   finally{block(false)}
+ }
+ return <section className="ta-import">
+   <strong>Качество · {name} · {month}</strong>
+   <p>Балл руководителя для рейтинга команды. Ответы в анкете сохранятся.</p>
+   <input type="number" min="0" max="100" step="1" placeholder="0–100" aria-label="Оценка качества руководителем"
+     value={input} onChange={event=>{edit(event.target.value);status("")}} />
+   <button disabled={busy||!/^\d{1,3}$/.test(input)||Number(input)>100}
+     onClick={()=>save(Number(input))}>Сохранить качество</button>
+   {quality!=null&&<button disabled={busy} onClick={()=>save(null)}>Вернуть балл анкеты</button>}
+   <p role="status">{message}</p>
+ </section>;
 }
 
 export function ImportScores({workspace,month,reload}:{workspace:string;month:string;reload:()=>void}){
