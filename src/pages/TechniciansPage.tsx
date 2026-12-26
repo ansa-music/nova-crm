@@ -1,5 +1,5 @@
 import { DeskEditAccessButton } from "@/components/desks/DeskEditAccessButton";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { AtSign, CalendarDays, LayoutGrid, ListOrdered, Search, SlidersHorizontal } from "lucide-react";
 import { Link } from "react-router";
 import { AccessDenied } from "@/components/common/AccessDenied";
@@ -78,8 +78,9 @@ import {
 type Filter = "all" | "free" | "busy" | "away" | "nodesk" | "mine";
 const FILTERS: readonly Filter[] = ["all", "free", "busy", "away", "nodesk", "mine"];
 /** ОС only: the technician cards, or their own orders as one list. */
-type View = "techs" | "orders";
-const VIEWS: readonly View[] = ["techs", "orders"];
+const Arena = lazy(() => import("@/components/techArena/TechArena"));
+type View = "techs" | "orders" | "arena";
+const VIEWS: readonly View[] = ["techs", "orders", "arena"];
 
 /**
  * Поиск по «Моим заказам» переживает уход на стол и F5. В sessionStorage, а не
@@ -537,6 +538,19 @@ export default function TechniciansPage() {
     return <AccessDenied reason="Эта страница недоступна в режиме просмотра." backTo={{ to: "/dashboard", label: "Дашборд" }} />;
   }
 
+  if (viewParam === "arena" && activeWorkspaceId) {
+    return (
+      <Suspense fallback={<Skeleton className="m-5 h-96 rounded-2xl" />}>
+        <Arena key={JSON.stringify([activeWorkspaceId, uid, permissions.role])}
+          workspace={activeWorkspaceId} period={monthKey} uid={uid}
+          owner={permissions.actsAsOwner && !permissions.isSimulating}
+          team={technicians.map(({ member, desks }) => ({
+            member, desks: desks.filter((desk) => permissions.canAccessPage(desk)),
+          }))} />
+      </Suspense>
+    );
+  }
+
   const filters: { id: Filter; label: string; count: number; active: string }[] = [
     { id: "all", label: "Все", count: technicians.length, active: "border-primary/50 bg-primary/15 text-primary" },
     { id: "free", label: "Свободны", count: freeCount, active: "border-success/50 bg-success/15 text-success" },
@@ -564,6 +578,11 @@ export default function TechniciansPage() {
           <>
         {/* Owner: кто правит столы технарей — все, никто или выборочно. */}
         {(permissions.actsAsOwner) && <DeskEditAccessButton />}
+        {activeWorkspaceId && (
+          <Button asChild variant="outline" className="min-h-11">
+            <Link to="?v=arena">Технари · 3D</Link>
+          </Button>
+        )}
         {isOsViewer && myOsValue && (
           <div className="flex shrink-0 rounded-lg border border-border p-0.5 max-sm:!min-w-full" role="tablist" aria-label="Вид">
             <button
