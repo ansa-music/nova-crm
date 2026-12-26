@@ -14,6 +14,7 @@ import {Portrait} from "./Portrait";
 import {Radar, average, type Values} from "./Radar";
 import {payroll,lookup,payrollUrl,ratingsApp,readRatings,payName} from "./sources";
 import "./arena.css";
+import {Setup,useSnapshot} from "./Sync";
 
 type Props = {
  team:{member:WorkspaceMember;desks:WorkspacePage[]}[];
@@ -30,10 +31,12 @@ export default function TechArena({team,workspace,period,uid,owner}:Props){
  const names=team.map(t=>personLabel(t.member));
  const scores=readRatings(abs.allowed?abs.sheet:null,month);
  const payNames=names.map(payName);
+ const sync=useSnapshot(workspace,month);
  const profiles=team.map(({member,desks},i)=>{
    const name=names[i],id=member.uid;
-   const values:Values=lookup(scores,name,names)??[null,null,null,null,null];
-   return {id,name,photo:member.photoURL,desks,values,score:average(values),pay:lookup(monthly,payNames[i],payNames)};
+   const row=lookup(sync,payNames[i],payNames);
+   const values:Values=row?.slice(2).map(x=>typeof x==="number"?x:null)??lookup(scores,name,names)??[null,null,null,null,null];
+   return {id,name,photo:member.photoURL,desks,values,score:average(values),pay:hidden?null:row?.[1]??lookup(monthly,payNames[i],payNames)};
  }).sort((a,b)=>(b.score??-1)-(a.score??-1)||a.name.localeCompare(b.name,"ru"));
  const active=profiles.find(p=>p.id===selected)??profiles.find(p=>p.id===uid)??profiles[0];
  const second=profiles.find(p=>p.id===other&&p!==active);
@@ -47,7 +50,8 @@ export default function TechArena({team,workspace,period,uid,owner}:Props){
    {owner&&<details><summary>Источники</summary><div>
     <a href={payrollUrl} target="_blank" rel="noreferrer">Зарплаты · Google Sheets</a>
     <a href={ratingsApp} target="_blank" rel="noreferrer">Оценка технарей</a>
-    <p>{monthly.size?"Заработано · ABS":"Нет листа OUTPUT технарей за выбранный месяц в ABS"}</p>
+    <p>{sync.size?"Синхронизация подключена":monthly.size?"Заработано · ABS":"Зарплаты ещё не подключены"}</p>
+    <Setup workspace={workspace}/>
     </div></details>}
   </div>
   {!active?<p className="ta-empty">В команде пока нет технарей</p>:<>

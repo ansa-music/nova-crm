@@ -1,0 +1,58 @@
+// Запускать из отдельного закрытого проекта на script.google.com.
+const cfg = __CONFIG__;
+// Если оценки находятся в другой книге, укажите её ID и название листа.
+const scoreBook = '';
+const scoreTab = '';
+const scale = 10; // максимум исходной оценки, например 10 или 100
+function installArena() {
+  syncArena();
+  ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='syncArena').forEach(t=>ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('syncArena').timeBased().everyMinutes(15).create();
+}
+function syncArena() {
+  const book=SpreadsheetApp.openById(cfg.book);
+  const month=Utilities.formatDate(new Date(),book.getSpreadsheetTimeZone(),'yyyy-MM');
+  const title='январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь'.split(' ')[Number(month.slice(-2))-1];
+  const norm=s=>String(s||'').trim().replace(/\s+/g,' ').toLowerCase().replace(/ё/g,'е');
+  const tabs=book.getSheets().filter(t=>{
+    const s=norm(t.getName());
+    return s.includes(title)&&s.includes('output')&&s.includes('тех')&&((s.match(/20\d\d/)||['2026'])[0]===month.slice(0,4));
+  });
+  if(tabs.length!==1)throw Error('Проверьте название листа OUTPUT за '+month);
+  const t=tabs[0], data=t.getRange(1,1,Math.min(200,t.getLastRow()),12).getDisplayValues();
+  const header=data.findIndex(r=>norm(r[11])==='заработано'&&/имя|технар/.test(norm(r[1])));
+  if(header<0)throw Error('Нет столбца Заработано');
+  const totals=new Map();
+  const sheet=(scoreBook?SpreadsheetApp.openById(scoreBook):book).getSheetByName(scoreTab||'Оценка технарей '+month);
+  if(sheet){
+    const [head,...answers]=sheet.getDataRange().getDisplayValues();
+    const h=head.map(norm), ix=h.findIndex(v=>['технарь','имя технаря','техник'].includes(v));
+    const cols=['качество','скорость','общение','сроки','стиль'].map(k=>h.findIndex(v=>v===k||v.startsWith(k+' ')));
+    const date=h.findIndex(v=>['отметка времени','дата','месяц','timestamp'].includes(v));
+    if(ix<0||cols.includes(-1)||(!sheet.getName().includes(month)&&date<0))throw Error('Проверьте столбцы оценок и дату');
+    const dates=date<0?[]:sheet.getRange(1,date+1,answers.length+1,1).getValues();
+    answers.forEach((r,i)=>{
+      if(date>=0){
+        const d=dates[i+1][0];
+        if((d instanceof Date?Utilities.formatDate(d,book.getSpreadsheetTimeZone(),'yyyy-MM'):String(d).slice(0,7))!==month)return;
+      }
+      const name=norm(r[ix]);
+      if(!totals.has(name))totals.set(name,cols.map(()=>[]));
+      cols.forEach((c,j)=>{
+        const s=r[c].trim().replace(',','.');
+        if(s&&Number(s)>=0&&Number(s)<=scale)totals.get(name)[j].push(Number(s));
+      });
+    });
+  }
+  const rows=[];
+  for(const r of data.slice(header+1)){
+    const name=norm(r[1]), pay=r[11].replace(/[\s₸]/g,'').replace(',','.');
+    if(!name||!/^[-+]?\d+(\.\d+)?$/.test(pay))continue;
+    const scores=totals.get(name)||[[],[],[],[],[]];
+    rows.push([name,Number(pay),...scores.map(a=>a.length?Math.round(100*a.reduce((s,x)=>s+x,0)/a.length/scale):null)]);
+  }
+  if(!rows.length)throw Error('Нет строк');
+  UrlFetchApp.fetch(cfg.url+'/rest/v1/rpc/tech_arena_push',{method:'post',contentType:'application/json',
+    headers:{apikey:cfg.api,Authorization:'Bearer '+cfg.api},
+    payload:JSON.stringify({p_workspace:cfg.ws,p_key:cfg.key,p_data:{month,rows}})});
+}
