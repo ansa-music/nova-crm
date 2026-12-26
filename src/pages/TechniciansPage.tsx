@@ -541,11 +541,11 @@ export default function TechniciansPage() {
   if (viewParam === "arena" && activeWorkspaceId) {
     return (
       <Suspense fallback={<Skeleton className="m-5 h-96 rounded-2xl" />}>
-        <Arena key={JSON.stringify([activeWorkspaceId, uid, permissions.role])}
+        <Arena key={JSON.stringify([activeWorkspaceId, uid, permissions.role, monthKey])}
           workspace={activeWorkspaceId} period={monthKey} uid={uid}
           owner={permissions.actsAsOwner && !permissions.isSimulating}
-          team={technicians.map(({ member, desks }) => ({
-            member, desks: desks.filter((desk) => permissions.canAccessPage(desk)),
+          team={technicians.map(({ member, desks, summary, updatedAt }) => ({
+            member, summary: updatedAt ? summary : null, desks: desks.filter((desk) => permissions.canAccessPage(desk)),
           }))} />
       </Suspense>
     );

@@ -273,10 +273,15 @@ export default function DesksPage() {
       <DesksModeSwitch />
       <PageHeader
         eyebrow={t("studio", "one")}
-        title={t("desk")}
+        title={t("desk")==="Столы"?"Технари":t("desk")}
         description="Обложки видны всем. Свой стол открывается сразу, чужой и скрытый — после разрешения."
         actions={
           <>
+            {permissions.canSeeTechnicians && (
+              <Button asChild className="min-h-11">
+                <Link to="/technicians?v=arena">3D-профили</Link>
+              </Button>
+            )}
             {/* Только Owner: разом открыть все столы на просмотр или закрыть. */}
             {permissions.isWorkspaceOwner && activeWorkspaceId && (
               <AllDesksAccessButton workspaceId={activeWorkspaceId} pages={pages} members={members} />

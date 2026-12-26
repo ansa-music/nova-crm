@@ -35,10 +35,12 @@ export function lookup<T>(map:Map<string,T>,nick:string,team:string[]){
  return map.get(name)??null;
 }
 
-// Пары B/C на листе «Отчёт по технарям». При коллизии lookup скрывает сумму.
+// Ники CRM и имена в отчёте. При коллизии lookup скрывает сумму.
 export function payName(name:string){
  const key=normalize(name);
- return key==="темирлан"?"тима":key==="альбина"?"альбина и":key;
+ const aliases=new Map([["темирлан","тима"],["альбина","альбина и"],["нурба","нурбакыт"],
+   ["ника","вероника"],["умишка","уми"],["dishka","дильшат"],["sanzhar","санжар"]]);
+ return aliases.get(key)??key;
 }
 
 // Только явно подписанные итоги, никакой экстраполяции из общего рейтинга.

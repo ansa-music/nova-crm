@@ -6,7 +6,8 @@ export function average(a:Values) {
 }
 const xy=(i:number,r:number)=>[270+Math.sin(i*Math.PI*.4)*r,222-Math.cos(i*Math.PI*.4)*r]
 const points=(arr:Values)=>arr.map((v,i)=>xy(i,(v??0)*1.42).join(',')).join(' ')
-export function Radar({a,b}:{a:Values;b?:Values}){
+export function Radar({a,b,survey}:{a:Values;b?:Values;survey?:boolean}){
+ const axes=survey?['Качество','Сервис','Общение','Сроки','Переделки']:labels;
  const [chosen,choose]=useState(0)
  return <div className="ta-radar">
   <svg viewBox="0 0 540 435" aria-label="Характеристики из ста баллов">
@@ -18,7 +19,7 @@ export function Radar({a,b}:{a:Values;b?:Values}){
       {average(vals)!=null&&<polygon points={points(vals)} fill="currentColor" fillOpacity=".18" stroke="currentColor" strokeWidth="2.5"/>}
       {vals.map((n,i)=>n!=null&&<circle key={i} cx={xy(i,n*1.42)[0]} cy={xy(i,n*1.42)[1]} r="5" fill="currentColor"/>)}
     </g>)}
-    {labels.map((l,i)=>{
+    {axes.map((l,i)=>{
       const [x,y]=[[270,19],[475,145],[403,392],[137,392],[65,145]][i]
       return <g key={l} textAnchor="middle" role="button" aria-label={l} tabIndex={0} onClick={()=>choose(i)}
          onKeyDown={e=>{if(e.key==='Enter'||e.key===' ')choose(i)}} style={{cursor:'pointer'}}>
@@ -28,6 +29,6 @@ export function Radar({a,b}:{a:Values;b?:Values}){
       </g>
     })}
   </svg>
-  <p>{labels[chosen]} · {a[chosen]===null?'Нет оценки':a[chosen]+' из 100'}{b&&<span> / {b[chosen]??'—'}</span>}</p>
+  <p>{axes[chosen]} · {a[chosen]===null?'Нет оценки':a[chosen]+' из 100'}{b&&<span> / {b[chosen]??'—'}</span>}</p>
  </div>
 }
