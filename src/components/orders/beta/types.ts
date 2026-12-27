@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { AssignCandidate } from "@/hooks/useOrderAssignment";
 import type { RandomModeStats } from "@/components/orders/RandomModeChooser";
 import type { ClaimRequest } from "@/services/orderClaimRequestService";
@@ -103,4 +104,6 @@ export interface OrdersBetaModel {
    * Точечная подкрутка Owner — «Настройки → Рандом».
    */
   chanceRole: "owner" | "lead" | null;
+  /** Кружок Owner у открытого заказа (`OwnerPickButton`); у остальных — null. */
+  ownerPick: (order: WorkOrder) => ReactNode;
 }

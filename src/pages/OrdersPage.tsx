@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { CalendarClock, Clock3, Copy, ExternalLink, Hand, Inbox, Link2, Pencil, Phone, Plus, Trash2, Undo2, UserCheck, Users, X, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -94,6 +94,8 @@ import {
   type WorkOrderUrgency,
 } from "@/types";
 
+// Скачивается только у Owner — см. `ownerPick`.
+const OwnerPickButton = lazy(() => import("@/components/orders/OwnerPickButton"));
 const TABS: WorkOrderStatus[] = ["open", "assigned", "taken", "cancelled"];
 const HISTORY_TABS: HistoryOrderStatus[] = ["taken", "cancelled"];
 
@@ -1001,6 +1003,17 @@ export default function OrdersPage() {
       : isLeadRole(permissions.role)
         ? "lead"
         : null;
+  /** Кружок Owner на открытом заказе; остальным ни кнопки, ни её кода. */
+  function ownerPick(order: WorkOrder): ReactNode {
+    if (!activeWorkspaceId || !permissions.isResolved || !permissions.actsAsOwner) return null;
+    if (!sbOrders || order.source === "fs" || order.status !== "open") return null;
+    return (
+      <Suspense fallback={null}>
+        <OwnerPickButton workspaceId={activeWorkspaceId} order={order} candidatesOf={() => candidatesFor(order)} onClaim={(who) => handleClaimFor(order, who)} />
+      </Suspense>
+    );
+  }
+
   /** Данные, права и действия для нового вида — те же, что у прежнего. */
   function betaModel(): OrdersBetaModel {
     return {
@@ -1069,6 +1082,7 @@ export default function OrdersPage() {
       claimRequestBusy,
       inWorkOf: (who) => inWorkCounts.get(who) ?? 0,
       chanceRole,
+      ownerPick,
     };
   }
 
@@ -1344,6 +1358,7 @@ export default function OrdersPage() {
                       <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em]", STATUS_TONE[order.status])}>
                         {WORK_ORDER_STATUS_LABELS[order.status]}
                       </span>
+                      {ownerPick(order)}
                       {order.urgency && order.urgency !== "normal" && (
                         <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em]", URGENCY_TONE[order.urgency])}>
                           {WORK_ORDER_URGENCY_LABELS[order.urgency]}

@@ -448,7 +448,7 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
               <p ref={nameRef} aria-hidden className="w-full truncate text-xl font-semibold leading-tight">
                 {pool[0]?.name ?? ""}
               </p>
-              <p className="text-xs text-muted-foreground">Победитель уже выбран честным броском</p>
+              <p className="text-xs text-muted-foreground">Победитель уже выбран — колесо покажет, кто</p>
             </div>
           )}
         </div>

@@ -216,6 +216,7 @@ export function OrderCard({ order, model, onOpen, index }: OrderCardProps) {
           <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", STATUS_DOT[order.status])} aria-hidden />
           <span className="truncate">{WORK_ORDER_STATUS_LABELS[order.status]}</span>
         </span>
+        <Stop className="-my-1 -ml-1 flex shrink-0 empty:hidden">{model.ownerPick(order)}</Stop>
         {isAssignee && order.status === "assigned" && (
           <span className="shrink-0 rounded-md bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary">вам</span>
         )}
