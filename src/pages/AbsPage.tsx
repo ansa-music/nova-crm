@@ -16,20 +16,21 @@ import { useAmountsHidden } from "@/hooks/useAmountsHidden";
 import { useAuth } from "@/hooks/useAuth";
 import { useCurrentPeriodKey, usePeriodSettings } from "@/hooks/useCurrentPeriodKey";
 import { useDeskLoads, useOwnerDeskRecount } from "@/hooks/useDeskLoads";
+import { useFinOsStats } from "@/hooks/useFinOsStats";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useAbsSheet } from "@/services/absSheetService";
 import { updateAbsSheetOnly } from "@/services/workspaceService";
-import { currentMonthSubPageId } from "@/services/monthTabService";
+import { currentLoadTabId } from "@/services/monthTabService";
 import { fetchOsDeskMonthStats, type OsDeskMonthStats } from "@/services/osDeskStatsService";
 import { buildOsAbs, sortOsAbs, type OsAbsRow } from "@/utils/absStats";
 import { cn } from "@/utils/cn";
 import { firestoreErrorText } from "@/utils/dbError";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { formatCurrency, formatNumber } from "@/utils/format";
-import { bonusForPlace, buildOverview, rankByDone, type OverviewTechnician } from "@/utils/overviewStats";
+import { teamTotals, bonusForPlace, buildOverview, rankByDone, type OverviewTechnician } from "@/utils/overviewStats";
 import { osPayOf, techBonusesOf } from "@/utils/payment";
-import { periodLabel, periodNoun, periodRange } from "@/utils/periods";
+import { isFinPeriod, periodLabel, periodNoun, periodRange } from "@/utils/periods";
 import { personLabel } from "@/utils/peopleDesks";
 import { effectiveTechLoadKinds } from "@/utils/techLoad";
 import { useTerms } from "@/config/siteTerms";
@@ -67,6 +68,7 @@ export default function AbsPage() {
   const uid = profile?.uid ?? "";
   const monthKey = useCurrentPeriodKey();
   const periods = usePeriodSettings();
+  const finOnly = isFinPeriod(monthKey, periods);
   const range = useMemo(() => periodRange(monthKey, periods), [monthKey, periods]);
   const [params, setParams] = useSearchParams();
   const rawView = params.get("v");
@@ -98,7 +100,8 @@ export default function AbsPage() {
   const kinds = useMemo(() => effectiveTechLoadKinds(activeWorkspace), [activeWorkspace]);
   const bonuses = useMemo(() => techBonusesOf(activeWorkspace), [activeWorkspace]);
   const osPay = useMemo(() => osPayOf(activeWorkspace), [activeWorkspace]);
-  const currentTabOf = useMemo(() => (desk: Parameters<typeof currentMonthSubPageId>[0]) => currentMonthSubPageId(desk, monthKey), [monthKey]);
+  // finOnly — в зависимостях: с ним у тех же столов меняется «вкладка» счётчиков.
+  const currentTabOf = useMemo(() => (desk: Parameters<typeof currentLoadTabId>[0]) => currentLoadTabId(desk, monthKey), [monthKey, finOnly]);
 
   const overview = useMemo(
     () =>
@@ -117,7 +120,7 @@ export default function AbsPage() {
       }),
     [members, pages, loads, monthKey, statusOptions, kinds, activeWorkspace, currentTabOf, range]
   );
-  const techRanked = useMemo(() => rankByDone(overview.technicians), [overview]);
+  const techRanked = useMemo(() => rankByDone(overview.technicians, finOnly), [overview, finOnly]);
 
   // Апсейл ОС — со столов ОС (их читают все участники): сводка за месяц, кэш 5 минут.
   const [osStats, setOsStats] = useState<Record<string, OsDeskMonthStats | "error">>({});
@@ -127,9 +130,11 @@ export default function AbsPage() {
     setOsStats((prev) => Object.fromEntries(Object.entries(prev).filter(([, s]) => s !== "error")));
     setStatsAttempt((n) => n + 1);
   };
+  // Месяц ведут по Google-таблице — сводки всех ОС считает база, строк столов ОС не читаем.
+  const finStats = useFinOsStats(activeWorkspaceId, monthKey, finOnly && view === "os");
   const osDeskKey = osDesks.map((d) => d.id).join(",");
   useEffect(() => {
-    if (!activeWorkspaceId || view !== "os") return;
+    if (!activeWorkspaceId || view !== "os" || finOnly) return;
     let cancelled = false;
     for (const desk of osDesks) {
       if (!permissions.canAccessPage(desk) || !desk.responsibleUserId) continue;
@@ -142,7 +147,7 @@ export default function AbsPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeWorkspaceId, osDeskKey, view, range, statsAttempt]);
+  }, [activeWorkspaceId, osDeskKey, view, range, statsAttempt, finOnly]);
 
   const osRows = useMemo(
     () =>
@@ -157,20 +162,22 @@ export default function AbsPage() {
           kinds,
           settings: osPay,
           upsellNetOf: (id) => {
+            if (finOnly) return finStats.byUid.get(id)?.upsellSum ?? null;
             const s = osStats[id];
             return s && s !== "error" ? (s.upsellNetSum ?? s.upsellSum) : null;
           },
           upsellGrossOf: (id) => {
+            if (finOnly) return finStats.byUid.get(id)?.upsellSum ?? null;
             const s = osStats[id];
             return s && s !== "error" ? s.upsellSum : null;
           },
         })
       ),
-    [members, pages, loads, monthKey, currentTabOf, statusOptions, kinds, osPay, osStats]
+    [members, pages, loads, monthKey, currentTabOf, statusOptions, kinds, osPay, osStats, finOnly, finStats.byUid]
   );
   const upsellFailed = useMemo(
-    () => new Set(osRows.filter((r) => osStats[r.member.uid] === "error").map((r) => r.member.uid)),
-    [osRows, osStats]
+    () => new Set(osRows.filter((r) => (finOnly ? finStats.status === "error" : osStats[r.member.uid] === "error")).map((r) => r.member.uid)),
+    [osRows, osStats, finOnly, finStats.status]
   );
 
   const monthName = periodLabel(monthKey, periods);
@@ -301,7 +308,7 @@ export default function AbsPage() {
           tone="warning"
           title="Апсейлы части ОС не прочитались — доплаты занижены"
           action={
-            <Button size="sm" variant="outline" onClick={retryUpsell}>
+            <Button size="sm" variant="outline" onClick={finOnly ? () => void finStats.reload() : retryUpsell}>
               Повторить
             </Button>
           }
@@ -322,10 +329,21 @@ export default function AbsPage() {
             onSetup={() => setSheetSetup(true)}
           />
         )
-      ) : view === "tech" ? (
-        <TechSection ranked={techRanked} bonuses={bonuses} myUid={uid} noun={noun} weekly={weeklyResults} />
+      ) : finOnly && loads === null ? null : view === "tech" ? (
+        <TechSection ranked={techRanked} bonuses={bonuses} myUid={uid} noun={noun} weekly={weeklyResults} fin={finOnly} />
       ) : (
-        <OsSection rows={osRows} settings={osPay} myUid={uid} noun={noun} weekly={weeklyResults} loadingUpsell={osDesks.some((d) => d.responsibleUserId && !osStats[d.responsibleUserId])} upsellFailed={upsellFailed} />
+        <OsSection
+          rows={osRows}
+          settings={osPay}
+          myUid={uid}
+          noun={noun}
+          weekly={weeklyResults}
+          loadingUpsell={finOnly ? finStats.status === "loading" : osDesks.some((d) => d.responsibleUserId && !osStats[d.responsibleUserId])}
+          upsellFailed={upsellFailed}
+          fin={finOnly}
+          amountsHidden={amountsHidden}
+          counted={!finOnly || overview.technicians.some((t) => t.counted)}
+        />
       )}
 
       {isOwner && activeWorkspaceId && (
@@ -354,14 +372,29 @@ function PlaceMark({ place }: { place: number | null }) {
   );
 }
 
-function Money({ label, value, strong, tone }: { label: string; value: number; strong?: boolean; tone?: string }) {
+/** `value: null` — данных нет: прочерк, а не ноль. */
+function Money({ label, value, strong, tone }: { label: string; value: number | null; strong?: boolean; tone?: string }) {
   return (
     <div className="min-w-0">
       <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className={cn("tabular-nums", strong ? "text-base font-semibold" : "text-sm", tone)} title={formatCurrency(value)}>
-        {formatMoneyCompact(value)}
+      <p
+        className={cn("tabular-nums", strong ? "text-base font-semibold" : "text-sm", tone)}
+        title={value === null ? undefined : formatCurrency(value)}
+      >
+        {value === null ? "—" : formatMoneyCompact(value)}
       </p>
     </div>
+  );
+}
+
+/** Цифр из Google-таблицы за этот месяц нет ни у кого. */
+function NoFinData({ noun }: { noun: string }) {
+  return (
+    <EmptyState
+      eyebrow="ABS"
+      title={`Нет данных за ${noun}`}
+      description="Цифры берутся из Google-таблицы. Они появятся, когда в ней будут листы этого месяца и в строках — технари."
+    />
   );
 }
 
@@ -371,20 +404,23 @@ function TechSection({
   myUid,
   noun,
   weekly,
+  fin,
 }: {
   ranked: OverviewTechnician[];
   bonuses: number[];
   myUid: string;
   noun: string;
   weekly: WeeklyResults | null;
+  /** Месяц ведут по Google-таблице: у кого цифр нет, пишем «нет данных», а не нули. */
+  fin: boolean;
 }) {
-  const done = ranked.reduce((n, t) => n + t.doneTotal, 0);
-  const dirty = ranked.reduce((n, t) => n + t.grandTotal, 0);
+  const { doneTotal: done, grandTotal: dirty } = teamTotals(ranked);
   const waiting = ranked.reduce((n, t) => n + t.paymentTotal, 0);
   const bonusSum = ranked.slice(0, 3).reduce((n, t, i) => n + bonusForPlace(bonuses, i, t.doneTotal), 0);
   if (ranked.length === 0) {
     return <EmptyState eyebrow="ABS" title="Пока нет технарей со столами" description="Рейтинг появится, когда у технарей будут столы с заказами этого месяца." />;
   }
+  if (fin && ranked.every((t) => !t.counted)) return <NoFinData noun={noun} />;
   return (
     <>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -398,6 +434,7 @@ function TechSection({
           {ranked.map((tech, i) => {
             const bonus = bonusForPlace(bonuses, i, tech.doneTotal);
             const me = tech.member.uid === myUid;
+            const noData = fin && !tech.counted;
             return (
               <li
                 key={tech.member.uid}
@@ -407,7 +444,7 @@ function TechSection({
                   i < 3 && tech.doneTotal > 0 && !me && "bg-card/60"
                 )}
               >
-                <PlaceMark place={i + 1} />
+                <PlaceMark place={noData ? null : i + 1} />
                 <div className="flex min-w-0 items-center gap-2.5">
                   <MemberAvatar id={tech.member.uid} name={tech.member.name} nickname={tech.member.nickname} photoURL={tech.member.photoURL} className="h-8 w-8 shrink-0" />
                   <div className="min-w-0">
@@ -417,16 +454,18 @@ function TechSection({
                     </p>
                     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
                       <span>
-                        {formatNumber(tech.summary.total)} {ordersWord(tech.summary.total)} · готово {formatNumber(tech.summary.done)}
+                        {noData
+                          ? `нет данных за ${noun}`
+                          : `${formatNumber(tech.summary.total)} ${ordersWord(tech.summary.total)} · готово ${formatNumber(tech.summary.done)}`}
                       </span>
                       <WeeklyScoreChip score={weeklyScoreOf(weekly, "os_tech", tech.member.uid)} who="tech" label="нед." />
                     </p>
                   </div>
                 </div>
                 <div className="col-span-2 grid grid-cols-3 gap-2 sm:contents">
-                  <Money label="Готово" value={tech.doneTotal} strong />
-                  <Money label="Грязная" value={tech.grandTotal} tone="text-muted-foreground" />
-                  <Money label="Ждём оплату" value={tech.paymentTotal} tone={tech.paymentTotal > 0 ? "text-success" : "text-muted-foreground"} />
+                  <Money label="Готово" value={noData ? null : tech.doneTotal} strong />
+                  <Money label="Грязная" value={noData ? null : tech.grandTotal} tone="text-muted-foreground" />
+                  <Money label="Ждём оплату" value={noData ? null : tech.paymentTotal} tone={tech.paymentTotal > 0 ? "text-success" : "text-muted-foreground"} />
                 </div>
                 <div className="col-span-2 flex items-center sm:col-span-1 sm:justify-end">
                   {bonus > 0 ? <BonusChip amount={bonus} className="text-[11px]" /> : null}
@@ -437,6 +476,7 @@ function TechSection({
         </ol>
         <p className="mt-3 text-[11px] text-muted-foreground">
           Место считается только по «Готово». Грязная касса — все заказы месяца с суммой, «Ждём оплату» — заказы в этом статусе.
+          {fin ? " Цифры — из Google-таблицы, по заказам, где вписан технарь." : ""}
         </p>
       </Panel>
     </>
@@ -459,6 +499,9 @@ function OsSection({
   loadingUpsell,
   upsellFailed,
   weekly,
+  fin,
+  amountsHidden,
+  counted,
 }: {
   rows: OsAbsRow[];
   settings: ReturnType<typeof osPayOf>;
@@ -468,6 +511,12 @@ function OsSection({
   /** ОС, чей стол не прочитался: апсейл неизвестен, а не ноль. */
   upsellFailed: ReadonlySet<string>;
   weekly: WeeklyResults | null;
+  /** Месяц ведут по Google-таблице: апсейл — как вписан, комиссии в таблице нет. */
+  fin: boolean;
+  /** «Скрыть суммы»: апсейлов из таблицы база не отдаёт — топа по ним нет. */
+  amountsHidden: boolean;
+  /** Заказы месяца посчитаны; false — «нет данных», а не 0 из 0. */
+  counted: boolean;
 }) {
   if (rows.length === 0) {
     return <EmptyState eyebrow="ABS" title="Пока нет ОС с ником" description="KPI считается по нику ОС в заказах: закрепите ник ОС на «Команде»." />;
@@ -478,6 +527,10 @@ function OsSection({
   const pay = rows.reduce((n, r) => n + r.totalPay, 0);
   const byKpi = rows.filter((r) => r.kpiPlace).sort((a, b) => (a.kpiPlace ?? 0) - (b.kpiPlace ?? 0)).slice(0, 3);
   const byUpsell = rows.filter((r) => r.upsellPlace).sort((a, b) => (a.upsellPlace ?? 0) - (b.upsellPlace ?? 0)).slice(0, 3);
+  if (fin && !counted && !loadingUpsell && rows.every((r) => r.upsellNet === null) && upsellFailed.size === 0) return <NoFinData noun={noun} />;
+  // В таблице нет сводки апсейлов этого ОС — «нет данных», а не «0 ₸».
+  const upsellKnown = !fin || rows.some((r) => r.upsellNet !== null);
+  const upsellTitle = fin ? "Апсейл" : "Апсейл после комиссии";
   const tiersText = settings.kpiTiers.length
     ? settings.kpiTiers.map((t) => `от ${t.minPct}% → ${formatMoneyCompact(t.amount)}`).join(" · ")
     : "пороги не заданы";
@@ -485,16 +538,32 @@ function OsSection({
   return (
     <>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <StatTile accent label="KPI всех ОС" value={orders ? `${Math.round((done / orders) * 100)}%` : "—"} meter={orders ? done / orders : null} sub={`${formatNumber(done)} из ${formatNumber(orders)} в «Готово»`} />
-        <StatTile label="Апсейл после комиссии" value={loadingUpsell && !upsell ? "…" : formatMoneyCompact(upsell)} title={formatCurrency(upsell)} sub={`${settings.upsellPct}% идёт ОС в зарплату`} />
-        <StatTile label="Заказов ОС" value={formatNumber(orders)} sub={`за ${noun}, по столам технарей`} />
-        <StatTile label="Доплаты ОС" value={formatMoneyCompact(pay)} title={formatCurrency(pay)} sub="% апсейла + KPI" />
+        <StatTile accent label="KPI всех ОС" value={orders ? `${Math.round((done / orders) * 100)}%` : "—"} meter={orders ? done / orders : null} sub={counted ? `${formatNumber(done)} из ${formatNumber(orders)} в «Готово»` : "нет данных"} />
+        <StatTile
+          label={upsellTitle}
+          value={loadingUpsell && !upsell ? "…" : upsellKnown ? formatMoneyCompact(upsell) : "—"}
+          title={upsellKnown ? formatCurrency(upsell) : undefined}
+          sub={upsellKnown ? `${settings.upsellPct}% идёт ОС в зарплату` : "нет данных"}
+        />
+        <StatTile
+          label="Заказов ОС"
+          value={counted ? formatNumber(orders) : "—"}
+          sub={!counted ? "нет данных" : fin ? `за ${noun}, где вписан технарь` : `за ${noun}, по столам технарей`}
+        />
+        <StatTile
+          label="Доплаты ОС"
+          value={(counted && upsellKnown) || pay > 0 ? formatMoneyCompact(pay) : "—"}
+          title={formatCurrency(pay)}
+          sub={!counted ? "без KPI — нет данных" : upsellKnown ? "% апсейла + KPI" : "без апсейла — нет данных"}
+        />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Panel eyebrow="Топ" title="По KPI — доля «Готово»">
           {byKpi.length === 0 ? (
-            <p className="py-4 text-center text-sm text-muted-foreground">Ни у кого ещё нет {settings.kpiMinOrders} заказов за {noun}.</p>
+            <p className="py-4 text-center text-sm text-muted-foreground">
+              {counted ? `Ни у кого ещё нет ${settings.kpiMinOrders} заказов за ${noun}.` : "Нет данных."}
+            </p>
           ) : (
             <ol className="flex flex-col gap-2">
               {byKpi.map((r) => (
@@ -516,7 +585,7 @@ function OsSection({
         </Panel>
         <Panel eyebrow="Топ" title="По апсейлам">
           {byUpsell.length === 0 ? (
-            <p className="py-4 text-center text-sm text-muted-foreground">{loadingUpsell ? "Считаю апсейлы…" : upsellFailed.size > 0 ? "Апсейлы не прочитались." : `Апсейлов за ${noun} пока нет.`}</p>
+            <p className="py-4 text-center text-sm text-muted-foreground">{loadingUpsell ? "Считаю апсейлы…" : upsellFailed.size > 0 ? "Апсейлы не прочитались." : !upsellKnown ? "Нет данных." : fin && amountsHidden ? "Суммы скрыты." : `Апсейлов за ${noun} пока нет.`}</p>
           ) : (
             <ol className="flex flex-col gap-2">
               {byUpsell.map((r) => (
@@ -534,7 +603,7 @@ function OsSection({
           )}
           <p className="mt-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <TrendingUp className="h-3.5 w-3.5 shrink-0" />
-            {settings.upsellPct}% от каждого апсейла после комиссии способа оплаты — в зарплату ОС
+            {settings.upsellPct}% от каждого апсейла{fin ? "" : " после комиссии способа оплаты"} — в зарплату ОС
           </p>
         </Panel>
       </div>
@@ -557,7 +626,7 @@ function OsSection({
                     </p>
                     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
                       <span>
-                        {formatNumber(s.total)} {ordersWord(s.total)}
+                        {counted ? `${formatNumber(s.total)} ${ordersWord(s.total)}` : "заказы: нет данных"}
                         {!r.kpiEligible && s.total > 0 ? ` · для KPI нужно от ${settings.kpiMinOrders}` : ""}
                       </span>
                       <WeeklyScoreChip score={weeklyScoreOf(weekly, "tech_os", r.member.uid)} who="os" label="нед." />
@@ -583,6 +652,8 @@ function OsSection({
                     Апсейл{" "}
                     {failed ? (
                       <span className="font-medium text-destructive">не прочиталось</span>
+                    ) : fin && r.upsellNet === null && !loadingUpsell ? (
+                      "— нет данных"
                     ) : (
                       <>
                         <span className="font-medium text-foreground tabular-nums" title={r.upsellGross !== null ? `вписано ${formatCurrency(r.upsellGross)}` : undefined}>
@@ -613,7 +684,8 @@ function OsSection({
           })}
         </ul>
         <p className="mt-3 text-[11px] text-muted-foreground">
-          KPI = заказы в «Готово» / все заказы ОС за {noun} (по столам технарей, по нику ОС). Пороги: {tiersText}.
+          KPI = заказы в «Готово» / все заказы ОС за {noun}{" "}
+          {fin ? "(из Google-таблицы, где вписаны и ОС, и технарь)" : "(по столам технарей, по нику ОС)"}. Пороги: {tiersText}.
         </p>
       </Panel>
     </>

@@ -56,7 +56,8 @@ interface IssueOrderDialogProps {
    */
   myOs: StatusOption | null;
   osOptions: StatusOption[];
-  onSubmit: (form: IssueOrderForm) => Promise<void>;
+  /** `false` — форма остаётся открытой (например, дальше выбирают технаря из очереди). */
+  onSubmit: (form: IssueOrderForm) => Promise<void | false>;
   /**
    * Заказ со СВОЕГО стола ОС («Новый заказ» у ОС на «Заказах»): ник ОС —
    * только свой, выбора нет; заказ сначала ложится строкой на стол.
@@ -77,10 +78,23 @@ interface IssueOrderDialogProps {
   edit?: { initial: IssueOrderForm; osLabel: string } | null;
   /** Способы оплаты — для «Нового заказа» со стола ОС (`fromDesk`). */
   methods?: readonly PaymentMethod[];
+  /** Заказ из Google-таблицы ОС или вписанный вручную вместо неё (`FinIssueDialog`). */
+  preset?: IssueOrderPreset | null;
+}
+
+export interface IssueOrderPreset {
+  title: string;
+  description: string;
+  /** Что уже известно из таблицы. */
+  initial: Partial<IssueOrderForm>;
+  /** Чей заказ — уже выбрано в списке; null — выбирают на форме. */
+  osLabel: string | null;
+  /** Подпись кнопки по тому, что вписано: крупный чек уходит не на «Заказы», а технарю из очереди. */
+  submitLabel?: (form: IssueOrderForm) => string;
 }
 
 /** «Выдать заказ» — те же поля, что попадут в строку стола технаря. */
-export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit, fromDesk = false, studio = false, workTypeOptions = [], edit = null, methods = [] }: IssueOrderDialogProps) {
+export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit, fromDesk = false, studio = false, workTypeOptions = [], edit = null, methods = [], preset = null }: IssueOrderDialogProps) {
   // Свой ник первым, остальные — как в общем списке «Ответственный».
   const orderedOs = myOs
     ? [myOs, ...osOptions.filter((o) => o.value !== myOs.value)]
@@ -101,14 +115,16 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
 
   useEffect(() => {
     if (!open) return;
-    const start = edit ? { ...EMPTY, ...edit.initial } : { ...EMPTY, osValue: myOs?.value ?? "" };
+    const start = edit ? { ...EMPTY, ...edit.initial } : { ...EMPTY, osValue: myOs?.value ?? "", ...preset?.initial };
     setForm(start);
     setInitialForm(start);
     setShowInactiveOs(false);
     setAttempted(false);
+    // Имя уже подставлено из таблицы — курсор в него не ставим: на телефоне клавиатура закрыла бы форму.
+    if (preset?.initial.client) return;
     const t = window.setTimeout(() => clientRef.current?.focus(), 40);
     return () => window.clearTimeout(t);
-    // `edit` и `myOs` в зависимостях нет намеренно: `edit` — новый объект на
+    // `edit`, `preset` и `myOs` в зависимостях нет намеренно: `edit` — новый объект на
     // каждый рендер родителя, ник ОС могут закрепить, пока окно открыто, а форму
     // заполняем один раз — на открытие.
   }, [open]);
@@ -137,7 +153,8 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
   // Без схемы браузер считает адрес относительным и уводит внутрь CRM.
   const linkBad = form.link.trim() !== "" && !isHttpUrl(form.link);
   // В студии ОС нет — поле скрыто и не обязательно.
-  const needsOs = !edit && !fromDesk && !studio && orderedOs.length > 0;
+  const fixedOs = edit ? edit.osLabel : (preset?.osLabel ?? null);
+  const needsOs = fixedOs === null && !fromDesk && !studio && orderedOs.length > 0;
   const canSave = Boolean(form.client.trim()) && !personsBad && !minutesBad && !priceBad && !upsellBad && (!needsOs || Boolean(form.osValue)) && !saving;
 
   async function handleSubmit() {
@@ -163,8 +180,7 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
     }
     setSaving(true);
     try {
-      await onSubmit(form);
-      onOpenChange(false);
+      if ((await onSubmit(form)) !== false) onOpenChange(false);
     } finally {
       setSaving(false);
     }
@@ -232,8 +248,8 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
       <Label htmlFor="io-os">
         ОС {needsOs && <span className="text-destructive" aria-hidden>*</span>}
       </Label>
-      {edit ? (
-        <Input id="io-os" value={edit.osLabel || "—"} disabled />
+      {fixedOs !== null ? (
+        <Input id="io-os" value={fixedOs || "—"} disabled />
       ) : fromDesk ? (
         <Input id="io-os" value={myOs ? `${myOs.label} · вы` : "вы"} disabled />
       ) : orderedOs.length > 0 ? (
@@ -277,12 +293,22 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="io-sheet max-w-md overflow-x-hidden" {...guard}>
+      <DialogContent
+        className="io-sheet max-w-md overflow-x-hidden"
+        {...guard}
+        onOpenAutoFocus={(e) => {
+          if (!preset?.initial.client || !(e.currentTarget instanceof HTMLElement)) return;
+          e.preventDefault();
+          e.currentTarget.focus();
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>{edit ? "Изменить заказ" : fromDesk ? "Новый заказ" : "Выдать заказ"}</DialogTitle>
+          <DialogTitle>{edit ? "Изменить заказ" : preset ? preset.title : fromDesk ? "Новый заказ" : "Выдать заказ"}</DialogTitle>
           <DialogDescription>
             {edit
               ? "Правка сразу видна всем на «Заказах». Отклики и выдача остаются как были."
+              : preset
+              ? preset.description
               : fromDesk
               ? "Заказ ляжет строкой на ваш стол ОС и сразу уйдёт на «Заказы» — технари смогут откликнуться."
               : studio
@@ -530,7 +556,7 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
           <DialogFooter className="flex-col gap-1.5 sm:flex-col sm:items-stretch sm:justify-start">
             <Button type="submit" className="min-h-11 w-full sm:min-h-10" disabled={!canSave}>
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-              {edit ? "Сохранить" : fromDesk ? "Выдать с моего стола" : "Выдать заказ"}
+              {edit ? "Сохранить" : fromDesk ? "Выдать с моего стола" : (preset?.submitLabel?.(form) ?? "Выдать заказ")}
             </Button>
             {missing.length > 0 || badCount > 0 ? (
               <p className="text-center text-[11px] text-muted-foreground" aria-live="polite">

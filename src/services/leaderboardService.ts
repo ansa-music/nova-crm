@@ -1,7 +1,7 @@
 import { documentId, getDocs, onSnapshot, query, setDoc, where } from "firebase/firestore";
 import { db } from "@/firebase/firebase";
 import { getDocsResumable, paths } from "@/firebase/firestore";
-import { currentMonthSubPageId, isMonthlyDesk } from "@/services/monthTabService";
+import { currentLoadTabId, isMonthlyDesk } from "@/services/monthTabService";
 import { sbBackendOf } from "@/services/sb/sbCollections";
 import { useWorkspaceStore } from "@/store/workspaceStore";
 import { doneSumFromStatusSums } from "@/utils/overviewStats";
@@ -172,8 +172,8 @@ export function leaderboardFromDeskLoads(
   const out: LeaderboardEntry[] = [];
   for (const page of pages) {
     const load = loadByPage.get(page.id);
-    const subPageId = currentMonthSubPageId(page, monthKey);
-    if (!load || !subPageId || load.monthKey !== monthKey || load.subPageId !== subPageId) continue;
+    const subPageId = currentLoadTabId(page, monthKey);
+    if (!load || !subPageId || load.monthKey !== monthKey || load.subPageId !== subPageId || load.named === false) continue;
     const grandTotal = Number(load.grandTotal ?? 0) || 0;
     const doneTotal = doneSumFromStatusSums(load.statusSums, statusOptions);
     const doneCount = doneSumFromStatusSums(load.statusCounts, statusOptions);

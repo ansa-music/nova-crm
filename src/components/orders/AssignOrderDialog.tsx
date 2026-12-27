@@ -15,20 +15,20 @@ import {
   type OrderCandidate,
   type RandomMode,
 } from "@/services/orderService";
-import type { RandomRequest } from "@/hooks/useOrderAssignment";
+import type { AssignCandidate, RandomRequest } from "@/hooks/useOrderAssignment";
 import { toast } from "@/components/ui/sonner";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { ensureTechDesk } from "@/services/managerPageQuota";
 import { bigOrderRowKey, bigQueueView, isBigCheck, noteBigQueuePick, useBigOrderQueue } from "@/services/bigOrderQueueService";
-import { orderClaimScope, type WorkOrder, type WorkspaceMember } from "@/types";
+import { orderClaimScope, type WorkOrder } from "@/types";
 import { useStudioMode } from "@/config/studio";
 import { useTerms } from "@/config/siteTerms";
 
 interface AssignOrderDialogProps {
   order: WorkOrder | null;
   onOpenChange: (open: boolean) => void;
-  candidates: Array<OrderCandidate & { member: WorkspaceMember; deskName: string | null }>;
+  candidates: AssignCandidate[];
   onAssign: (candidate: OrderCandidate) => Promise<void>;
   /** `{ mode }` — «Рандом» среди откликнувшихся или свободных, `{ uids }` — «Своя рулетка». */
   onRandom: (request: RandomRequest) => Promise<void>;
@@ -159,6 +159,14 @@ export function AssignOrderDialog({
             {c.blockedReason && (
               <span className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-1.5 text-[10px] leading-4 text-warning">
                 {c.blockedReason}
+              </span>
+            )}
+            {!c.blockedReason && c.loadUnknown && (
+              <span
+                className="shrink-0 rounded-full border border-border px-1.5 text-[10px] leading-4 text-muted-foreground"
+                title="Сколько у него заказов, таблица ещё не передала"
+              >
+                нет данных
               </span>
             )}
           </p>
@@ -419,7 +427,7 @@ function RandomModeCards({
   onMode: (mode: RandomMode) => void;
   pools: Record<RandomMode, OrderCandidate[]>;
   reasons: Record<RandomMode, string | null>;
-  byUid: Map<string, OrderCandidate & { member: WorkspaceMember }>;
+  byUid: Map<string, AssignCandidate>;
   reduce: boolean;
   disabled: boolean;
 }) {
@@ -432,6 +440,8 @@ function RandomModeCards({
           const pool = pools[m];
           const on = m === mode;
           const empty = pool.length === 0;
+          // Без цифр по таблице человек участвует, но «без заказов» про него — неправда.
+          const unknown = pool.filter((c) => byUid.get(c.uid)?.loadUnknown).length;
           const Icon = m === "claimed" ? Hand : Sparkles;
           const shown = pool.slice(0, 4);
           return (
@@ -482,7 +492,13 @@ function RandomModeCards({
                 </motion.span>
               </span>
               <span className="relative z-10 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-                {empty ? reasons[m] : m === "claimed" ? "кто отозвался на заказ" : "со столом, на смене, без «в работе»"}
+                {empty
+                  ? reasons[m]
+                  : m === "claimed"
+                    ? "кто отозвался на заказ"
+                    : unknown > 0
+                      ? `со столом, на смене · нет данных: ${unknown}`
+                      : "со столом, на смене, без «в работе»"}
               </span>
               <span className="relative z-10 mt-auto flex h-6 items-center pl-1.5">
                 {shown.map((c, i) => {

@@ -12,19 +12,20 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/hooks/useAuth";
 import { useCurrentPeriodKey, usePeriodSettings } from "@/hooks/useCurrentPeriodKey";
 import { useDeskLoadHistoryState, useDeskLoads, useOrderRatingTotals } from "@/hooks/useDeskLoads";
+import { useFinOsStats } from "@/hooks/useFinOsStats";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useUrlState } from "@/hooks/useUrlState";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { currentMonthSubPageId } from "@/services/monthTabService";
+import { currentLoadTabId } from "@/services/monthTabService";
 import { fetchOsDeskMonthStats, type OsDeskMonthStats } from "@/services/osDeskStatsService";
 import { buildOsAbs, sortOsAbs, type OsAbsRow } from "@/utils/absStats";
 import { cn } from "@/utils/cn";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { downloadCsv } from "@/utils/csv";
 import { formatCurrency, formatNumber, maskAmount } from "@/utils/format";
-import { bonusForPlace, buildOverview, rankByDone, type OverviewTechnician } from "@/utils/overviewStats";
+import { teamTotals, bonusForPlace, buildOverview, rankByDone, type OverviewTechnician } from "@/utils/overviewStats";
 import { osPayOf, techBonusesOf } from "@/utils/payment";
-import { periodLabel, periodNoun, periodRange, periodShortLabel, recentPeriodKeys } from "@/utils/periods";
+import { isFinPeriod, periodLabel, periodNoun, periodRange, periodShortLabel, recentPeriodKeys } from "@/utils/periods";
 import { personLabel } from "@/utils/peopleDesks";
 import { effectiveTechLoadKinds } from "@/utils/techLoad";
 import { formatScore } from "@/types/orderRating";
@@ -59,6 +60,8 @@ export default function ReportsPage() {
   const [view, setView] = useUrlState<View>("v", "techs", { values: VIEWS });
   const enabled = permissions.isResolved;
   const isCurrent = selected === currentKey;
+  // Выбранный период вели по Google-таблице — и текущий, и уже закрытый.
+  const fin = isFinPeriod(selected, periods);
   const range = useMemo(() => periodRange(selected, periods), [selected, periods]);
 
   const { loads, failed: loadsFailed } = useDeskLoads(activeWorkspaceId, enabled && isCurrent);
@@ -87,8 +90,8 @@ export default function ReportsPage() {
   }, [isCurrent, loads, history, selected]);
   const archiveTabs = useMemo(() => new Map(periodLoads.map((l) => [l.pageId, l.subPageId])), [periodLoads]);
   const currentTabOf = useCallback(
-    (desk: WorkspacePage) => (isCurrent ? currentMonthSubPageId(desk, selected) : (archiveTabs.get(desk.id) ?? null)),
-    [isCurrent, selected, archiveTabs]
+    (desk: WorkspacePage) => (isCurrent ? currentLoadTabId(desk, selected) : (archiveTabs.get(desk.id) ?? null)),
+    [isCurrent, selected, archiveTabs, fin]
   );
 
   const overview = useMemo(
@@ -108,16 +111,18 @@ export default function ReportsPage() {
       }),
     [members, pages, periodLoads, ratingTotals, selected, statusOptions, kinds, activeWorkspace, currentTabOf, range]
   );
-  const techRanked = useMemo(() => rankByDone(overview.technicians), [overview]);
+  const techRanked = useMemo(() => rankByDone(overview.technicians, fin), [overview, fin]);
 
   // Апсейлы ОС — сводки столов ОС за диапазон периода (кэш 15 мин на диапазон).
   const [osStats, setOsStats] = useState<Record<string, OsDeskMonthStats | "error">>({});
   // «Повторить»: удачные чтения в кэше, заново читаются только неудачные столы.
   const [statsAttempt, setStatsAttempt] = useState(0);
+  // Период вели по Google-таблице — сводки ОС считает база, строк столов ОС за него нет.
+  const finStats = useFinOsStats(activeWorkspaceId, selected, enabled && fin && view === "os");
   const osDeskKey = osDesks.map((d) => d.id).join(",");
   useEffect(() => {
     setOsStats({});
-    if (!activeWorkspaceId || view !== "os") return;
+    if (!activeWorkspaceId || view !== "os" || fin) return;
     let cancelled = false;
     for (const desk of osDesks) {
       if (!permissions.canAccessPage(desk) || !desk.responsibleUserId) continue;
@@ -130,7 +135,7 @@ export default function ReportsPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeWorkspaceId, osDeskKey, view, range, statsAttempt]);
+  }, [activeWorkspaceId, osDeskKey, view, range, statsAttempt, fin]);
 
   const osRows = useMemo(
     () =>
@@ -145,30 +150,34 @@ export default function ReportsPage() {
           kinds,
           settings: osPay,
           upsellNetOf: (id) => {
+            if (fin) return finStats.byUid.get(id)?.upsellSum ?? null;
             const s = osStats[id];
             return s && s !== "error" ? (s.upsellNetSum ?? s.upsellSum) : null;
           },
           upsellGrossOf: (id) => {
+            if (fin) return finStats.byUid.get(id)?.upsellSum ?? null;
             const s = osStats[id];
             return s && s !== "error" ? s.upsellSum : null;
           },
         })
       ),
-    [members, pages, periodLoads, selected, currentTabOf, statusOptions, kinds, osPay, osStats]
+    [members, pages, periodLoads, selected, currentTabOf, statusOptions, kinds, osPay, osStats, fin, finStats.byUid]
   );
   const upsellFailed = useMemo(
-    () => new Set(osRows.filter((r) => osStats[r.member.uid] === "error").map((r) => r.member.uid)),
-    [osRows, osStats]
+    () => new Set(osRows.filter((r) => (fin ? finStats.status === "error" : osStats[r.member.uid] === "error")).map((r) => r.member.uid)),
+    [osRows, osStats, fin, finStats.status]
   );
 
   const label = periodLabel(selected, periods);
   const noun = periodNoun(selected);
-  const counted = periodLoads.length > 0;
+  // Живые счётчики текущего периода лежат рядом с прошлым месяцем: в финский
+  // период есть ли данные, говорит только «вкладка» самого периода.
+  const counted = fin ? periodLoads.some((l) => l.src === "fin" && l.monthKey === selected) : periodLoads.length > 0;
   // «Счётчиков нет» — только когда чтение удалось: пока грузится или не
   // прочиталось, это было бы неправдой.
   const waiting = !isCurrent && archiveStatus === "loading";
   const unread = isCurrent ? loadsFailed : archiveStatus === "failed";
-  const loadingUpsell = osDesks.some((d) => d.responsibleUserId && !osStats[d.responsibleUserId]);
+  const loadingUpsell = fin ? finStats.status === "loading" : osDesks.some((d) => d.responsibleUserId && !osStats[d.responsibleUserId]);
 
   const exportCsv = () => {
     // «Скрыть суммы»: в файле те же «•••», что на экране. Пустое остаётся пустым.
@@ -179,7 +188,7 @@ export default function ReportsPage() {
         file,
         ["Место", "Технарь", "Заказов", "Готово, шт.", "Касса «Готово»", "Общая сумма", "Ждём оплату", "Оценка", "Оценено", "Премия"],
         techRanked.map((t, i) => [
-          String(i + 1),
+          fin && !t.counted ? "" : String(i + 1),
           personLabel(t.member),
           t.counted ? String(t.summary.total) : "",
           t.counted ? String(t.summary.done) : "",
@@ -194,7 +203,7 @@ export default function ReportsPage() {
     } else {
       downloadCsv(
         file,
-        ["ОС", "Заказов", "Готово", "KPI, %", "Апсейл после комиссии", "% от апсейла", "Порог KPI", "Топ-1 KPI", "Итого доплат"],
+        ["ОС", "Заказов", "Готово", "KPI, %", fin ? "Апсейл" : "Апсейл после комиссии", "% от апсейла", "Порог KPI", "Топ-1 KPI", "Итого доплат"],
         osRows.map((r) => {
           const failed = upsellFailed.has(r.member.uid);
           return [
@@ -203,7 +212,7 @@ export default function ReportsPage() {
             String(r.done),
             r.kpiPct === null ? "" : String(r.kpiPct),
             failed ? UNREAD : r.upsellNet === null ? "" : sum(r.upsellNet),
-            failed ? UNREAD : sum(r.upsellPay),
+            failed ? UNREAD : fin && r.upsellNet === null ? "" : sum(r.upsellPay),
             r.tier ? sum(r.tier.amount) : "",
             sum(r.kpiTopPay),
             failed ? UNREAD : sum(r.totalPay),
@@ -294,7 +303,7 @@ export default function ReportsPage() {
           tone="warning"
           title="Апсейлы части ОС не прочитались — доплаты занижены"
           action={
-            <Button size="sm" variant="outline" onClick={() => setStatsAttempt((n) => n + 1)}>
+            <Button size="sm" variant="outline" onClick={() => (fin ? void finStats.reload() : setStatsAttempt((n) => n + 1))}>
               Повторить
             </Button>
           }
@@ -308,22 +317,25 @@ export default function ReportsPage() {
       ) : unread && !counted ? null : !counted ? (
         <EmptyState
           eyebrow={label}
-          title={isCurrent ? "Счётчиков за этот период ещё нет" : "За этот период счётчики не архивированы"}
+          title={fin ? "Нет данных за этот период" : isCurrent ? "Счётчиков за этот период ещё нет" : "За этот период счётчики не архивированы"}
           description={
-            isCurrent
-              ? "Стол публикует счётчики, пока открыта его вкладка периода; Owner пересчитывает столы на «Технарях»."
-              : "Архив пишется, когда стол впервые публикует следующий период. Периоды до появления счётчиков в отчёт не попадают."
+            fin
+              ? "Цифры берутся из Google-таблицы. Они появятся, когда в ней будут листы этого месяца и в строках — технари."
+              : isCurrent
+                ? "Стол публикует счётчики, пока открыта его вкладка периода; Owner пересчитывает столы на «Технарях»."
+                : "Архив пишется, когда стол впервые публикует следующий период. Периоды до появления счётчиков в отчёт не попадают."
           }
           bordered
         />
       ) : view === "techs" ? (
-        <TechTable ranked={techRanked} bonuses={bonuses} myUid={uid} noun={noun} />
+        <TechTable ranked={techRanked} bonuses={bonuses} myUid={uid} noun={noun} fin={fin} />
       ) : (
-        <OsTable rows={osRows} settings={osPay} myUid={uid} noun={noun} loadingUpsell={loadingUpsell} upsellFailed={upsellFailed} />
+        <OsTable rows={osRows} settings={osPay} myUid={uid} noun={noun} loadingUpsell={loadingUpsell} upsellFailed={upsellFailed} fin={fin} />
       )}
 
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
         <span>Премии и проценты — по текущим настройкам «Касса» и «ABS».</span>
+        {fin ? <span>Цифры этого периода — из Google-таблицы: заказы, где вписан технарь.</span> : null}
         <Link to="/abs" className="inline-flex items-center gap-1 hover:text-foreground">
           <Trophy className="h-3 w-3" /> ABS этого {periodNoun(currentKey) === "месяц" ? "месяца" : "периода"} →
         </Link>
@@ -354,16 +366,27 @@ function money(value: number) {
   return <span title={formatCurrency(value)}>{formatMoneyCompact(value)}</span>;
 }
 
-function TechTable({ ranked, bonuses, myUid, noun }: { ranked: OverviewTechnician[]; bonuses: number[]; myUid: string; noun: string }) {
+function TechTable({
+  ranked,
+  bonuses,
+  myUid,
+  noun,
+  fin,
+}: {
+  ranked: OverviewTechnician[];
+  bonuses: number[];
+  myUid: string;
+  noun: string;
+  /** Период вели по Google-таблице: без цифр места нет. */
+  fin: boolean;
+}) {
   if (ranked.length === 0) {
     return <EmptyState eyebrow="Технари" title="Нет технарей со столами" description="В отчёт попадают технари, у которых есть столы." bordered />;
   }
   const counted = ranked.filter((t) => t.counted);
   const totals = {
-    orders: counted.reduce((n, t) => n + t.summary.total, 0),
+    ...teamTotals(counted),
     done: counted.reduce((n, t) => n + t.summary.done, 0),
-    doneTotal: counted.reduce((n, t) => n + t.doneTotal, 0),
-    grandTotal: counted.reduce((n, t) => n + t.grandTotal, 0),
     paymentTotal: counted.reduce((n, t) => n + t.paymentTotal, 0),
     bonus: ranked.slice(0, 3).reduce((n, t, i) => n + bonusForPlace(bonuses, i, t.doneTotal), 0),
   };
@@ -389,7 +412,7 @@ function TechTable({ ranked, bonuses, myUid, noun }: { ranked: OverviewTechnicia
             const bonus = bonusForPlace(bonuses, i, t.doneTotal);
             return (
               <tr key={t.member.uid} className={cn(me && "bg-primary/[0.06]")}>
-                <td className={cn(td, "text-muted-foreground tabular-nums")}>{i + 1}</td>
+                <td className={cn(td, "text-muted-foreground tabular-nums")}>{fin && !t.counted ? "—" : i + 1}</td>
                 <td className={cn(td, NAME_CELL)} style={me ? ME_BG : ROW_BG}>
                   <span className="flex min-w-0 items-center gap-2">
                     <MemberAvatar id={t.member.uid} name={t.member.name} nickname={t.member.nickname} photoURL={t.member.photoURL} className="h-6 w-6 shrink-0" />
@@ -445,6 +468,7 @@ function OsTable({
   noun,
   loadingUpsell,
   upsellFailed,
+  fin,
 }: {
   rows: OsAbsRow[];
   settings: ReturnType<typeof osPayOf>;
@@ -453,6 +477,8 @@ function OsTable({
   loadingUpsell: boolean;
   /** ОС, чей стол не прочитался: апсейл неизвестен, а не ноль. */
   upsellFailed: ReadonlySet<string>;
+  /** Период вели по Google-таблице: апсейл — как вписан, комиссии в таблице нет. */
+  fin: boolean;
 }) {
   if (rows.length === 0) {
     return <EmptyState eyebrow="ОС" title="Нет ОС с ником" description="KPI считается по нику ОС в заказах: закрепите ник ОС на «Команде»." bordered />;
@@ -464,6 +490,9 @@ function OsTable({
     upsellPay: rows.reduce((n, r) => n + r.upsellPay, 0),
     pay: rows.reduce((n, r) => n + r.totalPay, 0),
   };
+  // Сводки апсейлов этого ОС в таблице нет — «нет данных», а не «0 ₸».
+  const noUpsell = (r: OsAbsRow) => fin && r.upsellNet === null && !loadingUpsell;
+  const upsellKnown = !rows.every(noUpsell);
   return (
     <div className="overflow-x-auto rounded-xl border border-border bg-card">
       <table className={cn(TABLE, "min-w-[820px]")}>
@@ -473,7 +502,7 @@ function OsTable({
             <th className={thNum}>Заказов</th>
             <th className={thNum}>Готово</th>
             <th className={thNum}>KPI</th>
-            <th className={thNum}>Апсейл (после комиссии)</th>
+            <th className={thNum}>{fin ? "Апсейл" : "Апсейл (после комиссии)"}</th>
             <th className={thNum}>{settings.upsellPct}% от апсейла</th>
             <th className={thNum}>Порог KPI</th>
             <th className={thNum}>Топ-1 KPI</th>
@@ -500,9 +529,9 @@ function OsTable({
                   {r.kpiPct === null ? "—" : `${r.kpiPct}%`}
                 </td>
                 <td className={tdNum} title={r.upsellGross !== null ? `вписано ${formatCurrency(r.upsellGross)}` : undefined}>
-                  {failed ? <span className="whitespace-nowrap text-destructive">{UNREAD}</span> : r.upsellNet === null ? (loadingUpsell ? "…" : "—") : money(r.upsellNet)}
+                  {failed ? <span className="whitespace-nowrap text-destructive">{UNREAD}</span> : noUpsell(r) ? <span className="whitespace-nowrap font-sans text-xs text-muted-foreground">нет данных</span> : r.upsellNet === null ? (loadingUpsell ? "…" : "—") : money(r.upsellNet)}
                 </td>
-                <td className={tdNum}>{failed ? "—" : money(r.upsellPay)}</td>
+                <td className={tdNum}>{failed || noUpsell(r) ? "—" : money(r.upsellPay)}</td>
                 <td className={tdNum}>{r.tier ? money(r.tier.amount) : "—"}</td>
                 <td className={tdNum}>{r.kpiTopPay > 0 ? money(r.kpiTopPay) : "—"}</td>
                 <td className={cn(tdNum, "font-semibold text-success")}>
@@ -521,8 +550,8 @@ function OsTable({
             <td className={tdNum}>{formatNumber(totals.orders)}</td>
             <td className={tdNum}>{formatNumber(totals.done)}</td>
             <td className={tdNum}>{totals.orders ? `${Math.round((totals.done / totals.orders) * 100)}%` : "—"}</td>
-            <td className={tdNum}>{money(totals.upsell)}</td>
-            <td className={tdNum}>{money(totals.upsellPay)}</td>
+            <td className={tdNum}>{upsellKnown ? money(totals.upsell) : "—"}</td>
+            <td className={tdNum}>{upsellKnown ? money(totals.upsellPay) : "—"}</td>
             <td className={td} colSpan={2} />
             <td className={cn(tdNum, "font-semibold")}>{money(totals.pay)}</td>
           </tr>

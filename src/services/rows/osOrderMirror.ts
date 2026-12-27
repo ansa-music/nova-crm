@@ -1,7 +1,7 @@
 import { DESK_ROWS_TABLE, supabaseRows } from "@/lib/supabaseRows";
 import { recordToRow, sbPatchRow } from "@/services/rows/supabaseRowStore";
 import { currentMonthSubPageId } from "@/services/monthTabService";
-import { currentPeriodKeyOf } from "@/services/periodService";
+import { currentPeriodKeyOf, finOnlyOf } from "@/services/periodService";
 import { osRowTotal } from "@/utils/payment";
 import { OS_ISSUED_AT_KEY } from "@/utils/reservedCellKeys";
 import type { OsFieldKeys, PageRow, WorkspaceMember, WorkspacePage } from "@/types";
@@ -45,11 +45,19 @@ export interface TechTarget {
 /** Стол «только для Owner» технарь не откроет — вкладку и карту столбцов ведёт Owner. */
 const OWNER_ONLY_DESK_PROBLEM = "Стол технаря закрыт Owner — вкладку месяца и столбцы обновит Owner";
 
-function deskProblem(page: WorkspacePage): string | null {
-  // Именно ТЕКУЩЕГО месяца: 1-го числа `autoMonthSubPageId` ещё показывает на
-  // прошлую вкладку, и заказ уезжал бы в сентябрь, где его «Технари» и
-  // дашборд уже не считают. Автопилот переведёт стол при первом заходе.
-  if (!currentMonthSubPageId(page, currentPeriodKeyOf(page.workspaceId))) {
+/** Столы ведут по таблице ОС — новых строк у технарей из Nova не заводим. */
+const FIN_NEW_ORDER_PROBLEM = "Новые заказы ведутся в таблице ОС — в стол технаря из Nova их больше не отдают";
+
+/** `holdsCopy` — заказ на этом столе уже лежит (`preferPageId`): это правка, а не выдача. */
+function deskProblem(page: WorkspacePage, holdsCopy: boolean): string | null {
+  if (finOnlyOf(page.workspaceId)) {
+    // Заказы прошлых месяцев правим дальше: копия лежит в своей вкладке
+    // (`mirrorTabId`), а вкладки нынешнего месяца у стола и не будет.
+    if (!holdsCopy) return FIN_NEW_ORDER_PROBLEM;
+  } else if (!currentMonthSubPageId(page, currentPeriodKeyOf(page.workspaceId))) {
+    // Именно ТЕКУЩЕГО месяца: 1-го числа `autoMonthSubPageId` ещё показывает на
+    // прошлую вкладку, и заказ уезжал бы в сентябрь, где его «Технари» и
+    // дашборд уже не считают. Автопилот переведёт стол при первом заходе.
     if (page.ownerOnly) return OWNER_ONLY_DESK_PROBLEM;
     return "У технаря ещё нет вкладки текущего месяца — пусть откроет свой стол";
   }
@@ -89,7 +97,7 @@ export function findTechTarget(
   techUid: string,
   preferPageId?: string | null
 ): TechTarget | null {
-  const page = techDesks(pages, techUid, preferPageId).find((p) => !deskProblem(p));
+  const page = techDesks(pages, techUid, preferPageId).find((p) => !deskProblem(p, p.id === preferPageId));
   if (!page || !page.autoMonthSubPageId || !page.osFieldKeys) return null;
   return { page, tabId: page.autoMonthSubPageId, keys: page.osFieldKeys };
 }
@@ -103,8 +111,8 @@ export function techTargetProblem(
   if (!techUid) return "У этого ника технаря нет аккаунта — закрепите ник на «Команде»";
   const desks = techDesks(pages, techUid, preferPageId);
   if (desks.length === 0) return "У технаря нет активного стола";
-  if (desks.some((p) => !deskProblem(p))) return null;
-  return deskProblem(desks[0]);
+  if (desks.some((p) => !deskProblem(p, p.id === preferPageId))) return null;
+  return deskProblem(desks[0], desks[0].id === preferPageId);
 }
 
 /** uid технаря по его нику (столбец «Технарь» на столе ОС). */
@@ -349,6 +357,7 @@ async function writeOrder(input: PushOrderInput): Promise<{ rowId: string; syncH
   // ставим только при заведении: иначе каждая правка ОС переписывала бы
   // технарю дату заказа датой строки ОС и снова красила строку в «новую».
   const creating = !input.mirrorRowId;
+  if (creating && finOnlyOf(input.workspaceId)) throw new Error(FIN_NEW_ORDER_PROBLEM);
   const withStatus = input.withStatus !== false;
   const copy = creating ? null : (input.copy ?? null);
   // Статус правки — под ключом САМОЙ копии: у вкладки, где она лежит, ключ

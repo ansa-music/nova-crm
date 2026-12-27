@@ -9,6 +9,7 @@ import { useStudioMode } from "@/config/studio";
 import { isModuleEnabled } from "@/types/siteConfig";
 import { listenTopic } from "@/services/sb/topicDoorbell";
 import { errorCode, fetchPendingIssues, issueLine, OsQueueMissing, osQueueTopic } from "@/services/osQueueService";
+import { finOnlyOf } from "@/services/periodService";
 import { DeliveryProblem, deliverQueueIssue } from "@/services/rows/osQueueDelivery";
 import { DEFAULT_STATUS_OPTIONS, ensureApprovalStatus, ensureDoneStatus } from "@/utils/columnOptions";
 import { deskRowHref } from "@/utils/deskLinks";
@@ -31,6 +32,9 @@ import { personLabel } from "@/utils/peopleDesks";
  * Неудача — пауза по id выдачи: 15 с, 30 с, 1 мин… до 10 минут. Звонок и
  * опрос паузу НЕ обходят (иначе сбой → звонок → сбой крутился бы по кругу),
  * а база сама не отдаёт выдачу раньше `next_try_at`.
+ *
+ * Столы ведутся по таблице ОС — строки нет: выдача только отмечается, а ОС
+ * вписывает заказ сам, по карточке на «Очереди ОС».
  */
 const POLL_MS = 60_000;
 const RETRY_BASE_MS = 15_000;
@@ -127,7 +131,19 @@ export function useOsQueueDelivery() {
             continue;
           }
           backoff.delete(issue.id);
-          if (res.status === "skipped" || !res.at) continue;
+          if (res.status === "skipped") continue;
+          if (!res.at) {
+            if (issue.recipientUid !== uid) continue;
+            if (res.status === "cancelled") {
+              toast.warning(`Выдачу «${issue.summary.client}» отменили`, { description: "Вписывать этот заказ в таблицу ОС не нужно." });
+            } else {
+              toast.success(`Заказ из очереди: ${issueLine(issue.summary)}`, {
+                description: "Впишите его в таблицу ОС — все данные в «Очереди ОС».",
+                action: { label: "Открыть", onClick: () => navRef.current("/os-queue") },
+              });
+            }
+            continue;
+          }
           const href = deskRowHref(res.at.page, res.at.tab || null, res.at.row);
           if (res.status === "cancelled") {
             toast.warning(`Выдачу «${issue.summary.client}» отменили`, {
@@ -146,8 +162,9 @@ export function useOsQueueDelivery() {
           const text =
             error instanceof DeliveryProblem ? error.message : firestoreErrorText(error, error instanceof Error ? error.message : "Не удалось положить заказ на стол");
           const key = `${issue.id}:${text}`;
-          // Owner-страховке молчать о «нет стола» — это дело самого ОС.
-          if (told.current.has(key) || issue.recipientUid !== uid) continue;
+          // Owner-страховке молчать о «нет стола» — это дело самого ОС. Без строки на
+          // столе ОС и так видит заказ карточкой — о заминке с отметкой ему знать незачем.
+          if (told.current.has(key) || issue.recipientUid !== uid || finOnlyOf(ws)) continue;
           told.current.add(key);
           toast.error(`Заказ «${issue.summary.client}» не лёг на стол`, { description: `${text}. Повторим сами.` });
         }

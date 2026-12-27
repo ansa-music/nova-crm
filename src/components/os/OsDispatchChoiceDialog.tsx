@@ -4,6 +4,7 @@ import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TechPickerSheet } from "@/components/os/TechPickerSheet";
+import { useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useSendOsRowToExchange } from "@/hooks/useSendOsRowToExchange";
 import { OS_DESK_KEYS, type OsDeskKeys } from "@/services/osDeskService";
@@ -32,6 +33,10 @@ import type { PageRow } from "@/types";
  * невыданного заказа (`reason="status"`). Сам диалог только пишет строку
  * стола ОС (ник технаря и «В работе») или выставляет заказ на биржу —
  * доставку технарю делает проход стола (useOsDeskDispatch).
+ *
+ * Столы ведутся по таблице ОС — строка здесь из прошлого месяца, а новую в
+ * стол технаря Nova уже не кладёт: остаются «Заказы» (и для 300к+: технаря из
+ * очереди выберут там же).
  */
 export function OsDispatchChoiceDialog({
   row,
@@ -54,6 +59,7 @@ export function OsDispatchChoiceDialog({
   const sendToExchange = useSendOsRowToExchange();
   const TECH_KEY = keys.technician;
   const STATUS_KEY = keys.status;
+  const finOnly = useFinOnly();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const statusOptions = ensureApprovalStatus(ensureDoneStatus(activeWorkspace?.statusOptions ?? DEFAULT_STATUS_OPTIONS));
@@ -61,7 +67,7 @@ export function OsDispatchChoiceDialog({
   // «Заказ от 300к+»: не на биржу, а сразу очередь ответственного.
   const bigView = bigQueueView(useBigOrderQueue(activeWorkspaceId));
   const checkTotal = osRowGross(row, keys);
-  const bigOrder = Boolean(bigView && bigView.queue.length > 0 && isBigCheck(checkTotal, bigView.threshold));
+  const bigOrder = Boolean(!finOnly && bigView && bigView.queue.length > 0 && isBigCheck(checkTotal, bigView.threshold));
 
   /** Статус «Утверждение» снимается: заказ отдают — значит, он в работе. */
   function statusPatch(): Record<string, string> {
@@ -132,7 +138,14 @@ export function OsDispatchChoiceDialog({
           </p>
         ) : null}
 
-        <div className="grid gap-2 sm:grid-cols-2">
+        {finOnly ? (
+          <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12.5px] text-muted-foreground">
+            Заказ прошлых месяцев. Сразу в стол технаря его отсюда уже не отдать: столы ведутся по таблице ОС. Выставьте его на
+            «Заказы» или впишите технаря в таблицу.
+          </p>
+        ) : null}
+
+        <div className={finOnly ? "grid gap-2" : "grid gap-2 sm:grid-cols-2"}>
             <button
               type="button"
               disabled={busy}
@@ -145,18 +158,20 @@ export function OsDispatchChoiceDialog({
               </span>
               <span className="text-xs text-muted-foreground">На «Заказы». Отклики увидите в столбце «Технарь», там же выберете.</span>
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setPickerOpen(true)}
-              className="flex min-h-24 flex-col items-start gap-1.5 rounded-xl border border-border p-3 text-left transition-colors hover:border-primary/60 hover:bg-primary/5 disabled:opacity-60"
-            >
-              <span className="flex items-center gap-2 text-sm font-medium">
-                <UserCheck className="h-4 w-4 text-primary" />
-                Одному технарю
-              </span>
-              <span className="text-xs text-muted-foreground">Сразу в его стол. Свободные — сверху. Тимлид и Owner увидят выдачу.</span>
-            </button>
+            {finOnly ? null : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setPickerOpen(true)}
+                className="flex min-h-24 flex-col items-start gap-1.5 rounded-xl border border-border p-3 text-left transition-colors hover:border-primary/60 hover:bg-primary/5 disabled:opacity-60"
+              >
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  <UserCheck className="h-4 w-4 text-primary" />
+                  Одному технарю
+                </span>
+                <span className="text-xs text-muted-foreground">Сразу в его стол. Свободные — сверху. Тимлид и Owner увидят выдачу.</span>
+              </button>
+            )}
         </div>
 
         <div className="flex flex-wrap justify-between gap-2 border-t border-border/60 pt-3">

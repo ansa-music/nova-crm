@@ -12,7 +12,7 @@ import { useDeskLoads } from "@/hooks/useDeskLoads";
 import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { useCurrentPeriodKey } from "@/hooks/useCurrentPeriodKey";
+import { useCurrentPeriodKey, useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { isRowsMigratingError } from "@/utils/dbError";
 import { displayNameOf, myDisplayName } from "@/utils/displayName";
 import { toast } from "@/components/ui/sonner";
@@ -55,6 +55,7 @@ export function useOwnerOnlyUpkeep() {
   const permissions = usePermissions();
   const { activeWorkspace, activeWorkspaceId, members, pages, allPages } = useWorkspace();
   const monthKey = useCurrentPeriodKey();
+  const finOnly = useFinOnly();
   const ordersOn = isModuleEnabled(useSiteConfig(), "orders");
   const uid = profile?.uid ?? "";
   const owner = Boolean(permissions.upkeepOwner && permissions.isResolved && uid && activeWorkspaceId && db);
@@ -149,8 +150,10 @@ export function useOwnerOnlyUpkeep() {
             assigneeUid,
           })
         )
-          .then(() => {
+          .then((row) => {
             failedAtRef.current.delete(order.id);
+            // Строки нет — столы ведутся по финке, технарь уже получил уведомление.
+            if (!row) return;
             toast.success(`Заказ «${order.client}» положен в закрытый стол технаря · ${techName}`);
           })
           .catch((error) => {
@@ -215,7 +218,8 @@ export function useOwnerOnlyUpkeep() {
   }, [pickupOn, activeWorkspaceId, uid, backend]);
 
   // ---- (б) счётчики закрытых столов: их никто, кроме Owner, не публикует ----
-  const countersOn = Boolean(owner && hiddenDesksKey);
+  // В финский период счётчики всех столов ведёт база.
+  const countersOn = Boolean(owner && hiddenDesksKey && !finOnly);
   const { loads, synced, loadsBackend } = useDeskLoads(activeWorkspaceId, countersOn);
   const loadsRef = useRef(loads);
   loadsRef.current = loads;

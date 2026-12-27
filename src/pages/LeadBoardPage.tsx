@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigationType } from "react-router";
-import { Archive, ArrowDown, ArrowDownUp, ArrowUp, Check, ChevronDown, ChevronRight, History, IdCard, Layers, Loader2, Lock, Plus, RefreshCw, Search, Sparkles, Wrench } from "lucide-react";
+import { Link, useLocation, useNavigationType } from "react-router";
+import { Archive, ArrowDown, ArrowDownUp, ArrowUp, Check, ChevronDown, ChevronRight, FileSpreadsheet, History, IdCard, Layers, Loader2, Lock, Plus, RefreshCw, Search, Sparkles, Wrench } from "lucide-react";
 import { AccessDenied } from "@/components/common/AccessDenied";
+import { EmptyState } from "@/components/common/EmptyState";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,8 @@ import { LeadFeed, type LeadHistoryContext } from "@/components/leads/LeadHistor
 import { NewLeadDialog } from "@/components/leads/NewLeadDialog";
 import { PaymentChip } from "@/components/cashbox/PaymentChip";
 import { useAuth } from "@/hooks/useAuth";
-import { useCurrentPeriodKey, usePeriodSettings } from "@/hooks/useCurrentPeriodKey";
+import { useSiteConfig } from "@/config/siteTerms";
+import { useCurrentPeriodKey, useFinOnly, usePeriodSettings } from "@/hooks/useCurrentPeriodKey";
 import { useLeadBoard } from "@/hooks/useLeadBoard";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -54,15 +56,16 @@ import { myDisplayName } from "@/utils/displayName";
 import { formatCount, formatNumber } from "@/utils/format";
 import { normalizeNumericInput } from "@/utils/numberInput";
 import { formatDayMonth, formatFullDate, osDateSlots } from "@/utils/osDates";
-import { almatyMidnightMillis } from "@/utils/date";
+import { almatyMidnightMillis, formatDate } from "@/utils/date";
 import { deskRowHref } from "@/utils/deskLinks";
 import { buildPersonDeskIndex, osDeskLink, techDeskLink, type DeskLink, type PersonDeskIndex } from "@/utils/personDeskLinks";
 import { DeskLinkButton } from "@/components/common/DeskLinkButton";
 import { OsDatesCell } from "@/components/os/OsDatesCell";
-import { periodShortLabel, recentPeriodKeys } from "@/utils/periods";
+import { isFinPeriod, lastOwnPeriod, periodShortLabel, recentPeriodKeys } from "@/utils/periods";
 import { paymentMethodsOf, paymentPatch } from "@/utils/payment";
 import { effectiveTechLoadKinds } from "@/utils/techLoad";
 import { LEAD_BY_KEY } from "@/utils/reservedCellKeys";
+import { isModuleEnabled } from "@/types/siteConfig";
 import {
   LEAD_SORTS,
   LEAD_SORT_LABELS,
@@ -151,6 +154,10 @@ interface Group {
  * Дата сдачи · Технарь; у ОС и технаря — «↗ открыть стол». Правка — прямо в клетке, ОС — выбором
  * (строка переезжает на его стол), новый клиент — «+ Клиент», история заказа
  * и лента изменений — из `order_events`. Всё — в Supabase, вживую.
+ *
+ * Столы ведутся по таблице ОС — у текущего периода строк нет: вместо таблицы
+ * сообщение, а прошлые периоды остаются. Класть новую строку на стол ОС
+ * (новый клиент, передача) тогда некуда.
  */
 export default function LeadBoardPage() {
   const permissions = usePermissions();
@@ -183,9 +190,15 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
   const mobile = useIsMobile();
   const currentKey = useCurrentPeriodKey();
   const periods = usePeriodSettings();
-  const periodKeys = useMemo(() => recentPeriodKeys(currentKey, 3, periods).reverse(), [currentKey, periods]);
+  const finOnly = useFinOnly();
+  const osSheetOn = isModuleEnabled(useSiteConfig(), "osDesk");
+  const periodKeys = useMemo(() => {
+    const own = recentPeriodKeys(lastOwnPeriod(currentKey, periods), 3, periods).reverse();
+    return finOnly ? [currentKey, ...own] : own;
+  }, [currentKey, periods, finOnly]);
   const [rawPeriod, setPeriod] = useUrlState<string>("p", currentKey);
   const period = periodKeys.includes(rawPeriod) ? rawPeriod : currentKey;
+  const inSheet = isFinPeriod(period, periods);
   const [filter, setFilter] = useUrlState<Filter>("f", "all", { values: FILTERS });
   const [osFilter, setOsFilter] = useUrlState<string>("os", "");
   const [savedView] = useState(() => readLeadsView(workspaceId));
@@ -220,7 +233,7 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
   }, [allPages, osDesks]);
   const pagesById = useMemo(() => new Map(allDesks.map((p) => [p.id, p])), [allDesks]);
   const techHiddenOf = useCallback((o: LeadOrder) => leadTechDeskHidden(o, pagesById, viewerIsOwner), [pagesById, viewerIsOwner]);
-  const board = useLeadBoard({ workspaceId, tables, pages: allDesks, enabled: true });
+  const board = useLeadBoard({ workspaceId, tables, pages: allDesks, enabled: !inSheet });
 
   const statusOptions = useMemo(() => getColumnOptions(STATUS_COLUMN, activeWorkspace), [activeWorkspace]);
   const techNickOptions = activeWorkspace?.techNickOptions ?? [];
@@ -413,6 +426,10 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
 
   const onMoveOs = useCallback(
     async (order: LeadOrder, member: WorkspaceMember) => {
+      if (finOnly) {
+        toast.info("Передать заказ другому ОС здесь уже нельзя", { description: "Заказы ведутся в таблице ОС — смените ОС в ней." });
+        return;
+      }
       const ok = await confirmDialog({
         title: `Передать заказ «${order.client || "без имени"}» ОС ${personLabel(member)}?`,
         description: order.copy
@@ -430,7 +447,7 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
         toast.error("Не передан", { description: firestoreErrorText(e, "Попробуйте ещё раз") });
       }
     },
-    [board, fromName, osDesks, profile, workspaceId]
+    [board, finOnly, fromName, osDesks, profile, workspaceId]
   );
 
   const toggleGroup = (value: string) =>
@@ -441,31 +458,72 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
       return next;
     });
 
+  const periodChips = periodKeys.map((key) => (
+    <button key={key} type="button" className={pageChipClass(period === key)} onClick={() => setPeriod(key)}>
+      {periodShortLabel(key, periods)}
+      {key === currentKey ? <span className="text-[10px] uppercase tracking-wide opacity-70">идёт</span> : null}
+    </button>
+  ));
+
+  if (inSheet) {
+    const lastOwn = lastOwnPeriod(period, periods);
+    return (
+      <div className="mx-auto flex w-full min-w-0 max-w-[1560px] flex-col gap-3 p-4 sm:p-6">
+        <PageHeader
+          className="mb-0"
+          eyebrow="Тимлид+"
+          title="Общая таблица"
+          description="Здесь — заказы прошлых периодов со столов всех ОС и технарей."
+          filters={periodChips}
+        />
+        <EmptyState
+          bordered
+          icon={<FileSpreadsheet aria-hidden />}
+          title={`С ${formatDate(Date.parse(`${periods.finFrom}-01T12:00:00+05:00`), "MMMM")} заказы ведутся в таблице ОС`}
+          description="Новых клиентов вписывают прямо в неё, ОС и технаря меняют там же."
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              {osSheetOn ? (
+                <Button asChild>
+                  <Link to="/os-sheet">Открыть таблицу ОС</Link>
+                </Button>
+              ) : null}
+              <Button variant="outline" onClick={() => setPeriod(lastOwn)}>
+                Заказы за {periodShortLabel(lastOwn, periods).toLowerCase()}
+              </Button>
+            </div>
+          }
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto flex w-full min-w-0 max-w-[1560px] flex-col gap-3 p-4 sm:p-6">
       <PageHeader
         className="mb-0"
         eyebrow="Тимлид+ · все заказы периода"
         title="Общая таблица"
-        description="Все заказы всех ОС и технарей вживую: правьте прямо в клетке, передавайте другому ОС, заводите новых клиентов."
+        description={
+          finOnly
+            ? "Заказы прошлых периодов со столов всех ОС и технарей: правьте прямо в клетке."
+            : "Все заказы всех ОС и технарей вживую: правьте прямо в клетке, передавайте другому ОС, заводите новых клиентов."
+        }
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" className="min-h-11 gap-1.5 sm:min-h-9" onClick={() => setFeedOpen(true)}>
               <History className="h-4 w-4" /> Лента изменений
             </Button>
-            <Button className="min-h-11 gap-1.5 sm:min-h-9" onClick={() => setNewOpen(true)} disabled={osMembers.length + inactiveOs.length === 0}>
-              <Plus className="h-4 w-4" /> Клиент
-            </Button>
+            {finOnly ? null : (
+              <Button className="min-h-11 gap-1.5 sm:min-h-9" onClick={() => setNewOpen(true)} disabled={osMembers.length + inactiveOs.length === 0}>
+                <Plus className="h-4 w-4" /> Клиент
+              </Button>
+            )}
           </div>
         }
         filters={
           <>
-            {periodKeys.map((key) => (
-              <button key={key} type="button" className={pageChipClass(period === key)} onClick={() => setPeriod(key)}>
-                {periodShortLabel(key, periods)}
-                {key === currentKey ? <span className="text-[10px] uppercase tracking-wide opacity-70">идёт</span> : null}
-              </button>
-            ))}
+            {periodChips}
             <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
             {FILTERS.map((f) => (
               <button key={f} type="button" className={pageChipClass(filter === f)} onClick={() => setFilter(f)}>
@@ -608,6 +666,7 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
                         onPay={onPay}
                         methods={methods}
                         onMoveOs={onMoveOs}
+                        canMoveOs={!finOnly}
                         osColor={osColorOf(o)}
                         techColor={techColorOf(o)}
                         osLink={osLinkOf(o)}
@@ -661,7 +720,7 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
         </SheetContent>
       </Sheet>
 
-      {profile ? (
+      {profile && !finOnly ? (
         <NewLeadDialog
           open={newOpen}
           onOpenChange={setNewOpen}
@@ -971,6 +1030,7 @@ function LeadRow({
   onPay,
   methods,
   onMoveOs,
+  canMoveOs,
   osColor,
   techColor,
   osLink,
@@ -989,6 +1049,7 @@ function LeadRow({
   onPay: (order: LeadOrder, colKey: string, method: PaymentMethod | null) => void;
   methods: readonly PaymentMethod[];
   onMoveOs: (order: LeadOrder, member: WorkspaceMember) => void;
+  canMoveOs: boolean;
   osColor: string | null;
   techColor: string | null;
   osLink: DeskLink | null;
@@ -1041,7 +1102,7 @@ function LeadRow({
       </div>
       <div className="flex min-w-0 items-center gap-0.5 px-1">
         <div className="min-w-0">
-          <OsPicker current={os} osMembers={osMembers} inactiveOs={inactiveOs} disabled={order.kind !== "os"} onPick={(m) => onMoveOs(order, m)} pill={{ color: osColor }} />
+          <OsPicker current={os} osMembers={osMembers} inactiveOs={inactiveOs} disabled={order.kind !== "os" || !canMoveOs} onPick={(m) => onMoveOs(order, m)} pill={{ color: osColor }} />
         </div>
         <DeskLinkButton link={osLink} />
       </div>

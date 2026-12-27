@@ -32,8 +32,9 @@ export function OsExchangePicker({ order, onClose }: { order: WorkOrder | null; 
 
   async function assign(target: WorkOrder, candidate: OrderCandidate, silent = false) {
     if (!activeWorkspaceId || !profile) throw new Error("Нет входа в workspace");
+    let delivery: Awaited<ReturnType<typeof assignOrder>> = null;
     try {
-      await assignOrder({
+      delivery = await assignOrder({
         workspaceId: activeWorkspaceId,
         order: target,
         technician: { uid: candidate.uid, name: candidate.name },
@@ -47,7 +48,11 @@ export function OsExchangePicker({ order, onClose }: { order: WorkOrder | null; 
     }
     if (!silent) {
       toast.success(`«${target.client}» — ${candidate.name}`, {
-        description: target.osSource ? "Заказ едет в его стол: у вас в строке появится ник технаря." : "Заказ уже в его столе.",
+        description: delivery?.fin
+          ? "Впишите его имя в столбец технаря в таблице."
+          : target.osSource
+            ? "Заказ едет в его стол: у вас в строке появится ник технаря."
+            : "Заказ уже в его столе.",
       });
     }
   }

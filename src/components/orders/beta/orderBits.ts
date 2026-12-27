@@ -1,6 +1,6 @@
 import { formatCurrency, formatCurrencyAlways } from "@/utils/format";
 import { formatOrderDate, ymdInTimeZone } from "@/utils/date";
-import type { WorkOrder, WorkOrderStatus, WorkspaceMember } from "@/types";
+import { WORK_ORDER_STATUS_LABELS, type WorkOrder, type WorkOrderSheetSource, type WorkOrderStatus, type WorkspaceMember } from "@/types";
 
 /** Шаги «Заказов» — реальные статусы биржи. «Отменённые» — отдельным чипом. */
 export const STEPS: { status: WorkOrderStatus; label: string; emoji: string }[] = [
@@ -25,6 +25,15 @@ export const STATUS_TEXT: Record<WorkOrderStatus, string> = {
   taken: "text-success",
   cancelled: "text-muted-foreground",
 };
+
+/** Выдан технарю без строки в столе: столы ведут в Google-таблице. */
+export const finTaken = (order: WorkOrder): boolean => order.status === "taken" && order.takenVia === "fin";
+
+/** «В столе» — неправда о заказе, которого в столе Nova нет. */
+export const orderStatusLabel = (order: WorkOrder): string => WORK_ORDER_STATUS_LABELS[finTaken(order) ? "assigned" : order.status];
+
+/** Метка заказа, выбранного из Google-таблицы ОС. */
+export const sheetTag = (source: WorkOrderSheetSource): string => (source.kind === "upsell" ? "апсейл из таблицы" : "из таблицы");
 
 /**
  * Сумма как в прежнем виде: пока заказ раздаётся (открыт / выдан), её видят все

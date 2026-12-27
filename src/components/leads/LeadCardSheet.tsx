@@ -8,6 +8,7 @@ import { TechBadge } from "@/components/os/TechBadge";
 import { PaymentChip } from "@/components/cashbox/PaymentChip";
 import { EditableText, OsPicker } from "@/components/leads/LeadCells";
 import { LeadOrderHistory, type LeadHistoryContext } from "@/components/leads/LeadHistory";
+import { useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { DeskLinkButton } from "@/components/common/DeskLinkButton";
 import type { DeskLink } from "@/utils/personDeskLinks";
@@ -76,6 +77,8 @@ export function LeadCardSheet({
   onMoveOs: (order: LeadOrder, member: WorkspaceMember) => void;
 }) {
   const mobile = useIsMobile();
+  // Столы ведут по таблице: другому ОС заказ здесь уже не передать.
+  const finOnly = useFinOnly();
   const location = useLocation();
   const k = order?.keys;
   return (
@@ -161,7 +164,7 @@ export function LeadCardSheet({
               <Field label="ОС">
                 <div className="flex min-w-0 items-center gap-1">
                   <div className="min-w-0 flex-1">
-                    <OsPicker current={os} osMembers={osMembers} inactiveOs={inactiveOs} disabled={order.kind !== "os"} onPick={(m) => onMoveOs(order, m)} />
+                    <OsPicker current={os} osMembers={osMembers} inactiveOs={inactiveOs} disabled={order.kind !== "os" || finOnly} onPick={(m) => onMoveOs(order, m)} />
                   </div>
                   <DeskLinkButton link={osLink} withText="Стол" />
                 </div>

@@ -5,7 +5,7 @@ import { rearchiveDeskLoad, refreshDeskLoadFromRows } from "@/services/deskLoadS
 import { retabOrder } from "@/services/orderService";
 import { findMonthTab, isMonthlyDesk } from "@/services/monthTabService";
 import { stripUndefined } from "@/services/pageService";
-import { periodSettingsOf } from "@/services/periodService";
+import { isFinPeriodOf, periodSettingsOf } from "@/services/periodService";
 import { fetchPagesFresh } from "@/services/pageService";
 import { assertRowsWritable, usesSupabaseRows } from "@/services/rows/rowsBackend";
 import { sbCarryOverRows, type CarryOverResult } from "@/services/rows/supabaseRowStore";
@@ -89,6 +89,10 @@ export interface CarryOverInput {
 export async function carryOverRows(input: CarryOverInput): Promise<CarryOverResult> {
   const { workspaceId, page, fromTab, toTab } = input;
   if (input.rows.length === 0) return { moved: [], skipped: [] };
+  // Решает месяц, КУДА переносят: его могли начать вести по таблице ОС, пока окно было открыто.
+  if (isFinPeriodOf(workspaceId, periodOfTabId(toTab.id) ?? toTab.monthKey ?? "")) {
+    throw new Error("Этот месяц ведут по таблице ОС — заказы в него не переносят");
+  }
   assertRowsWritable(workspaceId);
   let result: CarryOverResult;
   if (usesSupabaseRows(workspaceId)) {

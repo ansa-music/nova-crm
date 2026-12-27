@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { useSiteConfig } from "@/config/siteTerms";
 import { isCosmosSite } from "@/config/studio";
+import { useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { cn } from "@/utils/cn";
 import { cosmosConfettiStyle } from "@/utils/confetti";
 import { browserNotifyMuted } from "@/utils/browserNotify";
@@ -209,6 +210,7 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
   const stopSound = useRef<() => void>(() => undefined);
   // Только вид (с черновиком Конструктора), механику барабана не трогает.
   const cosmos = isCosmosSite(useSiteConfig());
+  const finOnly = useFinOnly();
 
   const [shift] = useState(() => Math.random() * 2 - 1);
   const plan = useMemo(() => planWheel(pool.length, winnerIndex, shift), [pool.length, winnerIndex, shift]);
@@ -356,6 +358,8 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
                 ? "Колесо остановилось, но выдать заказ не удалось."
                 : givenUp
                 ? `${orderClient} — ждём ответ базы.`
+                : finOnly
+                ? `${orderClient} — заказ уходит технарю.${watch ? "" : " Впишите его имя в Google-таблицу."}`
                 : `${orderClient} — заказ уходит в стол.`
               : `${orderClient} · ${pool.length} чел.${modeLabel ? ` · ${modeLabel}` : ""}`}
           </DialogDescription>

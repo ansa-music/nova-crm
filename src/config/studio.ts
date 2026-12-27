@@ -233,5 +233,5 @@ export const STUDIO_SETTINGS = {
   /** «Заморозка» уже в списке — Owner-сессия её не дописывает. */
   freezeStatusSeeded: true,
   /** Целые месяцы; незавершённые заказы сами переезжают в новый месяц. */
-  periods: { splitDay: 15, from: "", until: "", autoCarry: true },
+  periods: { splitDay: 15, from: "", until: "", autoCarry: true, finFrom: "" },
 } satisfies Partial<Workspace>;

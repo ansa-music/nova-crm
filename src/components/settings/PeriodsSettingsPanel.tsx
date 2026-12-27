@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CalendarRange, Loader2 } from "lucide-react";
+import { OsSheetSetupDialog } from "@/components/ossheet/OsSheetSetupDialog";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,18 +10,23 @@ import { toast } from "@/components/ui/sonner";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useStudioMode } from "@/config/studio";
 import { currentMonthKey, nextMonthKey } from "@/services/monthTabService";
+import { fetchOsSheetConfig } from "@/services/osSheetService";
+import { isSbMissingError } from "@/services/sb/sbCollections";
 import { updatePeriods } from "@/services/workspaceService";
 import { cn } from "@/utils/cn";
 import { firestoreErrorText } from "@/utils/dbError";
 import {
   currentPeriodKey,
+  isFinPeriod,
   isHalfMonth,
+  monthOfPeriod,
   nextPeriodKey,
   periodLabel,
   periodRange,
   periodsOf,
   PERIOD_SPLIT_MAX,
   PERIOD_SPLIT_MIN,
+  previousPeriodKey,
   sanitizePeriods,
   type PeriodSettings,
 } from "@/utils/periods";
@@ -41,9 +47,12 @@ function firstDayLabel(monthKey: string): string {
  * тоже со следующего (`until`), чтобы текущий месяц доработал половинами.
  * День раздела заперт, пока половины идут: старые ключи «-1/-2» иначе
  * перечитались бы по-другому.
+ *
+ * «Столы только по таблице ОС» (`finFrom`, 26.12.2026) — с текущего или
+ * следующего месяца; у студии таблицы нет, и блока тоже.
  */
 export function PeriodsSettingsPanel() {
-  const { activeWorkspace, activeWorkspaceId } = useWorkspace();
+  const { activeWorkspace, activeWorkspaceId, pages, osDesks } = useWorkspace();
   // «NOVA Studio»: без технарей, ABS, премий и оценок (только подписи).
   const studio = useStudioMode();
   const saved = periodsOf(activeWorkspace);
@@ -71,6 +80,35 @@ export function PeriodsSettingsPanel() {
     const next = nextPeriodKey(now, clean);
     return { now: periodLabel(now, clean), next: periodLabel(next, clean), after: periodLabel(nextPeriodKey(next, clean), clean) };
   }, [draft]);
+
+  const clean = sanitizePeriods(draft);
+  const sheetOn = clean.finFrom !== "";
+  const sheetRunning = isFinPeriod(month, saved);
+  // Идёт не первый месяц — начало уже история: сдвинуть его значило бы вернуть «Своей» месяцы, которых в ней нет.
+  const sheetStartLocked = saved.finFrom !== "" && saved.finFrom < month;
+  // Этот месяц уже начали в «Своей», а теперь отдают таблице.
+  const desksStarted = [...pages, ...osDesks].some((p) => [p.autoMonthKey, p.mainTabMonthKey].some((key) => key && monthOfPeriod(key) === month));
+  const sheetStartsLate = clean.finFrom === month && !sheetRunning && desksStarted;
+  const sheetStops = sheetRunning && !isFinPeriod(month, clean);
+  const nowKey = currentPeriodKey(clean);
+  // Прошлый период ещё вели в «Своей» — автоперенос заберёт из него незавершённые.
+  const carriesBack = clean.autoCarry && !isFinPeriod(previousPeriodKey(nowKey, clean), saved);
+  const nextBySheet = isFinPeriod(nextPeriodKey(nowKey, clean), clean);
+
+  const [setupOpen, setSetupOpen] = useState(false);
+  /** Google-таблица ОС; null — не узнали, тогда и не пугаем. */
+  const [sheet, setSheet] = useState<"off" | "empty" | "ready" | null>(null);
+  useEffect(() => {
+    // Окно «Подключение» закрыли — перечитываем.
+    if (studio || !sheetOn || setupOpen || !activeWorkspaceId) return;
+    let cancelled = false;
+    fetchOsSheetConfig(activeWorkspaceId)
+      .then((cfg) => !cancelled && setSheet(!cfg.token ? "off" : cfg.pushedAt === null ? "empty" : "ready"))
+      .catch((error) => !cancelled && setSheet(isSbMissingError(error) ? "off" : null));
+    return () => {
+      cancelled = true;
+    };
+  }, [studio, sheetOn, setupOpen, activeWorkspaceId]);
 
   function toggle(on: boolean) {
     if (on) {
@@ -177,22 +215,117 @@ export function PeriodsSettingsPanel() {
 
         {halvesOn && draft.from && draft.from > month && (
           <Alert tone="warning" title={`Вступит в силу с ${firstDayLabel(draft.from)}`}>
-            С этого дня у каждого стола{studio ? "" : " технаря"} появится вкладка «1–{sanitizePeriods(draft).splitDay}», а {sanitizePeriods(draft).splitDay + 1}-го —
-            «{splitFirstLast.dayFrom}–{splitFirstLast.dayTo}». Вкладки прошлых месяцев не трогаются; {studio ? "суммы считаются" : "счётчики, оценки и премии считаются"} по каждой
-            половине отдельно.
+            {isFinPeriod(draft.from, clean) ? (
+              "Счётчики, оценки и премии считаются по каждой половине отдельно. Вкладок не будет: столы ведутся по таблице ОС."
+            ) : (
+              <>
+                С этого дня у каждого стола{studio ? "" : " технаря"} появится вкладка «1–{sanitizePeriods(draft).splitDay}», а {sanitizePeriods(draft).splitDay + 1}-го —
+                «{splitFirstLast.dayFrom}–{splitFirstLast.dayTo}». Вкладки прошлых месяцев не трогаются; {studio ? "суммы считаются" : "счётчики, оценки и премии считаются"} по каждой
+                половине отдельно.
+              </>
+            )}
           </Alert>
         )}
 
         <label className="flex items-start gap-3 rounded-lg border border-border p-3">
-          <Switch checked={draft.autoCarry} onCheckedChange={(v) => setDraft((prev) => ({ ...prev, autoCarry: Boolean(v) }))} className="mt-0.5" />
+          <Switch
+            checked={draft.autoCarry}
+            disabled={nextBySheet}
+            onCheckedChange={(v) => setDraft((prev) => ({ ...prev, autoCarry: Boolean(v) }))}
+            className="mt-0.5"
+          />
           <span className="flex flex-col gap-0.5">
             <span className="text-sm font-medium">Переносить незавершённые заказы автоматически при смене периода</span>
             <span className="text-xs text-muted-foreground">
-              Заказы в работе из прошлого периода сами переедут в новую вкладку стола. Иначе — вручную: в новом периоде на столе появится
-              плашка с кнопкой «Перенести».
+              {nextBySheet ? (
+                <>
+                  {clean.finFrom > month ? `С ${firstDayLabel(clean.finFrom)} столы` : "Столы"} ведутся по таблице ОС — переносить некуда. Незавершённые
+                  заказы останутся в своём месяце.
+                </>
+              ) : (
+                <>
+                  Заказы в работе из прошлого периода сами переедут в новую вкладку стола. Иначе — вручную: в новом периоде на столе появится
+                  плашка с кнопкой «Перенести».
+                </>
+              )}
             </span>
           </span>
         </label>
+
+        {!studio && (
+          <div className="flex flex-col gap-3 rounded-lg border border-border p-3" data-periods-sheet>
+            <label className="flex items-start gap-3">
+              <Switch
+                checked={sheetOn}
+                onCheckedChange={(v) => setDraft((prev) => ({ ...prev, finFrom: v ? saved.finFrom || nextMonth : "" }))}
+                className="mt-0.5"
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-sm font-medium">Столы только по таблице ОС</span>
+                <span className="text-xs text-muted-foreground">
+                  У технарей и ОС открыт только Финстол: новых вкладок нет, из месяца в месяц ничего не переносится, заказы для «Фортуны»
+                  выбирают из таблицы. Прошлые месяцы остаются: «⋯ → Прошлые месяцы» на столе.
+                </span>
+              </span>
+            </label>
+
+            {sheetOn &&
+              (sheetStartLocked ? (
+                <p className="text-sm">Идёт с {firstDayLabel(clean.finFrom)}</p>
+              ) : (
+                <div className="flex flex-wrap gap-1 rounded-lg border border-border p-0.5" role="radiogroup" aria-label="С какого месяца">
+                  {[month, nextMonth].map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="radio"
+                      aria-checked={clean.finFrom === key}
+                      onClick={() => setDraft((prev) => ({ ...prev, finFrom: key }))}
+                      className={cn(
+                        "min-h-9 flex-1 rounded-md px-3 text-sm font-medium transition-colors",
+                        clean.finFrom === key ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                      )}
+                    >
+                      С {firstDayLabel(key)}
+                    </button>
+                  ))}
+                </div>
+              ))}
+
+            {sheetStartsLate && (
+              <Alert tone="warning" title="Этот месяц уже начали в «Своей»">
+                Заказы, которые туда успели записать, останутся в «Прошлых месяцах». В таблицу ОС сами они не попадут — проверьте, что они там есть.
+              </Alert>
+            )}
+
+            {sheetStops && (
+              <Alert tone="warning" title="Столы этого месяца заведутся пустыми">
+                У технарей и ОС снова откроется «Своя» с новой вкладкой. Заказы, которые этот месяц вели в таблице ОС, останутся только в ней.
+                {carriesBack ? " Незавершённые заказы прошлого месяца переедут сами: включён автоперенос." : ""}
+              </Alert>
+            )}
+
+            {sheetOn && (sheet === "off" || sheet === "empty") && (
+              <Alert
+                tone="warning"
+                title={sheet === "off" ? "Google-таблица ОС не подключена" : "Google-таблица ОС ещё не передала листы"}
+                action={
+                  <Button type="button" size="sm" variant="outline" onClick={() => setSetupOpen(true)}>
+                    Подключение
+                  </Button>
+                }
+              >
+                Пока листов нет, Финстол у технарей и ОС пустой.
+              </Alert>
+            )}
+
+            {sheetOn && activeWorkspace?.hideAmounts && (
+              <Alert tone="warning" title="В компании скрыты суммы">
+                Пока они скрыты, Финстол видит только руководство.
+              </Alert>
+            )}
+          </div>
+        )}
 
         <p className="text-xs text-muted-foreground">
           Сейчас: <span className="text-foreground">{preview.now}</span> · дальше: <span className="text-foreground">{preview.next}</span> ·{" "}
@@ -206,6 +339,7 @@ export function PeriodsSettingsPanel() {
           </Button>
           {changed && <span className="text-[12px] text-muted-foreground">есть несохранённые изменения</span>}
         </div>
+        {!studio && activeWorkspaceId && <OsSheetSetupDialog workspaceId={activeWorkspaceId} open={setupOpen} onOpenChange={setSetupOpen} />}
       </CardContent>
     </Card>
   );

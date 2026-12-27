@@ -1,5 +1,6 @@
 import { announceRecoveredOrder, createOrder, findLiveOrderOfDeskRow, markOrderTaken } from "@/services/orderService";
-import { fetchOrderAnywhere } from "@/services/orderStore";
+import { fetchOrderAnywhere, sbDeliverOrder } from "@/services/orderStore";
+import { finOnlyOf } from "@/services/periodService";
 import { fetchRows, markRowOrder } from "@/services/pageService";
 import { fetchSubPageRows } from "@/services/subPageService";
 import {
@@ -14,7 +15,7 @@ import { OS_DESK_KEYS, resolveOsDeskKeys, type OsDeskKeys } from "@/services/osD
 import { findInProgressStatusOption, isApprovalStatusValue } from "@/utils/columnOptions";
 import { osRowTotal } from "@/utils/payment";
 import { OS_ISSUED_ON_KEY } from "@/utils/reservedCellKeys";
-import type { PageRow, StatusOption, WorkOrder, WorkOrderUrgency, WorkspaceMember, WorkspacePage } from "@/types";
+import type { PageRow, StatusOption, WorkOrder, WorkOrderOsSource, WorkOrderUrgency, WorkspaceMember, WorkspacePage } from "@/types";
 
 /**
  * «Общий» заказ со стола ОС — через биржу «Заказы».
@@ -76,6 +77,10 @@ export async function sendOsRowToExchange(input: SendToExchangeInput): Promise<W
     if (status === "open" || status === "assigned") {
       throw new AlreadyOnExchangeError("Этот заказ уже на «Заказах» — второй раз его не выставить");
     }
+    // Выдан без строки в столе технаря: по столу Nova этого не видно.
+    if (status === "taken" && prev?.takenVia === "fin") {
+      throw new AlreadyOnExchangeError(`Этот заказ уже выдан: ${prev.assignedName || "технарю"}. Отдать другому — «Перевыдать» на «Заказах»`);
+    }
   }
   const k = input.keys ?? OS_DESK_KEYS;
   // Касса: за вычетом комиссии способов оплаты — та же сумма, что уедет технарю.
@@ -112,10 +117,12 @@ async function finishRowOnExchange({ workspaceId, pageId, tabId, row, keys, stat
   // закроет заказ на «Заказах», а не оставит технарей откликаться впустую.
   await markRowOrder(workspaceId, pageId, tabId, row.id, orderId);
   // «Утверждение» с заказа снимается: он уже в работе, просто ещё без технаря.
-  const statusKey = (keys ?? OS_DESK_KEYS).status;
-  if (!isApprovalStatusValue(cell(row, statusKey), statusOptions)) return;
-  const inProgress = findInProgressStatusOption([...statusOptions])?.value;
-  if (inProgress) await sbPatchRow(workspaceId, pageId, tabId, row.id, { cells: { [statusKey]: inProgress } });
+  const k = keys ?? OS_DESK_KEYS;
+  const inProgress = isApprovalStatusValue(cell(row, k.status), statusOptions) ? findInProgressStatusOption([...statusOptions])?.value : undefined;
+  // Столы по таблице: намеченный ник рядом с номером заказа читался бы как «выдан ему», а на «Заказах» заказ ничей.
+  const planned = finOnlyOf(workspaceId) && !row.mirrorRowId && Boolean(cell(row, k.technician));
+  const cells = { ...(planned ? { [k.technician]: "" } : {}), ...(inProgress ? { [k.status]: inProgress } : {}) };
+  if (Object.keys(cells).length > 0) await sbPatchRow(workspaceId, pageId, tabId, row.id, { cells });
 }
 
 /**
@@ -150,11 +157,13 @@ export interface HandoffInput {
  * Заказ со стола ОС выдан на бирже — завести его технарю строкой-заказом.
  * Пишет СЕССИЯ ОС (у технаря нет права ставить на строку чужую метку ОС).
  * Повтор безопасен: id строки-копии выведен из строки-источника.
+ * `null` — заказ уже отозвали, везти нечего.
  */
-export async function handOffExchangeOrder(input: HandoffInput): Promise<{ techName: string }> {
+export async function handOffExchangeOrder(input: HandoffInput): Promise<{ techName: string } | null> {
   const { order, workspaceId } = input;
   const src = order.osSource;
   if (!src || !order.assignedUid) throw new HandoffProblem("Заказ не со стола ОС");
+  if (finOnlyOf(workspaceId)) return handOffWithoutRow(input, src);
   const tech = input.members.find((m) => m.uid === order.assignedUid && m.status === "active");
   const nick = tech?.techNickValue ?? "";
   if (!nick) throw new HandoffProblem(`У технаря ${order.assignedName ?? ""} нет ника — закрепите его на «Команде»`);
@@ -230,4 +239,36 @@ export async function handOffExchangeOrder(input: HandoffInput): Promise<{ techN
     setTimeout(() => handoffRows.delete(row.id), 10_000);
   }
   return { techName: order.assignedName ?? nick };
+}
+
+/**
+ * Столы ведутся по финке, а заказ выставили со стола ОС ещё в прошлом месяце:
+ * строку технарю не заводим, взятым заказ отмечает база. На строке ОС пишем,
+ * кому он ушёл, — чтобы её не выставили второй раз. Строка, у которой уже есть
+ * копия у технаря, остаётся как была.
+ */
+async function handOffWithoutRow(input: HandoffInput, src: WorkOrderOsSource): Promise<{ techName: string } | null> {
+  const { order, workspaceId } = input;
+  const delivery = await sbDeliverOrder(workspaceId, order.id);
+  if (delivery?.state === "not_assigned") return null;
+  if (delivery?.state !== "already") throw new HandoffProblem("Заказ ждёт на «Заказах» — повторим сами");
+  const tech = input.members.find((m) => m.uid === order.assignedUid && m.status === "active");
+  const techName = order.assignedName ?? tech?.techNick ?? "технарь";
+  if (!tech?.techNickValue) return { techName };
+  try {
+    const rows = src.tabId ? await fetchSubPageRows(workspaceId, src.pageId, src.tabId) : await fetchRows(workspaceId, src.pageId);
+    const row = rows.find((r) => r.id === src.rowId);
+    if (row && !row.mirrorRowId) {
+      const k = resolveOsDeskKeys(input.pages.find((p) => p.id === src.pageId)?.columns);
+      const inProgress = isApprovalStatusValue(cell(row, k.status), input.statusOptions)
+        ? findInProgressStatusOption([...input.statusOptions])?.value
+        : undefined;
+      await sbPatchRow(workspaceId, src.pageId, src.tabId, row.id, {
+        cells: { [k.technician]: tech.techNickValue, ...(inProgress ? { [k.status]: inProgress } : {}) },
+      });
+    }
+  } catch (error) {
+    console.warn("[orders] заказ выдан, а имя технаря на строку стола ОС не легло", error);
+  }
+  return { techName };
 }

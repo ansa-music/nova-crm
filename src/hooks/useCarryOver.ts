@@ -6,7 +6,7 @@ import { useSbBackend } from "@/services/sb/sbCollections";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { firestoreErrorText } from "@/utils/dbError";
 import { formatCount } from "@/utils/format";
-import { periodOfTabId, periodShortLabel, previousPeriodKey, type PeriodSettings } from "@/utils/periods";
+import { isFinPeriod, periodOfTabId, periodShortLabel, previousPeriodKey, type PeriodSettings } from "@/utils/periods";
 import { effectiveTechLoadKinds } from "@/utils/techLoad";
 import type { PageRow, SubPage, Workspace, WorkspaceMember, WorkspacePage } from "@/types";
 
@@ -20,7 +20,8 @@ export function tabPeriodLabel(tab: SubPage, periods: PeriodSettings): string {
  * Перенос незавершённых заказов из прошлого периода на столе технаря
  * (плашка над таблицей + окно выбора). Условия: стол технаря, открыта
  * вкладка ТЕКУЩЕГО периода (та, что завёл автопилот), вкладка прошлого
- * периода есть и не в архиве, человек вправе править строки.
+ * периода есть и не в архиве, человек вправе править строки. Месяц ведут по
+ * таблице ОС — переносить некуда, даже если вкладку успели завести раньше.
  */
 export function useCarryOver(input: {
   page: WorkspacePage | null;
@@ -38,10 +39,10 @@ export function useCarryOver(input: {
   const { page, subPages, activeSubPageId, monthKey, periods, members, workspace, uid, canEdit, toTabRows } = input;
   const toTab = useMemo(
     () =>
-      page && activeSubPageId && page.autoMonthKey === monthKey && page.autoMonthSubPageId === activeSubPageId
+      page && activeSubPageId && page.autoMonthKey === monthKey && page.autoMonthSubPageId === activeSubPageId && !isFinPeriod(monthKey, periods)
         ? (subPages.find((s) => s.id === activeSubPageId) ?? null)
         : null,
-    [page, activeSubPageId, monthKey, subPages]
+    [page, activeSubPageId, monthKey, subPages, periods]
   );
   const fromTab = useMemo(
     () => (toTab ? findMonthTab(subPages, previousPeriodKey(monthKey, periods)) : null),

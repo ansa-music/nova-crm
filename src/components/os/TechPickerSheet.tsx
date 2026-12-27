@@ -5,10 +5,10 @@ import { pageChipClass } from "@/components/common/PageHeader";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useCurrentMonthKey } from "@/hooks/useCurrentMonthKey";
-import { useCurrentPeriodKey } from "@/hooks/useCurrentPeriodKey";
+import { useCurrentPeriodKey, usePeriodSettings } from "@/hooks/useCurrentPeriodKey";
 import { useDeskLoads, useTechSchedules } from "@/hooks/useDeskLoads";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { currentMonthSubPageId } from "@/services/monthTabService";
+import { currentLoadTabId } from "@/services/monthTabService";
 import { bigQueueView, isBigCheck, shortMoney, useBigOrderQueue } from "@/services/bigOrderQueueService";
 import { BigCountBadge } from "@/components/orders/BigCountBadge";
 import { techTargetProblem } from "@/services/rows/osOrderMirror";
@@ -17,10 +17,12 @@ import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { ymdInTimeZone } from "@/utils/date";
 import { currencySymbol, formatNumber } from "@/utils/format";
 import { personLabel, worksAsTechnician } from "@/utils/peopleDesks";
+import { isFinPeriod } from "@/utils/periods";
 import { effectiveTechLoadKinds, summarizeDeskLoad } from "@/utils/techLoad";
 import { formatScheduleHours, scheduleDayKey, scheduleHoursOf, scheduleStateOf, type TechSchedule } from "@/types";
 
-type Availability = "free" | "busy" | "absent" | "blocked";
+/** `unknown` — столы ведут по Google-таблице, а цифр этого технаря нет: «Свободен» было бы выдумкой. */
+type Availability = "free" | "unknown" | "busy" | "absent" | "blocked";
 type Filter = "all" | "free" | "busy" | "absent";
 type Sort = "smart" | "name" | "load";
 
@@ -35,8 +37,8 @@ interface TechCard extends TechPick {
   availability: Availability;
   /** Заказов «в работе» в этом месяце. */
   inWork: number;
-  /** Всего заказов в этом месяце. */
-  total: number;
+  /** Всего заказов в этом месяце; null — данных нет. */
+  total: number | null;
   /** «Выходной», «Отпросился», «Смена 12:00–15:00». */
   todayNote: string | null;
   /** Почему заказ ему не отдать (нет стола, вкладки и т. п.). */
@@ -46,7 +48,7 @@ interface TechCard extends TechPick {
   queuePos: number | null;
 }
 
-const RANK: Record<Availability, number> = { free: 0, busy: 1, absent: 2, blocked: 3 };
+const RANK: Record<Availability, number> = { free: 0, unknown: 1, busy: 2, absent: 3, blocked: 4 };
 const SORT_KEY = "nova:tech-picker-sort";
 
 const FILTERS: Array<{ id: Filter; label: string }> = [
@@ -150,6 +152,7 @@ export function TechPickerSheet({
   const scheduleMonthKey = useCurrentMonthKey();
   const monthKey = useCurrentPeriodKey();
   const { loads } = useDeskLoads(activeWorkspaceId, open);
+  const finOnly = isFinPeriod(monthKey, usePeriodSettings());
   const { schedules } = useTechSchedules(activeWorkspaceId, scheduleMonthKey, open);
   const bigSnap = useBigOrderQueue(activeWorkspaceId, open);
   const bigView = bigQueueView(bigSnap);
@@ -197,7 +200,7 @@ export function TechPickerSheet({
       .map((m) => {
         const page = pages.find((p) => p.responsibleUserId === m.uid && !p.inactive && !p.osDesk && !p.isDashboard);
         const load = page ? loadByPage.get(page.id) : undefined;
-        const tab = page ? currentMonthSubPageId(page, monthKey) : null;
+        const tab = page ? currentLoadTabId(page, monthKey) : null;
         const fresh = Boolean(load && tab && load.monthKey === monthKey && load.subPageId === tab);
         const summary = fresh && load ? summarizeDeskLoad(load, statusOptions, kinds) : null;
         const schedule = scheduleByUid.get(m.uid);
@@ -212,7 +215,15 @@ export function TechPickerSheet({
                 ? problemOf(m.uid)
                 : techTargetProblem(pages, m.uid);
         const inWork = summary?.busy ?? 0;
-        const availability: Availability = problem ? "blocked" : state !== "work" ? "absent" : inWork > 0 ? "busy" : "free";
+        const availability: Availability = problem
+          ? "blocked"
+          : state !== "work"
+            ? "absent"
+            : inWork > 0
+              ? "busy"
+              : finOnly && !fresh
+                ? "unknown"
+                : "free";
         const todayNote =
           state === "off" ? "Выходной" : state !== "work" ? "Отпросился" : hours ? `Смена ${formatScheduleHours(hours)}` : null;
         return {
@@ -223,13 +234,13 @@ export function TechPickerSheet({
           photoURL: m.photoURL ?? null,
           availability,
           inWork,
-          total: summary?.total ?? 0,
+          total: finOnly && (!fresh || load?.named === false) ? null : (summary?.total ?? 0),
           todayNote,
           problem,
           queuePos: queueSet.has(m.uid) ? queueUids.indexOf(m.uid) + 1 : null,
         };
       });
-  }, [members, pages, loads, schedules, monthKey, activeWorkspace, requireNick, problemOf, markOf, onlyUids, bigMode, queueUids]);
+  }, [members, pages, loads, schedules, monthKey, finOnly, activeWorkspace, requireNick, problemOf, markOf, onlyUids, bigMode, queueUids]);
 
   const counts = useMemo(() => {
     const c: Record<Filter, number> = { all: cards.length, free: 0, busy: 0, absent: 0 };
@@ -254,7 +265,7 @@ export function TechPickerSheet({
     if (bigMode) return [...cards].sort((a, b) => (a.queuePos ?? 999) - (b.queuePos ?? 999));
     const list = cards.filter((c) => (filter === "all" ? true : c.availability === filter) && matches(c));
     if (sort === "name") return list.sort(byName);
-    if (sort === "load") return list.sort((a, b) => a.inWork - b.inWork || a.total - b.total || byName(a, b));
+    if (sort === "load") return list.sort((a, b) => Number(a.total === null) - Number(b.total === null) || a.inWork - b.inWork || (a.total ?? 0) - (b.total ?? 0) || byName(a, b));
     return list.sort((a, b) => RANK[a.availability] - RANK[b.availability] || a.inWork - b.inWork || byName(a, b));
   }, [cards, query, filter, sort, bigMode]);
 
@@ -447,6 +458,7 @@ export function TechPickerSheet({
 
 const BADGE: Record<Availability, { label: (c: TechCard) => string; tone: string }> = {
   free: { label: () => "Свободен", tone: "bg-success/15 text-success" },
+  unknown: { label: () => "Нет данных", tone: "bg-muted text-muted-foreground" },
   busy: { label: (c) => `В работе · ${c.inWork}`, tone: "bg-warning/15 text-warning" },
   absent: { label: (c) => (c.todayNote ?? "Сегодня нет").toUpperCase(), tone: "bg-destructive/15 text-destructive" },
   blocked: { label: () => "Нельзя отдать", tone: "bg-muted text-muted-foreground" },
@@ -524,7 +536,7 @@ function TechCardButton({
         <span className="truncate text-xs text-muted-foreground">
           {blocked
             ? card.problem
-            : [card.availability !== "absent" ? card.todayNote : null, card.total ? `за месяц ${card.total}` : "в этом месяце без заказов"]
+            : [card.availability !== "absent" ? card.todayNote : null, card.total === null ? "заказы не посчитаны" : card.total ? `за месяц ${card.total}` : "в этом месяце без заказов"]
                 .filter(Boolean)
                 .join(" · ")}
         </span>

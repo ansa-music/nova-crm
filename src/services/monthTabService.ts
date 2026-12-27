@@ -4,8 +4,8 @@ import { paths } from "@/firebase/firestore";
 import { corePagesOnSupabase, stripUndefined, writePageDoc } from "@/services/pageService";
 import { archiveSubPage, fetchSubPages } from "@/services/subPageService";
 import { commitCore, docToSubPage, subPageWrite } from "@/services/coreStore";
-import { periodSettingsOf } from "@/services/periodService";
-import { isHalfKey, isPeriodKey, periodLabel } from "@/utils/periods";
+import { isFinPeriodOf, periodSettingsOf } from "@/services/periodService";
+import { finLoadTabId, isHalfKey, isPeriodKey, periodLabel } from "@/utils/periods";
 import { ymdInTimeZone } from "@/utils/date";
 import { computeOsFieldKeys, sameOsFieldKeys } from "@/utils/osFieldKeys";
 import { worksAsTechnician } from "@/utils/peopleDesks";
@@ -51,6 +51,13 @@ export function monthTabId(monthKey: string): string {
 }
 
 /**
+ * Отказ завести вкладку месяца, который ведут только по Google-таблице
+ * («Финстол»). Видит его тот, кто сам нажал кнопку; фоновые проходы такой
+ * период проверяют заранее (`isFinPeriodOf`) и сюда не доходят.
+ */
+export const FIN_PERIOD_TEXT = "Столы ведутся по таблице ОС — вкладок этого месяца в Nova нет";
+
+/**
  * Столы, которые ведёт автопилот: за столом Технарь или Owner
  * (`worksAsTechnician`), либо стол помечен «Стол технаря» руками.
  */
@@ -63,6 +70,15 @@ export function isMonthlyDesk(page: WorkspacePage, members: WorkspaceMember[]): 
 /** The subpage holding the current month's orders, or null if the autopilot hasn't reached this desk this month. */
 export function currentMonthSubPageId(page: WorkspacePage, monthKey: string): string | null {
   return page.autoMonthKey === monthKey && page.autoMonthSubPageId ? page.autoMonthSubPageId : null;
+}
+
+/**
+ * «Вкладка» счётчиков стола за период — для всех, кто читает `desk_loads`.
+ * В финский период вкладки нет, счётчики считает база по Google-таблице
+ * (SQL 20261080) и подписывает служебным именем. Строки по этому id не читать.
+ */
+export function currentLoadTabId(page: WorkspacePage, periodKey: string): string | null {
+  return isFinPeriodOf(page.workspaceId, periodKey) ? finLoadTabId(periodKey) : currentMonthSubPageId(page, periodKey);
 }
 
 const MONTH_TOKEN_PATTERNS: RegExp[] = [
@@ -215,7 +231,7 @@ export async function markMonthTab(
   monthKey: string,
   columns?: PageColumn[]
 ) {
-  if (!db) return;
+  if (!db || isFinPeriodOf(workspaceId, monthKey)) return;
   const patch: Record<string, unknown> = {
     defaultSubPageId: subPageId,
     autoMonthKey: monthKey,
@@ -239,6 +255,7 @@ export async function ensureMonthTabForKey(
   monthKey: string,
   uid: string
 ): Promise<{ tab: SubPage; restored: boolean }> {
+  if (isFinPeriodOf(page.workspaceId, monthKey)) throw new Error(FIN_PERIOD_TEXT);
   const subPages = await fetchSubPages(page.workspaceId, page.id);
   const found = findMonthTab(subPages, monthKey);
   // findMonthTab по id находит и архивную вкладку — id month-YYYY-MM
@@ -264,10 +281,11 @@ export async function ensureMonthTabForKey(
  * её открываемой по умолчанию. Столбцы — как у обычной новой вкладки
  * (`columnSource`): по ним же база вывела ключи ячеек.
  *
- * Вкладка с таким id уже есть (и архивная тоже) — ничего не делаем.
+ * Вкладка с таким id уже есть (и архивная тоже) — ничего не делаем. Месяц
+ * ведут по таблице ОС — тоже: зовёт это фоновая сессия Owner.
  */
 export async function ensureMonthTabDocById(workspaceId: string, page: WorkspacePage, periodKey: string): Promise<void> {
-  if (!isPeriodKey(periodKey)) return;
+  if (!isPeriodKey(periodKey) || isFinPeriodOf(workspaceId, periodKey)) return;
   const desk = page.workspaceId === workspaceId ? page : { ...page, workspaceId };
   const subPages = await fetchSubPages(workspaceId, desk.id);
   if (subPages.some((s) => s.id === monthTabId(periodKey))) return;
@@ -277,6 +295,7 @@ export async function ensureMonthTabDocById(workspaceId: string, page: Workspace
 
 /** Finds or creates this month's tab on a desk and makes it the default. Returns the tab id. */
 export async function ensureMonthTab(page: WorkspacePage, monthKey: string, uid: string): Promise<string> {
+  if (isFinPeriodOf(page.workspaceId, monthKey)) throw new Error(FIN_PERIOD_TEXT);
   const subPages = await fetchSubPages(page.workspaceId, page.id);
   const tab = findMonthTab(subPages, monthKey) ?? (await createMonthTabOnce(page, subPages, monthKey, uid));
   // Карту столбцов обновляем только когда она реально другая: markMonthTab

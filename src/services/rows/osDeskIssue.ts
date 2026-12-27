@@ -1,7 +1,7 @@
 import { addRow, fetchRows, updateRowCellsBulk, updatePageMainTab } from "@/services/pageService";
 import { addSubPageRow, fetchSubPageFresh, fetchSubPageRows, updateSubPageRowCellsBulk } from "@/services/subPageService";
-import { ensureMonthTab } from "@/services/monthTabService";
-import { currentPeriodKeyOf, periodSettingsOf } from "@/services/periodService";
+import { ensureMonthTab, FIN_PERIOD_TEXT } from "@/services/monthTabService";
+import { currentPeriodKeyOf, finOnlyOf, periodSettingsOf } from "@/services/periodService";
 import { periodLabel, periodTabId, previousPeriodKey } from "@/utils/periods";
 import { ensureOsDesk, findOsDeskOf, resolveOsDeskKeys, type OsDeskKeys } from "@/services/osDeskService";
 import { isBlankRow } from "@/utils/blankRow";
@@ -43,7 +43,8 @@ export interface OsDeskTab {
  * Вкладка текущего месяца стола ОС, как её откроет сам стол
  * (`ensureOsDeskMonth`): первый раз «Основная» просто называется месяцем, в
  * новом месяце заводится вкладка. Стола нет — заводится (как при первом
- * заходе на «Стол ОС»).
+ * заходе на «Стол ОС»). Месяц ведут по таблице ОС — ошибка `FIN_PERIOD_TEXT`:
+ * новым строкам лечь некуда, а стол и вкладку ради неё не заводим.
  */
 export async function openOsDeskCurrentTab(input: {
   workspaceId: string;
@@ -56,6 +57,7 @@ export async function openOsDeskCurrentTab(input: {
 }): Promise<OsDeskTab | null> {
   const existing = findOsDeskOf([...input.osDesks], input.uid);
   if (!existing && !input.createIfMissing) return null;
+  if (finOnlyOf(input.workspaceId)) throw new Error(FIN_PERIOD_TEXT);
   const page = existing ?? (await ensureOsDesk({ workspaceId: input.workspaceId, uid: input.uid, name: input.name }));
   const monthKey = currentPeriodKeyOf(page.workspaceId);
   let tabId: string | null = null;

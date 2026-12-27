@@ -345,10 +345,10 @@ function TableRowInner({
                   <DropdownMenuSeparator />
                 </>
               )}
-              <DropdownMenuItem onClick={() => onInsertRowAbove?.(row.id)} disabled={!canEdit}>
+              <DropdownMenuItem onClick={() => onInsertRowAbove?.(row.id)} disabled={!canEdit || !onInsertRowAbove}>
                 Вставить строку выше
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onInsertRowBelow?.(row.id)} disabled={!canEdit}>
+              <DropdownMenuItem onClick={() => onInsertRowBelow?.(row.id)} disabled={!canEdit || !onInsertRowBelow}>
                 Вставить строку ниже
               </DropdownMenuItem>
               {canReorder && onMoveRow && (
@@ -367,7 +367,7 @@ function TableRowInner({
               <DropdownMenuItem onClick={() => onCopyRow?.(row.id)}>
                 Копировать строку
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onDuplicateRow?.(row.id)} disabled={!canEdit}>
+              <DropdownMenuItem onClick={() => onDuplicateRow?.(row.id)} disabled={!canEdit || !onDuplicateRow}>
                 Дублировать
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => onCopyDiskUrl?.(row.id)} disabled={!diskUrl}>

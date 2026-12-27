@@ -7,12 +7,15 @@ import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { IssueOrderDialog, type IssueOrderForm } from "@/components/orders/IssueOrderDialog";
 import { OsDeskIssueDialog } from "@/components/orders/OsDeskIssueDialog";
+import { FinIssueDialog } from "@/components/orders/FinIssueDialog";
+import { finTaken, orderStatusLabel, sheetTag } from "@/components/orders/beta/orderBits";
 import { useSendOsRowToExchange } from "@/hooks/useSendOsRowToExchange";
 import { osNickLabel } from "@/services/memberService";
 import { settleDeskRowOrder } from "@/services/rows/osExchange";
 import { addOsDeskOrderRow, fetchOsDeskTabRows, openOsDeskCurrentTab } from "@/services/rows/osDeskIssue";
 import { deskOrderExtraCells } from "@/utils/osDeskOrder";
 import { paymentMethodsOf } from "@/utils/payment";
+import { finOnlyOf } from "@/services/periodService";
 import { DEFAULT_STATUS_OPTIONS, ensureApprovalStatus, ensureDoneStatus } from "@/utils/columnOptions";
 import { AssignOrderDialog } from "@/components/orders/AssignOrderDialog";
 import { RandomWheelDialog, type WheelCandidate } from "@/components/orders/RandomWheelDialog";
@@ -23,7 +26,7 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { bigOrderRowKey, noteBigQueuePick, useBigOrderQueue } from "@/services/bigOrderQueueService";
 import { useUrlState } from "@/hooks/useUrlState";
 import { deskFromLocation, deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
-import { useCurrentPeriodKey } from "@/hooks/useCurrentPeriodKey";
+import { useCurrentPeriodKey, useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { useOrderAssignment, type RandomRequest } from "@/hooks/useOrderAssignment";
 import { RandomModeChooser } from "@/components/orders/RandomModeChooser";
 import { OrdersBeta } from "@/components/orders/beta/OrdersBeta";
@@ -46,6 +49,7 @@ import {
   setOrderClaimFor,
   setOrderClaimScope,
   subscribeOrders,
+  type CreateOrderInput,
   type OrderHistoryCursor,
   takeOrderToDesk,
   unassignOrder,
@@ -65,6 +69,7 @@ import {
   type ClaimRequest,
 } from "@/services/orderClaimRequestService";
 import { sendNotification } from "@/services/notificationService";
+import { ensureTechDesk } from "@/services/managerPageQuota";
 import { ClaimRequestButton, ClaimRequestsList } from "@/components/orders/beta/ClaimRequestBits";
 import { copyText } from "@/services/promptService";
 import { firestoreErrorText } from "@/utils/dbError";
@@ -86,7 +91,6 @@ import {
   orderClaimScope,
   scheduleStateOf,
   WORK_ORDER_CLAIM_SCOPE_LABELS,
-  WORK_ORDER_STATUS_LABELS,
   WORK_ORDER_URGENCY_LABELS,
   type WorkOrder,
   type WorkOrderClaimScope,
@@ -265,10 +269,23 @@ export default function OrdersPage() {
   const deskIssuer = canIssue && permissions.hasRole("os");
   const [deskIssueOpen, setDeskIssueOpen] = useState(false);
   const [deskNewOpen, setDeskNewOpen] = useState(false);
+  // Столы ведут в Google-таблице — заказ выбирают из неё, а не со стола Nova.
+  const finOnly = useFinOnly();
+  // Форму «Новый заказ», открытую до полуночи, не закрываем: вписанное пропало бы.
+  const finIssue = finOnly && !studio && canIssue && !deskNewOpen;
+  const [finIssueOpen, setFinIssueOpen] = useState(false);
+  /** Сделка, на которой в Финстоле нажали «На „Заказы“». */
+  const [finKey, setFinKey] = useState<string | null>(null);
   /** Заказ, который сейчас правят («Изменить»); правка и перевыдача — только у заказов в Supabase. */
   const [editId, setEditId] = useState<string | null>(null);
   const sbOrders = ordersBackend === "supabase";
-  const openIssue = useCallback(() => (deskIssuer ? setDeskIssueOpen(true) : setIssueOpen(true)), [deskIssuer]);
+  const openIssue = useCallback(() => {
+    if (finIssue) {
+      setFinKey(null);
+      setFinIssueOpen(true);
+    } else if (deskIssuer) setDeskIssueOpen(true);
+    else setIssueOpen(true);
+  }, [finIssue, deskIssuer]);
   // Палитра Ctrl+K и нижняя панель шлют «Новый заказ» на /orders#new: открываем
   // диалог выдачи и стираем хэш, чтобы F5 не открывал его снова.
   const location = useLocation();
@@ -280,6 +297,15 @@ export default function OrdersPage() {
     openIssue();
     navigate({ pathname: location.pathname, search: location.search }, { replace: true });
   }, [location.hash, location.pathname, location.search, canIssue, navigate, openIssue]);
+  // Со сделки в Финстоле: её ключ — в состоянии перехода (в адресе были бы имя
+  // и номер клиента). Стираем сразу, чтобы F5 и «Назад» не открывали окно снова.
+  useEffect(() => {
+    const { finIssue: key, ...rest } = (location.state ?? {}) as { finIssue?: unknown };
+    if (typeof key !== "string" || !finIssue) return;
+    setFinKey(key);
+    setFinIssueOpen(true);
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: Object.keys(rest).length > 0 ? rest : null });
+  }, [location.state, location.pathname, location.search, finIssue, navigate]);
   const fullAccess = permissions.isResolved && hasFullAccess(permissions.role);
   const myMembership = useMemo(() => members.find((m) => m.uid === uid) ?? null, [members, uid]);
   const myDesk = useMemo(() => pages.find((p) => p.responsibleUserId === uid) ?? null, [pages, uid]);
@@ -537,10 +563,19 @@ export default function OrdersPage() {
   /** Живой заказ для диалога — он переживает отклики, выдачу и отмену. */
   const assignFor = useMemo(() => (assignForId ? ((orders ?? []).find((o) => o.id === assignForId) ?? null) : null), [orders, assignForId]);
 
-  /** Откроется ли стол, в который уехал заказ, у смотрящего. */
-  function canOpenTakenDesk(pageId: string): boolean {
-    const page = pages.find((p) => p.id === pageId);
-    return Boolean(page) && permissions.canAccessPage(page!);
+  /**
+   * Куда ведёт «открыть стол» у взятого заказа: сразу на вкладку и строку, а у
+   * выданного без строки (столы в Google-таблице) — на стол технаря. Только
+   * тому, кто стол реально откроет: ОС и чужой технарь упирались в «нет
+   * доступа» — выглядело поломкой.
+   */
+  function takenDeskHref(order: WorkOrder): string | null {
+    if (order.status !== "taken") return null;
+    const page = pages.find((p) => (finTaken(order) ? p.responsibleUserId === order.assignedUid : p.id === order.takenPageId) && permissions.canAccessPage(p));
+    if (!page) return null;
+    // Без вкладки в адресе: с ней стол открыл бы «Свою», а заказ — в Финстоле.
+    if (finTaken(order)) return deskHref(page.id);
+    return order.takenRowId ? deskRowHref(page.id, order.takenSubPageId, order.takenRowId) : deskHref(page.id, order.takenSubPageId);
   }
 
   /**
@@ -565,34 +600,41 @@ export default function OrdersPage() {
     }
   }
 
+  /** Заказ из полей формы; `extra` — чего в форме нет (сделка таблицы, выбранный ОС). */
+  async function createFromForm(form: IssueOrderForm, extra: Partial<CreateOrderInput> = {}): Promise<WorkOrder> {
+    if (!activeWorkspaceId || !profile) throw new Error("Вы вышли из аккаунта — войдите снова");
+    const os = osOptions.find((o) => o.value === form.osValue) ?? (form.osValue === myOs?.value ? myOs : null);
+    return createOrder({
+      workspaceId: activeWorkspaceId,
+      client: form.client,
+      phone: form.phone,
+      link: form.link,
+      // Полдень по Алматы, как все календарные даты в проекте: строка
+      // «2026-10-01T00:00:00» читается как ЛОКАЛЬНОЕ время устройства, и у
+      // ОС в другом часовом поясе и бейдж, и ячейка в столе показывали день назад.
+      deadline: deadlineMillis(form.deadline),
+      urgency: form.urgency,
+      price: parseOptionalNumber(form.price),
+      persons: parseOptionalNumber(form.persons),
+      minutes: parseOptionalNumber(form.minutes),
+      // Студия: у заказа нет полей «Тип работы» и «Тема» (их набор держит
+      // база) — они едут первой строкой пожеланий и при заезде в стол
+      // раскладываются по своим столбцам (`takeOrderToDesk`). Поля пусты
+      // (не студия) — пожелания как были.
+      note: form.workType || form.topic ? packStudioOrderNote(form.workType, form.topic, form.note) : form.note,
+      osValue: os?.value ?? "",
+      osLabel: os?.label ?? "",
+      createdBy: profile.uid,
+      createdByName: myName,
+      technicianUids: technicians.map((m) => m.uid).filter((id) => id !== profile.uid),
+      ...extra,
+    });
+  }
+
   async function handleIssue(form: IssueOrderForm) {
     if (!activeWorkspaceId || !profile) return;
-    const os = osOptions.find((o) => o.value === form.osValue) ?? (form.osValue === myOs?.value ? myOs : null);
     try {
-      await createOrder({
-        workspaceId: activeWorkspaceId,
-        client: form.client,
-        phone: form.phone,
-        link: form.link,
-        // Полдень по Алматы, как все календарные даты в проекте: строка
-        // «2026-10-01T00:00:00» читается как ЛОКАЛЬНОЕ время устройства, и у
-        // ОС в другом часовом поясе и бейдж, и ячейка в столе показывали день назад.
-        deadline: deadlineMillis(form.deadline),
-        urgency: form.urgency,
-        price: parseOptionalNumber(form.price),
-        persons: parseOptionalNumber(form.persons),
-        minutes: parseOptionalNumber(form.minutes),
-        // Студия: у заказа нет полей «Тип работы» и «Тема» (их набор держит
-        // база) — они едут первой строкой пожеланий и при заезде в стол
-        // раскладываются по своим столбцам (`takeOrderToDesk`). Поля пусты
-        // (не студия) — пожелания как были.
-        note: form.workType || form.topic ? packStudioOrderNote(form.workType, form.topic, form.note) : form.note,
-        osValue: os?.value ?? "",
-        osLabel: os?.label ?? "",
-        createdBy: profile.uid,
-        createdByName: myName,
-        technicianUids: technicians.map((m) => m.uid).filter((id) => id !== profile.uid),
-      });
+      await createFromForm(form);
       setTab("open");
       toast.success("Заказ выдан", { description: studio ? `${t("technician")} получили уведомление.` : "Технари получили уведомление." });
     } catch (error) {
@@ -627,6 +669,12 @@ export default function OrdersPage() {
   /** «Новый заказ» у ОС: строкой на свой стол ОС, оттуда — на «Заказы». */
   async function handleDeskNewOrder(form: IssueOrderForm) {
     if (!activeWorkspaceId || !profile) return;
+    // Месяц сменился при открытой форме: строк на столе больше нет — сразу на «Заказы».
+    if (finOnlyOf(activeWorkspaceId)) {
+      const sum = (parseOptionalNumber(form.price) ?? 0) + (parseOptionalNumber(form.upsell ?? "") ?? 0);
+      await handleIssue({ ...form, price: sum > 0 ? String(sum) : "" });
+      return;
+    }
     let placed: Parameters<typeof settleDeskRowOrder>[0] | null = null;
     const statusOptions = ensureApprovalStatus(ensureDoneStatus(activeWorkspace?.statusOptions ?? DEFAULT_STATUS_OPTIONS));
     const onExchange = () => {
@@ -686,7 +734,7 @@ export default function OrdersPage() {
     onExchange();
   }
 
-  async function handleAssign(order: WorkOrder, candidate: OrderCandidate, opts: { silent?: boolean } = {}) {
+  async function handleAssign(order: WorkOrder, candidate: Pick<OrderCandidate, "uid" | "name">, opts: { silent?: boolean } = {}) {
     if (!activeWorkspaceId || !profile) return;
     let delivery: Awaited<ReturnType<typeof assignOrder>> = null;
     try {
@@ -705,7 +753,12 @@ export default function OrdersPage() {
       order.osSource ? bigOrderRowKey(order.osSource.pageId, order.osSource.rowId) : `order:${order.id}`,
     );
     // У барабана результат написан прямо на экране — тост поверх него лишний.
-    if (!opts.silent) toast.success(delivery?.state === "delivered" || delivery?.state === "already" ? `${candidate.name}: заказ уже в столе` : `Заказ выдан: ${candidate.name}`);
+    if (opts.silent) return;
+    if (delivery?.fin) {
+      toast.success(`Заказ выдан: ${candidate.name}`, {
+        description: `Впишите ${order.sheetSource ? "технаря" : "заказ и технаря"} в Google-таблицу — сама она не узнает.`,
+      });
+    } else toast.success(delivery?.state === "delivered" || delivery?.state === "already" ? `${candidate.name}: заказ уже в столе` : `Заказ выдан: ${candidate.name}`);
   }
 
   /** `fromDialog` — ошибка уходит в окно выдачи, иначе (карточка) — тостом. */
@@ -747,8 +800,8 @@ export default function OrdersPage() {
     return withBusy(
       order.id,
       async () => {
-        await takeOrderToDesk({ workspaceId: activeWorkspaceId, order, page: myDesk, workspace: activeWorkspace, members, monthKey, me: { uid: profile.uid, name: myName } });
-        toast.success("Заказ в столе", { description: `Строка добавлена в «${myDesk.name}».` });
+        const row = await takeOrderToDesk({ workspaceId: activeWorkspaceId, order, page: myDesk, workspace: activeWorkspace, members, monthKey, me: { uid: profile.uid, name: myName } });
+        toast.success(row ? "Заказ в столе" : "Заказ ваш", { description: row ? `Строка добавлена в «${myDesk.name}».` : "Он наверху в вашем Финстоле." });
       },
       "Не удалось забрать заказ"
     );
@@ -898,7 +951,11 @@ export default function OrdersPage() {
       order.status === "assigned" &&
       !(await confirmDialog({
         title: `Отменить заказ «${order.client}»?`,
-        description: `Заказ уже выдан${order.assignedName ? ` (${nameOf(order.assignedUid, order.assignedName)})` : ""}. Если он успел приехать в стол, строку оттуда уберёт только сам ${studio ? "менеджер" : "технарь"}.`,
+        description: `Заказ уже выдан${order.assignedName ? ` (${nameOf(order.assignedUid, order.assignedName)})` : ""}. ${
+          finOnly
+            ? "Если технарь уже вписан в Google-таблицу — сотрите его там сами."
+            : `Если он успел приехать в стол, строку оттуда уберёт только сам ${studio ? "менеджер" : "технарь"}.`
+        }`,
       }))
     )
       return false;
@@ -923,10 +980,13 @@ export default function OrdersPage() {
 
   async function handleReissue(order: WorkOrder) {
     if (!activeWorkspaceId || !profile) return;
+    const tech = order.assignedName ? ` (${nameOf(order.assignedUid, order.assignedName)})` : "";
     if (
       !(await confirmDialog({
         title: `Перевыдать заказ «${order.client}»?`,
-        description: `Заказ вернётся в открытые, технари откликнутся заново. Строка в столе${order.assignedName ? ` (${nameOf(order.assignedUid, order.assignedName)})` : ""} удалится вместе со всем, что в неё внесли.`,
+        description: finTaken(order)
+          ? `Заказ вернётся в открытые, технари откликнутся заново. Если технарь${tech} уже вписан в Google-таблицу — сотрите его там сами.`
+          : `Заказ вернётся в открытые, технари откликнутся заново. Строка в столе${tech} удалится вместе со всем, что в неё внесли.`,
         confirmLabel: "Перевыдать",
       }))
     )
@@ -955,7 +1015,11 @@ export default function OrdersPage() {
     if (
       !(await confirmDialog({
         title: `Удалить заказ «${order.client}»?`,
-        description: inDesk ? (studio ? "Строка в столе менеджера удалится вместе с ним." : "Строка в столе технаря удалится вместе с ним.") : undefined,
+        description: finTaken(order)
+          ? `Заказ уже у технаря${order.assignedName ? ` (${nameOf(order.assignedUid, order.assignedName)})` : ""} — сообщите ему сами. Если он вписан в Google-таблицу, сотрите его там.`
+          : inDesk
+            ? (studio ? "Строка в столе менеджера удалится вместе с ним." : "Строка в столе технаря удалится вместе с ним.")
+            : undefined,
         destructive: true,
       }))
     )
@@ -1027,6 +1091,7 @@ export default function OrdersPage() {
       canClaim,
       fullAccess,
       sbOrders,
+      finOnly,
       hasMyDesk: Boolean(myDesk),
       myDeskClosed,
       tab,
@@ -1057,7 +1122,7 @@ export default function OrdersPage() {
       canManage: (order) => fullAccess || (canIssue && order.createdBy === uid),
       myClaimBlock: (order) => (canClaim ? claimBlockReasonFor(uid, order) : null),
       notClaimedCandidates: (order) => candidatesFor(order).filter((c) => c.claimedAt == null && c.uid !== uid),
-      canOpenTakenDesk,
+      takenDeskHref,
       openIssue,
       openAssign: (order) => setAssignForId(order.id),
       toggleClaim: handleToggleClaim,
@@ -1152,7 +1217,31 @@ export default function OrdersPage() {
           />
         );
       })()}
-      {deskIssuer ? (
+      {finIssue ? (
+        <FinIssueDialog
+          open={finIssueOpen}
+          onOpenChange={setFinIssueOpen}
+          finKey={finKey}
+          // Список ещё читается — ждём: иначе предложили бы уже выставленное.
+          orders={ordersError ? (orders ?? []) : ordersSynced ? orders : null}
+          myOs={myOs}
+          osOptions={osOptions}
+          techs={technicians}
+          hasDesk={(techUid) => deskByUid.has(techUid)}
+          onCreate={(form, { forQueue, os, ...extra }) =>
+            createFromForm(form, {
+              ...extra,
+              ...(os ? { osValue: os.value, osLabel: os.label } : {}),
+              ...(forQueue ? { technicianUids: [] } : {}),
+            })
+          }
+          onAssign={async (order, tech) => {
+            if (activeWorkspaceId && !deskByUid.has(tech.uid)) await ensureTechDesk(activeWorkspaceId, tech.uid);
+            await handleAssign(order, tech);
+          }}
+          onIssued={() => setTab("open")}
+        />
+      ) : deskIssuer ? (
         <>
           <OsDeskIssueDialog
             open={deskIssueOpen}
@@ -1327,7 +1416,7 @@ export default function OrdersPage() {
           action={
             tab === "open" && canIssue ? (
               // В Signature скрыта: «Выдать заказ» уже стоит в шапке страницы.
-              <Button data-sig-hide="" className="gap-1.5" onClick={() => setIssueOpen(true)}>
+              <Button data-sig-hide="" className="gap-1.5" onClick={() => (finIssue ? openIssue() : setIssueOpen(true))}>
                 <Plus className="h-4 w-4" /> Выдать заказ
               </Button>
             ) : historyTab && historyHasMore ? (
@@ -1349,6 +1438,7 @@ export default function OrdersPage() {
             const claimScope = orderClaimScope(order);
             const myBlockReason = canClaim ? claimBlockReasonFor(uid, order) : null;
             const isScheduleBlock = Boolean(myScheduleBlock);
+            const takenDesk = takenDeskHref(order);
             return (
               <article key={order.id} className={cn("rounded-2xl border bg-card/70 p-4", isAssignee && order.status === "assigned" ? "border-primary/50 shadow-[0_0_0_1px_hsl(var(--primary)/0.2)]" : "border-border/70")}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1356,8 +1446,11 @@ export default function OrdersPage() {
                     <p className="flex flex-wrap items-center gap-2">
                       <span className="truncate text-[15px] font-semibold">{order.client}</span>
                       <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em]", STATUS_TONE[order.status])}>
-                        {WORK_ORDER_STATUS_LABELS[order.status]}
+                        {orderStatusLabel(order)}
                       </span>
+                      {order.sheetSource && (
+                        <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground">{sheetTag(order.sheetSource)}</span>
+                      )}
                       {ownerPick(order)}
                       {order.urgency && order.urgency !== "normal" && (
                         <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em]", URGENCY_TONE[order.urgency])}>
@@ -1546,21 +1639,11 @@ export default function OrdersPage() {
                   )}
                   {order.status === "taken" && (
                     <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Inbox className="h-3.5 w-3.5 text-success" /> {nameOf(order.assignedUid, order.assignedName)}
-                      {/* Ссылка только тому, кто стол реально откроет: ОС и чужой
-                          технарь упирались в «нет доступа» — выглядело поломкой. */}
-                      {order.takenPageId && canOpenTakenDesk(order.takenPageId) && (
-                        <Link
-                          // Сразу на вкладку и строку заказа, а не на стол в целом.
-                          to={
-                            order.takenRowId
-                              ? deskRowHref(order.takenPageId, order.takenSubPageId, order.takenRowId)
-                              : deskHref(order.takenPageId, order.takenSubPageId)
-                          }
-                          state={backHere}
-                          className="inline-flex items-center gap-1 text-primary hover:underline"
-                        >
-                          открыть стол <ExternalLink className="h-3 w-3" />
+                      <Inbox className="h-3.5 w-3.5 text-success" /> {finTaken(order) ? "Выдан: " : ""}
+                      {nameOf(order.assignedUid, order.assignedName)}
+                      {takenDesk && (
+                        <Link to={takenDesk} state={backHere} className="inline-flex items-center gap-1 text-primary hover:underline">
+                          {finTaken(order) ? "стол технаря" : "открыть стол"} <ExternalLink className="h-3 w-3" />
                         </Link>
                       )}
                     </span>
@@ -1613,13 +1696,14 @@ export default function OrdersPage() {
                         или запись упала — тогда видно, что делать. */}
                     {/* Заказ со стола ОС технарь сам не забирает: строку-заказ
                         с замком заводит ОС (useOsExchangeHandoff). */}
-                    {order.status === "assigned" && order.osSource && (
+                    {order.status === "assigned" && order.osSource && !finOnly && (
                       <span className="text-xs text-muted-foreground">
                         {isAssignee ? "Приедет в ваш стол от ОС" : "Уедет к технарю от ОС"}
                         {order.createdByName ? ` (${nameOf(order.createdBy, order.createdByName)})` : ""}, как только тот будет в сети
                       </span>
                     )}
-                    {order.status === "assigned" && isAssignee && !order.osSource && (
+                    {/* Столы в Google-таблице — класть заказ некуда, выдача сама отмечает его взятым. */}
+                    {order.status === "assigned" && isAssignee && !order.osSource && !finOnly && (
                       <Button
                         size="sm"
                         className="h-8 gap-1.5"
@@ -1722,7 +1806,7 @@ export default function OrdersPage() {
                         заново. Заказ, который ведёт ОС (выдан со стола ОС или
                         подхвачен ОС), перевыдают на столе ОС — туда и ведёт ссылка;
                         подхваченному база сама откажет с объяснением. */}
-                    {canManage && sbOrders && order.source !== "fs" && !studio && order.status === "taken" && !order.osSource && (
+                    {canManage && sbOrders && order.source !== "fs" && !studio && order.status === "taken" && (!order.osSource || finTaken(order)) && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -1733,7 +1817,7 @@ export default function OrdersPage() {
                         <Undo2 className="h-3.5 w-3.5" /> Перевыдать
                       </Button>
                     )}
-                    {canManage && order.status === "taken" && order.osSource && (
+                    {canManage && order.status === "taken" && order.osSource && !finTaken(order) && (
                       <Button asChild size="sm" variant="outline" className="h-8 gap-1.5">
                         <Link
                           to={deskRowHref(order.osSource.pageId, order.osSource.tabId, order.osSource.rowId)}

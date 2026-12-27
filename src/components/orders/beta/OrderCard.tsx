@@ -4,11 +4,11 @@ import { Button } from "@/components/ui/button";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { RandomModeChooser } from "@/components/orders/RandomModeChooser";
 import { cn } from "@/utils/cn";
-import { orderClaimScope, WORK_ORDER_STATUS_LABELS, WORK_ORDER_URGENCY_LABELS, type WorkOrder } from "@/types";
+import { orderClaimScope, WORK_ORDER_URGENCY_LABELS, type WorkOrder } from "@/types";
 import type { OrdersBetaModel } from "./types";
 import { ClaimForPicker } from "./ClaimForPicker";
 import { ClaimRequestButton, ClaimRequestsBadge } from "./ClaimRequestBits";
-import { claimantsOf, DEADLINE_TONE, deadlineInfo, orderMeta, orderPrice, osMemberOf, plural, STATUS_DOT } from "./orderBits";
+import { claimantsOf, DEADLINE_TONE, deadlineInfo, orderMeta, orderPrice, orderStatusLabel, osMemberOf, plural, sheetTag, STATUS_DOT } from "./orderBits";
 
 /** Кнопка карточки: на телефоне ≥ 44 px, на ПК компактнее. */
 export const ACT_BTN = "h-auto min-h-11 gap-1.5 px-3 sm:min-h-9";
@@ -172,7 +172,8 @@ export function OrderCard({ order, model, onOpen, index }: OrderCardProps) {
         );
     }
   } else if (order.status === "assigned") {
-    if (isAssignee && !order.osSource) {
+    // Столы в Google-таблице — класть заказ некуда, выдача сама отмечает его взятым.
+    if (isAssignee && !order.osSource && !model.finOnly) {
       main = (
         <Stop>
           <Button
@@ -214,11 +215,14 @@ export function OrderCard({ order, model, onOpen, index }: OrderCardProps) {
       <div className="flex min-w-0 items-center gap-2">
         <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", STATUS_DOT[order.status])} aria-hidden />
-          <span className="truncate">{WORK_ORDER_STATUS_LABELS[order.status]}</span>
+          <span className="truncate">{orderStatusLabel(order)}</span>
         </span>
         <Stop className="-my-1 -ml-1 flex shrink-0 empty:hidden">{model.ownerPick(order)}</Stop>
         {isAssignee && order.status === "assigned" && (
           <span className="shrink-0 rounded-md bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary">вам</span>
+        )}
+        {order.sheetSource && (
+          <span className="min-w-0 truncate rounded-md border border-border px-1.5 py-0.5 text-[10.5px] text-muted-foreground">{sheetTag(order.sheetSource)}</span>
         )}
         <span className="ml-auto flex min-w-0 shrink items-center gap-1.5">
           <UrgencyChip order={order} />

@@ -20,6 +20,9 @@ export interface ChancePerson {
   count: number;
   /** Заказов «в работе» сейчас. */
   busy: number;
+  /** Столы ведут по Google-таблице, а его цифр в ней нет: `count` / `busy` — средние по пулу, как в броске. */
+  noCount: boolean;
+  noBusy: boolean;
 }
 
 const QUICK_WEIGHTS = [0, 0.5, 1, 2, 5] as const;
@@ -227,7 +230,8 @@ function OwnerRow({
         <div className="min-w-0 flex-1">
           <p className="truncate text-[13px] font-medium">{person.name}</p>
           <p className="truncate text-[11px] text-muted-foreground">
-            {off ? `${off} · ` : ""}за период {person.count} · в работе {person.busy}
+            {off ? `${off} · ` : ""}
+            {person.noBusy ? "нет данных за период" : `за период ${person.noCount ? "нет данных" : person.count} · в работе ${person.busy}`}
             {applied.length > 0 ? ` · ${applied.map((r) => RULE_SHORT[r] ?? r).join(", ")}` : ""}
           </p>
         </div>

@@ -156,6 +156,9 @@ export function ClaimForPicker({
                         {!c.hasDesk ? "нет стола" : c.blockedReason}
                       </span>
                     )}
+                    {c.hasDesk && !(g.key !== "shift" && c.blockedReason) && c.loadUnknown && (
+                      <span className="shrink-0 text-[10.5px] text-muted-foreground">нет данных</span>
+                    )}
                   </button>
                 ))}
               </div>

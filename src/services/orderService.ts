@@ -1,7 +1,7 @@
 import { deleteDoc, deleteField, getDocsFromServer, onSnapshot, query, runTransaction, setDoc, updateDoc, where } from "firebase/firestore";
 import { db } from "@/firebase/firebase";
 import { paths } from "@/firebase/firestore";
-import { deskRowHref } from "@/utils/deskLinks";
+import { deskHref, deskRowHref } from "@/utils/deskLinks";
 import { generateId } from "@/utils/id";
 import { formatOrderDate } from "@/utils/date";
 import { formatCurrencyAlways } from "@/utils/format";
@@ -17,6 +17,10 @@ import { sbDeleteRow, sbDropOrderRow, sbPatchRow } from "@/services/rows/supabas
 import { sbFindDeskRowTab } from "@/services/rows/osOrderClaim";
 import { findInProgressStatusOption, getColumnOptions } from "@/utils/columnOptions";
 import { isBlankRow, isFilledCellValue } from "@/utils/blankRow";
+import { lastOwnPeriod } from "@/utils/periods";
+import { techIdentityOfUid } from "@/utils/techIdentity";
+import { finOnlyOf, periodSettingsOf } from "@/services/periodService";
+import { useWorkspaceStore } from "@/store/workspaceStore";
 import { currentMonthSubPageId, ensureMonthTab, isMonthlyDesk } from "@/services/monthTabService";
 import {
   countOrdersAnywhere,
@@ -27,6 +31,7 @@ import {
   ORDERS_TABLE,
   ordersBackendFor,
   OrderNotInSupabase,
+  OrderSheetDuplicateError,
   routeOrderWrite,
   sbDeliverOrder,
   sbError,
@@ -45,6 +50,7 @@ import type {
   PageRow,
   WorkOrder,
   WorkOrderOsSource,
+  WorkOrderSheetSource,
   WorkOrderClaim,
   WorkOrderClaimScope,
   WorkOrderStatus,
@@ -179,6 +185,8 @@ export async function findLiveOrderOfDeskRow(workspaceId: string, rowId: string)
  * заказ. Нашёлся потом — зовём технарей (`announceRecoveredOrder`), один раз.
  */
 const unannounced = new Map<string, () => Promise<void>>();
+/** Из них выбранные из финки: ключ сделки → id заказа. */
+const unannouncedSheet = new Map<string, string>();
 
 export async function announceRecoveredOrder(order: Pick<WorkOrder, "id" | "status">): Promise<void> {
   const announce = unannounced.get(order.id);
@@ -206,6 +214,10 @@ export interface CreateOrderInput {
   technicianUids: string[];
   /** Заказ со стола ОС — см. WorkOrder.osSource. */
   osSource?: WorkOrderOsSource | null;
+  /** Заказ выбран из финки — см. WorkOrder.sheetSource. */
+  sheetSource?: WorkOrderSheetSource | null;
+  /** Свой id: повтор той же формы после обрыва не заведёт второй заказ. */
+  id?: string;
 }
 
 export function orderSummary(order: Pick<WorkOrder, "client" | "minutes" | "persons">): string {
@@ -251,7 +263,7 @@ export async function createOrder(input: CreateOrderInput): Promise<WorkOrder> {
   }
   const now = Date.now();
   const order: WorkOrder = {
-    id: generateId("order"),
+    id: input.id ?? generateId("order"),
     workspaceId: input.workspaceId,
     client: input.client.trim(),
     phone: input.phone.trim(),
@@ -281,6 +293,7 @@ export async function createOrder(input: CreateOrderInput): Promise<WorkOrder> {
     updatedAt: now,
   };
   if (input.osSource) order.osSource = input.osSource;
+  if (input.sheetSource) order.sheetSource = input.sheetSource;
   // NOVA Studio: откликаться могут ВСЕ менеджеры, даже с заказами в работе —
   // у команды всегда по несколько работ в работе, и «Свободным» на заказ не
   // откликнулся бы никто. Флаг — СОХРАНЁННЫЙ документ workspace (это запись).
@@ -313,11 +326,19 @@ export async function createOrder(input: CreateOrderInput): Promise<WorkOrder> {
     } catch (error) {
       // SQL не накатан — молча по-старому.
       if (error instanceof OrderNotInSupabase) inFirestore = true;
-      else {
+      else if (error instanceof OrderSheetDuplicateError) {
+        // Мешать может наша же прошлая попытка: заказ лёг, а ответ потерялся, и
+        // технарей ещё не звали. Самому человеку текст отказа всё объясняет.
+        const lost = unannouncedSheet.get(input.sheetSource?.key ?? "");
+        const landed = lost ? await fetchOrderAnywhere(input.workspaceId, lost, true).catch(() => null) : null;
+        if (landed) await announceRecoveredOrder(landed);
+        throw error;
+      } else {
         // Ответ мог потеряться уже после записи: заказ с этим id есть — он создан.
         const landed = await fetchOrderAnywhere(input.workspaceId, order.id, true).catch(() => null);
         if (!landed) {
           unannounced.set(order.id, announce);
+          if (order.sheetSource) unannouncedSheet.set(order.sheetSource.key, order.id);
           throw error;
         }
         saved = landed;
@@ -677,6 +698,10 @@ export async function assignOrder(input: {
     console.warn("[orders] заказ выдан, но в стол пока не лёг — повторим", error);
   }
   const placed = Boolean(delivery && (delivery.state === "delivered" || delivery.state === "already") && delivery.pageId && delivery.rowId);
+  if (delivery?.fin || (!placed && finOnlyOf(input.workspaceId))) {
+    await notifyFinAssigned(input, delivery?.deskId ?? null);
+    return delivery;
+  }
   await sendNotification(
     {
       workspaceId: input.workspaceId,
@@ -693,6 +718,62 @@ export async function assignOrder(input: {
     [input.technician.uid]
   ).catch(() => {});
   return delivery;
+}
+
+/**
+ * Столы ведутся по финке: строки в столе не будет. Технаря зовём в Финстол
+ * (заказ наверху, `FinIssuedPanel`), а того, чья это сделка, — вписать его имя
+ * в таблицу. Второе уходит одному человеку и только если выдал не он сам.
+ */
+async function notifyFinAssigned(
+  input: { workspaceId: string; order: WorkOrder; technician: { uid: string; name: string }; actorUid: string; actorName: string },
+  deskId: string | null
+): Promise<void> {
+  const { workspaceId, order, technician } = input;
+  const { pages, members, workspaces } = useWorkspaceStore.getState();
+  const workspace = workspaces.find((w) => w.id === workspaceId);
+  const from = {
+    workspaceId,
+    fromUid: input.actorUid,
+    fromName: input.actorName,
+    target: "selected" as const,
+  };
+  const desk = pages.find((p) => (deskId ? p.id === deskId : p.responsibleUserId === technician.uid && !p.osDesk && !p.inactive));
+  // Стол «только для Owner» технарь не откроет. Только что заведённого базой
+  // стола в списке ещё нет — он открытый.
+  const techIsOwner = workspace?.ownerId === technician.uid || members.some((m) => m.uid === technician.uid && m.role === "owner");
+  const openDeskId = desk?.ownerOnly && !techIsOwner ? null : (desk?.id ?? deskId);
+  await sendNotification(
+    {
+      ...from,
+      title: `Заказ ваш: ${orderSummary(order)}`,
+      body: openDeskId
+        ? "Откройте Финстол — заказ наверху. ОС впишет ваше имя в таблицу."
+        : "Всё о заказе — на «Заказах». ОС впишет ваше имя в таблицу.",
+      priority: "urgent",
+      href: openDeskId ? deskHref(openDeskId) : orderHref(order.id),
+      ...(openDeskId ? { pageId: openDeskId } : {}),
+    },
+    [technician.uid]
+  ).catch(() => {});
+
+  // Заказ мог выставить Тимлид за ОС — вписывает тот, чей ник стоит на заказе.
+  const os = members.find((m) => m.status === "active" && Boolean(m.osNickValue) && m.osNickValue === order.osValue);
+  const writerUid = os?.uid ?? order.createdBy;
+  if (!writerUid || writerUid === input.actorUid) return;
+  const nick = techIdentityOfUid(technician.uid, technician.name, members, workspace?.techNickOptions)?.label ?? technician.name;
+  const osDesk = pages.find((p) => p.osDesk && !p.inactive && p.responsibleUserId === writerUid);
+  await sendNotification(
+    {
+      ...from,
+      title: `Впишите ${nick} в таблицу к заказу ${order.client}`,
+      body: "Заказ выдан. Пока имени нет в столбце технаря, заказа нет в его Финстоле.",
+      priority: "important",
+      href: osDesk ? deskHref(osDesk.id) : orderHref(order.id),
+      ...(osDesk ? { pageId: osDesk.id } : {}),
+    },
+    [writerUid]
+  ).catch(() => {});
 }
 
 /** Поля заказа, которые можно поправить после публикации (SQL `order_edit`). */
@@ -743,11 +824,12 @@ export async function reissueOrder(input: {
     /* заказ уже открыт */
   });
   if (prev && prev !== input.actor.uid) {
+    const fin = input.order.takenVia === "fin";
     await sendNotification(
       {
         workspaceId: input.workspaceId,
-        title: `Заказ ${input.order.client} забрали из вашего стола`,
-        body: "Выдающий вернул его в открытые — строка из стола убрана.",
+        title: fin ? `Заказ ${input.order.client} больше не ваш` : `Заказ ${input.order.client} забрали из вашего стола`,
+        body: fin ? "Выдающий вернул его в открытые." : "Выдающий вернул его в открытые — строка из стола убрана.",
         priority: "normal",
         fromUid: input.actor.uid,
         fromName: input.actor.name,
@@ -923,6 +1005,7 @@ export class OrderOfflineError extends Error {
   }
 }
 
+/** Заказ — строкой в стол. `null` — строки нет и не будет: столы ведутся по финке, база отметила заказ взятым. */
 export async function takeOrderToDesk(input: {
   workspaceId: string;
   order: WorkOrder;
@@ -955,12 +1038,25 @@ export async function takeOrderToDesk(input: {
     throw error;
   }
   if (!fresh || fresh.status !== "assigned" || fresh.assignedUid !== (input.assigneeUid ?? me.uid)) throw new OrderNotAssignedError();
+  const fin = finOnlyOf(workspaceId);
+  if (fin) {
+    const delivery = await sbDeliverOrder(workspaceId, fresh.id).catch((error) => {
+      throw (error as { code?: string } | null)?.code === "unavailable" ? new OrderOfflineError() : error;
+    });
+    if (delivery?.state === "not_assigned") throw new OrderNotAssignedError();
+    if (delivery?.state === "already" || delivery?.state === "delivered") return null;
+  }
   // Заказ со стола ОС заводит в стол сам ОС (строкой-заказом с его меткой).
   if (fresh.osSource) throw new Error("Этот заказ приедет в стол от ОС — забирать его не нужно");
   const order = fresh;
-  const periodSubPageId = isMonthlyDesk(page, input.members)
-    ? (currentMonthSubPageId(page, input.monthKey) ?? (await ensureMonthTab(page, input.monthKey, me.uid)))
-    : null;
+  let periodSubPageId: string | null = null;
+  if (isMonthlyDesk(page, input.members)) {
+    // Сюда в финский период доходим, только если база старее сайта: вкладку
+    // нового месяца не заводим, строка ложится в последнюю свою.
+    periodSubPageId = currentMonthSubPageId(page, fin ? lastOwnPeriod(input.monthKey, periodSettingsOf(workspaceId)) : input.monthKey);
+    if (!periodSubPageId && fin) throw new Error("Заказ остался на «Заказах»: заказы этого месяца — в Финстоле");
+    periodSubPageId ??= await ensureMonthTab(page, input.monthKey, me.uid);
+  }
 
   // Строки в Supabase: место для заказа выдаёт БАЗА под замком
   // (`order_take_slot`, SQL 20261058) — своя строка заказа, если уже есть

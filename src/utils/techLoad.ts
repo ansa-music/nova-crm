@@ -1,7 +1,16 @@
 import { isBlankRow } from "@/utils/blankRow";
 import { ymdInTimeZone } from "@/utils/date";
 import { parseLooseNumber } from "@/utils/numberInput";
-import { isApprovalOption, isDoneStatusLabel, isFreezeStatusLabel } from "@/utils/columnOptions";
+import {
+  APPROVAL_STATUS_OPTION,
+  findInProgressStatusOption,
+  isApprovalOption,
+  isDoneStatusLabel,
+  isFreezeStatusLabel,
+  isOptionInactive,
+  isWaitingStatusLabel,
+} from "@/utils/columnOptions";
+import { FIN_STAGE_LABELS, finStageOf, type FinStage } from "@/utils/finDesk";
 import { findQuickOrderColumns } from "@/utils/quickOrder";
 import { DEFAULT_PERIODS, dayInPeriod, type PeriodSettings } from "@/utils/periods";
 import type { DeskLoad, OsOrderItem, PageColumn, PageRow, StatusOption, TechLoadKind, Workspace, WorkspacePage } from "@/types";
@@ -28,7 +37,7 @@ export type DeskLoadCounts = Pick<DeskLoad, "total" | "statusCounts"> &
     Pick<DeskLoad, "osCounts" | "osStatusCounts" | "osLastOrderAt" | "grandTotal" | "statusSums" | "dayCounts" | "daySums">
   >;
 
-function roundMoney(value: number): number {
+export function roundMoney(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
@@ -296,6 +305,102 @@ export function hasRecentOsOrder(load: DeskLoad | undefined, osValue: string, no
   return typeof at === "number" && at > now - OS_RATING_WINDOW_MS;
 }
 
+// ---------------------------------------------------------------------
+// Счётчики по Google-таблице («Финстол», с января 2027).
+// ---------------------------------------------------------------------
+
+const FIN_PREFIX = "fin:";
+const FIN_WORK_KEY = "fin:work";
+const FIN_PREP_KEY = "fin:prep";
+
+/** Цвета этапов, которым не нашлось статуса в списке workspace. */
+const FIN_STAGE_COLORS: Record<FinStage, string> = {
+  prep: APPROVAL_STATUS_OPTION.color,
+  work: "38 92% 50%",
+  wait: "160 60% 45%",
+  none: "240 4% 60%",
+  other: "217 20% 60%",
+  done: "142 71% 45%",
+  lost: "240 4% 45%",
+};
+
+/** Этап из ключа «fin:work»; не ключ этапа — null, незнакомый этап — «Другое». */
+function finStageOfKey(raw: string): FinStage | null {
+  if (!raw.startsWith(FIN_PREFIX)) return null;
+  const stage = raw.slice(FIN_PREFIX.length);
+  return stage in FIN_STAGE_LABELS ? (stage as FinStage) : "other";
+}
+
+/** Служебный статус для ключа этапа, которому нет пары в списке workspace: подпись как в Финстоле. */
+export function finStatusOption(raw: string): StatusOption | undefined {
+  const stage = finStageOfKey(raw);
+  return stage ? { value: raw, label: FIN_STAGE_LABELS[stage], color: FIN_STAGE_COLORS[stage] } : undefined;
+}
+
+/**
+ * Какой статус workspace стоит за каждым этапом таблицы. Берём только статус,
+ * который экраны и дальше поймут так же: «Ожидание» они считают работой, а
+ * «Отказ» — занятостью, и чужой вид загрузки сделал бы человека занятым зря.
+ * Пары нет — остаётся сам ключ этапа (`finStatusOption`). «Другое» пары не
+ * имеет никогда: это незнакомое слово, а не первый попавшийся статус.
+ */
+function finStageKeys(statusOptions: StatusOption[]): Record<FinStage, string> {
+  const options = [...statusOptions].sort((a, b) => Number(isOptionInactive(a)) - Number(isOptionInactive(b)));
+  const kindOf = (o: StatusOption) => autoTechLoadKind(o.label, o.value);
+  const pick = (stage: FinStage, fits: (o: StatusOption) => boolean) =>
+    (options.find((o) => fits(o) && finStageOf(o.label) === stage) ?? options.find(fits))?.value ?? `${FIN_PREFIX}${stage}`;
+  const work = findInProgressStatusOption(options);
+  return {
+    prep: pick("prep", isApprovalOption),
+    work: work && kindOf(work) === "busy" ? work.value : FIN_WORK_KEY,
+    wait: pick("wait", (o) => isPaymentStatusOption(o) && isWaitingStatusLabel(o.label)),
+    done: pick("done", (o) => isDoneStatusLabel(o.label) && kindOf(o) === "free"),
+    lost: pick("lost", (o) => isCancelledStatus(o.label, o.value)),
+    none: NO_STATUS_KEY,
+    other: `${FIN_PREFIX}other`,
+  };
+}
+
+/**
+ * Счётчики, посчитанные базой по Google-таблице: ключи этапов → статусы
+ * workspace. Единственное место разбора — зовут его чтения счётчиков и архива
+ * (hooks/useDeskLoads), дальше экраны работают с ними как с обычными. Два
+ * этапа в один статус складываются. Обычные счётчики не трогаем; нет ни одного
+ * из таблицы — отдаём тот же массив.
+ *
+ * Кого в таблице нет по имени (`named: false`), того здесь выбрасываем: его
+ * нули читались бы как «свободен», а без счётчиков экраны пишут «нет данных».
+ * Остаётся только тот, кому заказ уже выдан, а имя ещё не вписали, — он занят.
+ */
+export function readFinLoads<T extends DeskLoad>(loads: T[], statusOptions: StatusOption[]): T[] {
+  if (!loads.some((load) => load.src === "fin")) return loads;
+  const personOf = (load: DeskLoad) => `${load.responsibleUserId}:${load.monthKey}`;
+  const unnamed = new Set(loads.filter((load) => load.named === false).map(personOf));
+  const keys = finStageKeys(statusOptions);
+  const toStatuses = (byStage: Record<string, number> | undefined) => {
+    const out: Record<string, number> = {};
+    for (const [raw, n] of Object.entries(byStage ?? {})) {
+      const stage = finStageOfKey(raw);
+      const key = stage ? keys[stage] : raw;
+      out[key] = roundMoney((out[key] ?? 0) + n);
+    }
+    return out;
+  };
+  return loads.flatMap((load) => {
+    if (load.src !== "fin") return [load];
+    if (unnamed.has(personOf(load)) && !load.openCounts?.[FIN_WORK_KEY]) return [];
+    return [
+      {
+        ...load,
+        statusCounts: toStatuses(load.statusCounts),
+        statusSums: toStatuses(load.statusSums),
+        osStatusCounts: Object.fromEntries(Object.entries(load.osStatusCounts ?? {}).map(([os, counts]) => [os, toStatuses(counts)])),
+        osShared: Object.fromEntries(Object.entries(load.osShared ?? {}).map(([os, counts]) => [os, toStatuses(counts)])),
+      },
+    ];
+  });
+}
+
 export const TECH_LOAD_KIND_LABELS: Record<TechLoadKind, string> = {
   free: "Свободен",
   busy: "Занят",
@@ -317,6 +422,9 @@ function isCancelledStatus(label: string, value: string): boolean {
 /** Label-based default: «Заморозка», «Переделка», done-like and cancelled statuses; anything else is work in progress. */
 export function autoTechLoadKind(label: string, value: string): TechLoadKind {
   const l = label.toLowerCase();
+  // Этап таблицы без пары в списке статусов: занимает только «В работе».
+  const stage = finStageOfKey(value);
+  if (stage === "prep" || stage === "lost" || stage === "other") return "free";
   if (isFreezeStatusLabel(label) || value === "freeze") return "freeze";
   if (l.includes("передел")) return "rework";
   if (isAwaitingPaymentLabel(label)) return "payment";
@@ -380,18 +488,22 @@ export interface TechLoadSummary {
 
 export const EMPTY_TECH_LOAD: TechLoadSummary = { total: 0, busy: 0, free: 0, rework: 0, freeze: 0, payment: 0, approval: 0, done: 0 };
 
-function findStatusOption(raw: string, statusOptions: StatusOption[]): StatusOption | undefined {
+export function findStatusOption(raw: string, statusOptions: StatusOption[]): StatusOption | undefined {
   const lower = raw.toLowerCase();
-  return statusOptions.find((o) => o.value === raw) ?? statusOptions.find((o) => o.label.toLowerCase() === lower);
+  return (
+    statusOptions.find((o) => o.value === raw) ?? statusOptions.find((o) => o.label.toLowerCase() === lower) ?? finStatusOption(raw)
+  );
 }
 
 /**
  * Classifies a desk's raw status counts with the CURRENT status list and
  * mapping. A raw value is matched by option value first, then by label
  * (legacy rows stored the label); an empty status never makes anyone busy.
+ * С `openCounts` (счётчики по таблице) «в работе» — клиенты по всем листам,
+ * вместе с остатками прошлых месяцев: в `total` их нет.
  */
 export function summarizeDeskLoad(
-  load: Pick<DeskLoad, "total" | "statusCounts">,
+  load: Pick<DeskLoad, "total" | "statusCounts" | "openCounts">,
   statusOptions: StatusOption[],
   kinds: Record<string, TechLoadKind> | undefined
 ): TechLoadSummary {
@@ -402,8 +514,14 @@ export function summarizeDeskLoad(
       continue;
     }
     const option = findStatusOption(raw, statusOptions);
-    if (isApprovalOption(option ?? { value: raw, label: raw })) {
+    if (raw === FIN_PREP_KEY || isApprovalOption(option ?? { value: raw, label: raw })) {
       summary.approval += count;
+      continue;
+    }
+    // «Отказ» и «Другое» из таблицы: не занимают, но и не готовы.
+    const stage = finStageOfKey(raw);
+    if (stage === "lost" || stage === "other") {
+      summary.free += count;
       continue;
     }
     // «Ждём оплату» — всегда `payment` (`techLoadKindForOption`), занятым не делает.
@@ -411,6 +529,7 @@ export function summarizeDeskLoad(
     summary[kind] += count;
     if (kind === "free" && !isCancelledStatus(option?.label ?? raw, option?.value ?? raw)) summary.done += count;
   }
+  if (load.openCounts) summary.busy = load.openCounts[FIN_WORK_KEY] ?? 0;
   return summary;
 }
 
@@ -469,12 +588,20 @@ export function statusBreakdown(
       color: option?.color ?? null,
       count,
       kind: option ? techLoadKindForOption(option, kinds) : autoTechLoadKind(raw, raw),
-      rank: option ? statusOptions.indexOf(option) : statusOptions.length,
+      rank: option && statusOptions.includes(option) ? statusOptions.indexOf(option) : statusOptions.length,
     });
   }
   return [...merged.values()]
     .sort((a, b) => a.rank - b.rank || b.count - a.count)
     .map((item) => ({ key: item.key, label: item.label, color: item.color, count: item.count, kind: item.kind }));
+}
+
+/**
+ * У кого счётчики текущего периода вообще есть. Остальные в финский период —
+ * «нет данных», а не «свободен»: таблица молчит или имени в ней нет.
+ */
+export function countedUids(input: Parameters<typeof currentOrderCounts>[0]): Set<string> {
+  return new Set(currentOrderCounts(input).keys());
 }
 
 /**
@@ -509,6 +636,8 @@ export function currentOrderCounts(input: {
     if (!load) continue;
     const tab = input.currentTabOf(page);
     if (!tab || load.monthKey !== input.monthKey || load.subPageId !== tab) continue;
+    // Занят выданным заказом, а имени в таблице ещё нет: его ноль — не цифра.
+    if (load.named === false) continue;
     counts.set(page.responsibleUserId, (counts.get(page.responsibleUserId) ?? 0) + (load.total ?? 0));
   }
   return counts;
@@ -520,7 +649,7 @@ export function currentBusyUids(input: {
   monthKey: string;
   statusOptions: StatusOption[];
   kinds: Record<string, TechLoadKind> | undefined;
-  /** id месячной вкладки стола на этот месяц (currentMonthSubPageId). */
+  /** «Вкладка» счётчиков стола за этот период (currentLoadTabId). */
   currentTabOf: (page: WorkspacePage) => string | null;
 }): Set<string> {
   const loadByPage = new Map(input.loads.map((load) => [load.pageId, load]));

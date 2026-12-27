@@ -44,6 +44,23 @@ export interface WorkOrderOsSource {
   rowId: string;
 }
 
+/**
+ * Заказ выбран из Google-таблицы ОС («финка»): какая это сделка. Номер строки
+ * сдвигается, стоит кому-то вставить строку выше, поэтому узнаём сделку по
+ * `key` (utils/finIssue.ts), а `tab` и `row` — только подсказка.
+ */
+export interface WorkOrderSheetSource {
+  tab: string;
+  /** Номер строки в Google-таблице (с 1) на момент выдачи. */
+  row: number | null;
+  key: string;
+  /** Контакт клиента, как в `finContactOf`: «phone:7011234567», «nick:…»; пусто — контакта нет. */
+  contact: string;
+  /** Дата заказа «2027-01-14»; null — не вписана или не дата. */
+  day: string | null;
+  kind: "order" | "upsell";
+}
+
 export interface WorkOrder {
   id: string;
   workspaceId: string;
@@ -87,6 +104,14 @@ export interface WorkOrder {
    * обычная строка, которую он правит сам, мимо «заказ ведёт ОС».
    */
   osSource?: WorkOrderOsSource | null;
+  /** Заказ выбран из финки. С `osSource` вместе не бывает. */
+  sheetSource?: WorkOrderSheetSource | null;
+  /**
+   * «fin» — выдан, когда столы ведутся по финке: строки в столе Nova нет
+   * (`takenPageId` пуст), технарь видит его над Финстолом, а в саму таблицу
+   * его имя вписывает ОС. Ставит база (`order_deliver`, SQL 20261079).
+   */
+  takenVia?: "fin" | null;
   createdAt: number;
   updatedAt: number;
   /**

@@ -63,22 +63,27 @@ function toastDraftOutdated() {
  */
 export function RandomSettingsPanel() {
   const { activeWorkspaceId, activeWorkspace } = useWorkspace();
-  const { technicians, deskByUid, orderCounts, inWorkCounts, scheduleByUid, todayKey } = useOrderAssignment(true);
+  const { technicians, deskByUid, orderCounts, inWorkCounts, noLoadUids, drawPoolOf, scheduleByUid, todayKey } = useOrderAssignment(true);
   // Все, кто работает за столом (Технарь основной или второй ролью, Owner;
   // `useOrderAssignment.technicians`), — без стола или выходные тоже, приглушённо.
-  const chancePeople: ChancePerson[] = useMemo(
-    () =>
-      technicians.map((m) => ({
-        uid: m.uid,
-        name: displayNameOf(m),
-        member: m,
-        hasDesk: deskByUid.has(m.uid),
-        absentToday: scheduleStateOf(scheduleByUid.get(m.uid), todayKey) !== "work",
-        count: orderCounts.get(m.uid) ?? 0,
-        busy: inWorkCounts.get(m.uid) ?? 0,
-      })),
-    [technicians, deskByUid, scheduleByUid, todayKey, orderCounts, inWorkCounts]
-  );
+  const chancePeople: ChancePerson[] = useMemo(() => {
+    const people = technicians.map((m) => ({
+      uid: m.uid,
+      name: displayNameOf(m),
+      member: m,
+      hasDesk: deskByUid.has(m.uid),
+      absentToday: scheduleStateOf(scheduleByUid.get(m.uid), todayKey) !== "work",
+    }));
+    // Те же числа, что уйдут в бросок, — иначе проценты здесь разошлись бы с колесом.
+    const pool = new Map(drawPoolOf(people.filter((p) => p.hasDesk && !p.absentToday)).map((p) => [p.uid, p]));
+    return people.map((p) => ({
+      ...p,
+      count: pool.get(p.uid)?.count ?? orderCounts.get(p.uid) ?? 0,
+      busy: pool.get(p.uid)?.busy ?? inWorkCounts.get(p.uid) ?? 0,
+      noCount: noLoadUids.has(p.uid),
+      noBusy: noLoadUids.has(p.uid) && !inWorkCounts.has(p.uid),
+    }));
+  }, [technicians, deskByUid, scheduleByUid, todayKey, orderCounts, inWorkCounts, noLoadUids, drawPoolOf]);
   // «NOVA Studio»: те же люди называются менеджерами (только подписи).
   const studio = useStudioMode();
   const snap = useRandomSettings(activeWorkspaceId, true, activeWorkspace?.randomSettings);
@@ -412,7 +417,7 @@ export function RandomSettingsPanel() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{displayNameOf(m)}</p>
                       <p className="truncate text-xs text-muted-foreground">
-                        {hasDesk ? `заказов за период: ${orderCounts.get(m.uid) ?? 0}` : "стола нет — в «Фортуну» не попадает"}
+                        {hasDesk ? `заказов за период: ${noLoadUids.has(m.uid) ? "нет данных" : orderCounts.get(m.uid) ?? 0}` : "стола нет — в «Фортуну» не попадает"}
                       </p>
                     </div>
                   </div>

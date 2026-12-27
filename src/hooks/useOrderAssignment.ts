@@ -1,10 +1,10 @@
 import { useCallback, useMemo } from "react";
 import { useCurrentMonthKey } from "@/hooks/useCurrentMonthKey";
-import { useCurrentPeriodKey } from "@/hooks/useCurrentPeriodKey";
+import { useCurrentPeriodKey, usePeriodSettings } from "@/hooks/useCurrentPeriodKey";
 import { useDeskLoads, useTechSchedules } from "@/hooks/useDeskLoads";
 import { useAuth } from "@/hooks/useAuth";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { currentMonthSubPageId } from "@/services/monthTabService";
+import { currentLoadTabId } from "@/services/monthTabService";
 import {
   customRandomPool,
   pickWeighted,
@@ -18,7 +18,8 @@ import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { ymdInTimeZone } from "@/utils/date";
 import { displayNameOf, myDisplayName } from "@/utils/displayName";
 import { worksAsTechnician } from "@/utils/peopleDesks";
-import { currentBusyCounts, currentBusyUids, currentOrderCounts, effectiveTechLoadKinds } from "@/utils/techLoad";
+import { isFinPeriod } from "@/utils/periods";
+import { countedUids, currentBusyCounts, currentBusyUids, currentOrderCounts, effectiveTechLoadKinds } from "@/utils/techLoad";
 import {
   orderClaimScope,
   scheduleDayKey,
@@ -28,7 +29,12 @@ import {
   type WorkspaceMember,
 } from "@/types";
 
-export type AssignCandidate = OrderCandidate & { member: WorkspaceMember; deskName: string | null };
+export type AssignCandidate = OrderCandidate & {
+  member: WorkspaceMember;
+  deskName: string | null;
+  /** Заказы ведут по таблице, а цифр этого человека нет: занят он или свободен — неизвестно. Выдаче не мешает. */
+  loadUnknown: boolean;
+};
 
 export type RandomDraw =
   | { ok: true; pool: OrderCandidate[]; winner: OrderCandidate; mode: RandomMode | "custom" }
@@ -60,7 +66,8 @@ export function useOrderAssignment(enabled: boolean) {
     failed: schedulesFailed,
     retry: retrySchedules,
   } = useTechSchedules(activeWorkspaceId, scheduleMonthKey, enabled);
-  const { loads } = useDeskLoads(activeWorkspaceId, enabled);
+  const { loads, failed: loadsFailed } = useDeskLoads(activeWorkspaceId, enabled);
+  const finOnly = isFinPeriod(monthKey, usePeriodSettings());
   const todayKey = scheduleDayKey(ymdInTimeZone(Date.now()));
   const kinds = useMemo(() => effectiveTechLoadKinds(activeWorkspace), [activeWorkspace]);
   const statusOptions = activeWorkspace?.statusOptions ?? DEFAULT_STATUS_OPTIONS;
@@ -84,9 +91,9 @@ export function useOrderAssignment(enabled: boolean) {
         monthKey,
         statusOptions,
         kinds,
-        currentTabOf: (page) => currentMonthSubPageId(page, monthKey),
+        currentTabOf: (page) => currentLoadTabId(page, monthKey),
       }),
-    [pages, loads, monthKey, statusOptions, kinds]
+    [pages, loads, monthKey, statusOptions, kinds, finOnly]
   );
 
   /** Сколько «в работе» у каждого — подпись у запросов отклика. */
@@ -98,9 +105,9 @@ export function useOrderAssignment(enabled: boolean) {
         monthKey,
         statusOptions,
         kinds,
-        currentTabOf: (page) => currentMonthSubPageId(page, monthKey),
+        currentTabOf: (page) => currentLoadTabId(page, monthKey),
       }),
-    [pages, loads, monthKey, statusOptions, kinds]
+    [pages, loads, monthKey, statusOptions, kinds, finOnly]
   );
 
   /** Заказов за текущий период у каждого — для коэффициента «меньше заказов — выше шанс». */
@@ -110,19 +117,41 @@ export function useOrderAssignment(enabled: boolean) {
         pages,
         loads: loads ?? [],
         monthKey,
-        currentTabOf: (page) => currentMonthSubPageId(page, monthKey),
+        currentTabOf: (page) => currentLoadTabId(page, monthKey),
       }),
-    [pages, loads, monthKey]
+    [pages, loads, monthKey, finOnly]
   );
+
+  /**
+   * Столы ведут по Google-таблице, а цифр этого человека нет (таблица молчит,
+   * имени в ней нет): он участвует, но «свободен» про него говорить нельзя.
+   * Пока цифры читаются — пусто, иначе метка мигала бы у всех.
+   */
+  const noLoadUids = useMemo(() => {
+    if (!finOnly || (loads === null && !loadsFailed)) return new Set<string>();
+    const counted = countedUids({ pages, loads: loads ?? [], monthKey, currentTabOf: (page) => currentLoadTabId(page, monthKey) });
+    return new Set(pages.flatMap((p) => (p.responsibleUserId && !p.isDashboard && !counted.has(p.responsibleUserId) ? [p.responsibleUserId] : [])));
+  }, [finOnly, pages, loads, loadsFailed, monthKey]);
+
   /**
    * Пул для базы: заказов за период и «в работе» у каждого — по ним база
    * считает правила шансов (SQL 20261062). Тот же пул — в бросок и в
-   * проценты Owner (`random_chances`).
+   * проценты Owner (`random_chances`). У кого «нет данных» — среднее по пулу:
+   * ноль поднял бы ему шанс, будто он без заказов.
    */
   const drawPoolOf = useCallback(
-    (people: readonly { uid: string; name: string }[]): DrawPoolEntry[] =>
-      people.map((c) => ({ uid: c.uid, name: c.name, count: orderCounts.get(c.uid) ?? 0, busy: inWorkCounts.get(c.uid) ?? 0 })),
-    [orderCounts, inWorkCounts]
+    (people: readonly { uid: string; name: string }[]): DrawPoolEntry[] => {
+      const known = people.filter((c) => !noLoadUids.has(c.uid));
+      const average = (of: ReadonlyMap<string, number>) =>
+        known.length > 0 ? Math.round(known.reduce((n, c) => n + (of.get(c.uid) ?? 0), 0) / known.length) : 0;
+      return people.map((c) => ({
+        uid: c.uid,
+        name: c.name,
+        count: noLoadUids.has(c.uid) ? average(orderCounts) : orderCounts.get(c.uid) ?? 0,
+        busy: inWorkCounts.get(c.uid) ?? (noLoadUids.has(c.uid) ? average(inWorkCounts) : 0),
+      }));
+    },
+    [orderCounts, inWorkCounts, noLoadUids]
   );
 
   /** Выходной и «отпросился» закрывают отклик на ЛЮБОЙ заказ. */
@@ -171,8 +200,9 @@ export function useOrderAssignment(enabled: boolean) {
         absentToday: scheduleStateOf(scheduleByUid.get(m.uid), todayKey) !== "work",
         member: m,
         deskName: deskByUid.get(m.uid) ?? null,
+        loadUnknown: noLoadUids.has(m.uid) && !inWorkCounts.has(m.uid),
       })),
-    [technicians, deskByUid, blockReasonFor, scheduleByUid, todayKey]
+    [technicians, deskByUid, blockReasonFor, scheduleByUid, todayKey, noLoadUids, inWorkCounts]
   );
 
   /**
@@ -251,6 +281,7 @@ export function useOrderAssignment(enabled: boolean) {
     scheduleByUid,
     inWorkUids,
     inWorkCounts,
+    noLoadUids,
     todayKey,
     schedulesLoaded,
     schedulesFailed,

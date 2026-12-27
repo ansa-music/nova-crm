@@ -35,8 +35,8 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { osNickLabel } from "@/services/memberService";
 import { subscribeMyOsOrders } from "@/services/osOrdersService";
 import { useSbBackend } from "@/services/sb/sbCollections";
-import { currentMonthSubPageId } from "@/services/monthTabService";
-import { periodLabel, previousPeriodKey } from "@/utils/periods";
+import { currentLoadTabId } from "@/services/monthTabService";
+import { isFinPeriod, periodLabel, previousPeriodKey } from "@/utils/periods";
 import { orderRatingId, rateOrder, RatingDeniedError, removeOrderRating } from "@/services/orderRatingService";
 import { publicWeeklyResults, useWeeklyRating, weeklyScoreOf } from "@/services/weeklyRatingService";
 import { confirmDialog } from "@/utils/appDialog";
@@ -75,8 +75,8 @@ import {
   type WorkspacePage,
 } from "@/types";
 
-type Filter = "all" | "free" | "busy" | "away" | "nodesk" | "mine";
-const FILTERS: readonly Filter[] = ["all", "free", "busy", "away", "nodesk", "mine"];
+type Filter = "all" | "free" | "busy" | "nodata" | "away" | "nodesk" | "mine";
+const FILTERS: readonly Filter[] = ["all", "free", "busy", "nodata", "away", "nodesk", "mine"];
 /** ОС only: the technician cards, or their own orders as one list. */
 const Arena = lazy(() => import("@/components/techArena/TechArena"));
 type View = "techs" | "orders" | "arena";
@@ -102,6 +102,8 @@ interface TechnicianRow {
   summary: TechLoadSummary;
   breakdown: StatusBreakdownItem[];
   busy: boolean;
+  /** Месяц ведут по Google-таблице, а цифр этого технаря нет: он не «свободен», а «нет данных» (если не занят выданным заказом). */
+  noData: boolean;
   /** Newest count among this person's desks; 0 when nothing was counted this month yet. */
   updatedAt: number;
   /** Viewer is an ОС with a nick: their orders at this Технарь this month. */
@@ -141,6 +143,7 @@ export default function TechniciansPage() {
   const scheduleMonthKey = useCurrentMonthKey();
   const monthKey = useCurrentPeriodKey();
   const periods = usePeriodSettings();
+  const finOnly = isFinPeriod(monthKey, periods);
   const [osOrderDocs, setOsOrderDocs] = useState<OsOrders[]>([]);
   // Фильтр — в адресе (`?f=free`): F5 не сбрасывает, ссылку можно отдать.
   const [filter, setFilter] = useUrlState<Filter>("f", "all", { values: FILTERS });
@@ -228,8 +231,8 @@ export default function TechniciansPage() {
   const kinds = useMemo(() => effectiveTechLoadKinds(activeWorkspace), [activeWorkspace]);
   // The «Ждём оплату» tile only where some status actually means it.
   const showPayment = useMemo(
-    () => statusOptions.some((o) => techLoadKindForOption(o, kinds) === "payment"),
-    [statusOptions, kinds]
+    () => finOnly || statusOptions.some((o) => techLoadKindForOption(o, kinds) === "payment"),
+    [statusOptions, kinds, finOnly]
   );
 
 
@@ -285,6 +288,7 @@ export default function TechniciansPage() {
           .sort((a, b) => a.order - b.order);
         let summary = EMPTY_TECH_LOAD;
         let updatedAt = 0;
+        let counted = false;
         let myTotal = 0;
         const statusCounts: Record<string, number> = {};
         const myStatusCounts: Record<string, number> = {};
@@ -293,10 +297,11 @@ export default function TechniciansPage() {
         for (const desk of desks) {
           const load = loadByPage.get(desk.id);
           if (!load) continue;
-          const subPageId = currentMonthSubPageId(desk, monthKey);
+          const subPageId = currentLoadTabId(desk, monthKey);
           // No month tab yet, or counts from another month/tab: nothing
           // counted for this month on this desk.
           if (!subPageId || load.monthKey !== monthKey || load.subPageId !== subPageId) continue;
+          if (load.named !== false) counted = true;
           summary = addTechLoad(summary, summarizeDeskLoad(load, statusOptions, kinds));
           addStatusCounts(statusCounts, load.statusCounts);
           addStatusCounts(osCounts, load.osCounts);
@@ -336,6 +341,7 @@ export default function TechniciansPage() {
           summary,
           breakdown: statusBreakdown(statusCounts, statusOptions, kinds),
           busy: summary.busy > 0,
+          noData: finOnly && desks.length > 0 && !counted,
           updatedAt,
           myOrders: myOsValue
             ? {
@@ -369,7 +375,7 @@ export default function TechniciansPage() {
           personLabel(a.member).localeCompare(personLabel(b.member), "ru")
         );
       });
-  }, [loads, monthOrderTotals, members, pages, monthKey, statusOptions, kinds, myOsValue, osOrderDocs, statusMeta, responsibleOptions, canSeeRatingDetails, uid]);
+  }, [loads, monthOrderTotals, members, pages, monthKey, finOnly, statusOptions, kinds, myOsValue, osOrderDocs, statusMeta, responsibleOptions, canSeeRatingDetails, uid]);
 
   // «Мои заказы»: every order of the viewing ОС across technicians, grouped by
   // status in the shared list's order, newest first inside a group.
@@ -411,8 +417,9 @@ export default function TechniciansPage() {
   // того, кого нет, хотя «Заказы» его из «Рандома» уже исключали.
   const isAway = (t: TechnicianRow) => dayOffOf(t.member.uid) !== null;
   const present = withDesk.filter((t) => !isAway(t));
-  const freeCount = present.filter((t) => !t.busy).length;
+  const freeCount = present.filter((t) => !t.busy && !t.noData).length;
   const busyCount = present.filter((t) => t.busy).length;
+  const noDataCount = present.filter((t) => t.noData && !t.busy).length;
   const awayCount = withDesk.length - present.length;
   const noDeskCount = technicians.length - withDesk.length;
   const mineCount = technicians.filter((t) => (t.myOrders?.summary.total ?? 0) > 0).length;
@@ -430,7 +437,8 @@ export default function TechniciansPage() {
   }
 
   const visible = technicians.filter((t) => {
-    if (filter === "free") return t.desks.length > 0 && !isAway(t) && !t.busy;
+    if (filter === "free") return t.desks.length > 0 && !isAway(t) && !t.busy && !t.noData;
+    if (filter === "nodata") return !isAway(t) && t.noData && !t.busy;
     // Условие про стол обязано совпадать с busyCount, иначе чип показывает
     // одно число, а список под ним — другое.
     if (filter === "busy") return t.desks.length > 0 && !isAway(t) && t.busy;
@@ -557,6 +565,9 @@ export default function TechniciansPage() {
     { id: "free", label: "Свободны", count: freeCount, active: "border-success/50 bg-success/15 text-success" },
     { id: "busy", label: "Заняты", count: busyCount, active: "border-destructive/50 bg-destructive/15 text-destructive" },
   ];
+  if (noDataCount > 0) {
+    filters.push({ id: "nodata", label: "Нет данных", count: noDataCount, active: "border-border bg-muted/60 text-foreground" });
+  }
   if (awayCount > 0) {
     filters.push({ id: "away", label: "Сегодня нет", count: awayCount, active: "border-destructive/50 bg-destructive/15 text-destructive" });
   }
@@ -654,7 +665,7 @@ export default function TechniciansPage() {
                   {myOsNick}
                 </span>
                 <span>
-                  ваш ник ОС — технари ставят его у ваших заказов · в этом месяце:{" "}
+                  ваш ник ОС{finOnly ? "" : " — технари ставят его у ваших заказов"} · в этом месяце:{" "}
                   <span className="font-mono tabular-nums text-foreground">{myOrdersTotal}</span> {ordersWord(myOrdersTotal)}
                 </span>
               </p>
@@ -664,8 +675,9 @@ export default function TechniciansPage() {
                 <p className="text-[13px] leading-5">
                   <span className="font-medium text-amber-200">У вас пока нет ника ОС.</span>{" "}
                   <span className="text-muted-foreground">
-                    Его выдаёт Тимлид. Технари ставят ник у ваших заказов — тогда здесь будут видны ваши заказы и
-                    можно будет оценивать технарей.
+                    {finOnly
+                      ? "Его выдаёт Тимлид. По нику находятся ваши заказы в Google-таблице — тогда здесь будет видно, сколько их у каждого технаря."
+                      : "Его выдаёт Тимлид. Технари ставят ник у ваших заказов — тогда здесь будут видны ваши заказы и можно будет оценивать технарей."}
                   </span>
                 </p>
               </div>
@@ -706,7 +718,21 @@ export default function TechniciansPage() {
             </div>
           )}
 
-          {view === "orders" && myOsValue && loads !== null && (
+          {view === "orders" && myOsValue && loads !== null && finOnly && (
+            <EmptyState
+              bordered
+              icon={<ListOrdered />}
+              title="Список ваших заказов — в Финстоле"
+              description="Заказы этого месяца ведутся в Google-таблице. В Финстоле видно каждого клиента, статус и технаря."
+              action={
+                <Button asChild className="min-h-11">
+                  <Link to="/os-desk">Открыть Финстол</Link>
+                </Button>
+              }
+            />
+          )}
+
+          {view === "orders" && myOsValue && loads !== null && !finOnly && (
             // Список заказов — это лента строк, а не сетка: на широком экране
             // он растягивался на всю ширину стола, и звёзды уезжали от названия
             // заказа метров на сорок. Ограничиваем ширину как у переписки.
@@ -799,15 +825,21 @@ export default function TechniciansPage() {
                 ? "В этом месяце ваших заказов у технарей нет."
                 : filter === "nodesk"
                   ? "У всех технарей есть стол."
-                  : filter === "away"
-                    ? "Сегодня все на месте."
+                  : filter === "nodata"
+                    ? "Данные есть по всем, кто сегодня на месте."
+                    : filter === "away"
+                      ? "Сегодня все на месте."
                     : // «Свободны»/«Заняты» пусты: не «все заняты», если на
                       // самом деле никого нет на месте.
                       present.length === 0 && awayCount > 0
                       ? "Сегодня все технари со столом отсутствуют."
                       : filter === "busy"
-                        ? "Сейчас все свободны."
-                        : "Сейчас все заняты."}
+                        ? noDataCount > 0
+                          ? "Занятых не видно, но данные есть не по всем."
+                          : "Сейчас все свободны."
+                        : noDataCount > 0
+                          ? "Свободных не видно, но данные есть не по всем."
+                          : "Сейчас все заняты."}
             </p>
           )}
 
@@ -824,6 +856,8 @@ export default function TechniciansPage() {
                   openDeskIds={t.desks.filter((d) => permissions.canAccessPage(d)).map((d) => d.id)}
                   showPayment={showPayment}
                   busy={t.busy}
+                  noData={t.noData}
+                  fin={finOnly}
                   summary={t.summary}
                   breakdown={t.breakdown}
                   updatedAt={t.updatedAt}

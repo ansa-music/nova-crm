@@ -3,10 +3,11 @@ import { onSnapshot, query, where } from "firebase/firestore";
 import { toast } from "@/components/ui/sonner";
 import { db } from "@/firebase/firebase";
 import { paths } from "@/firebase/firestore";
-import { subscribeLiveOrdersFeed, useOrdersBackend } from "@/services/orderStore";
+import { fetchOrderAnywhere, subscribeLiveOrdersFeed, useOrdersBackend } from "@/services/orderStore";
 import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { handOffExchangeOrder, HandoffProblem } from "@/services/rows/osExchange";
 import { usesSupabaseRows } from "@/services/rows/rowsBackend";
 import { DEFAULT_STATUS_OPTIONS, ensureApprovalStatus, ensureDoneStatus } from "@/utils/columnOptions";
@@ -32,6 +33,10 @@ import type { WorkOrder } from "@/types";
  * стол, — если за `OWNER_BACKUP_MS` сессия самого ОС этого не сделала (её
  * нет в сети). База пускает Owner писать в любые столы; id копии выводится из
  * строки-источника, так что две сессии разом дубля не дадут.
+ *
+ * Финский период: строк технарю нет, база отмечает заказ взятым прямо при
+ * выдаче, и в «выданных» он не задерживается. Сессии ОС остаётся вписать на
+ * свою прошлую строку, кому он ушёл, — по заказу, пропавшему из живых.
  */
 const OWNER_BACKUP_MS = 20_000;
 export function useOsExchangeHandoff() {
@@ -41,6 +46,7 @@ export function useOsExchangeHandoff() {
   // Столы ОС нужны переносу ради ключей столбцов своей строки-источника.
   const pages = [...deskPages, ...osDesks];
   const uid = profile?.uid ?? "";
+  const finOnly = useFinOnly();
   const osNickValue = members.find((m) => m.uid === uid)?.osNickValue ?? "";
   const latest = useRef({ pages, members, osNickValue, statusOptions: activeWorkspace?.statusOptions });
   latest.current = { pages, members, osNickValue, statusOptions: activeWorkspace?.statusOptions };
@@ -82,7 +88,15 @@ export function useOsExchangeHandoff() {
             members: cur.members,
             statusOptions: ensureApprovalStatus(ensureDoneStatus(cur.statusOptions ?? DEFAULT_STATUS_OPTIONS)),
           })
-            .then(({ techName }) => {
+            .then((done) => {
+              if (!done) return;
+              const { techName } = done;
+              if (finOnly) {
+                toast.success(`Заказ «${order.client}» выдан: ${techName}`, {
+                  description: osUid === uid ? "Впишите его имя в столбец технаря в таблице." : undefined,
+                });
+                return;
+              }
               toast.success(`Заказ «${order.client}» у технаря: ${techName}`, {
                 description: osUid === uid ? "Отдан с «Заказов» — ведёте его со своего стола, как обычно." : "Отдан с «Заказов» — довезён за ОС, которого нет в сети.",
               });
@@ -98,7 +112,29 @@ export function useOsExchangeHandoff() {
               toast.error(`Заказ «${order.client}» не доехал до технаря`, { description: text });
             });
     };
+    /** Финский период: свои заказы со стола, которые видели живыми. */
+    const mine = new Set<string>();
+    const labelGone = (orders: WorkOrder[]) => {
+      const live = new Set(orders.map((o) => o.id));
+      for (const id of [...mine]) {
+        if (live.has(id)) continue;
+        mine.delete(id);
+        if (handled.current.has(id)) continue;
+        void fetchOrderAnywhere(activeWorkspaceId, id, true)
+          .then((order) => {
+            if (order?.takenVia === "fin" && !handled.current.has(id)) handOff(order, uid, latest.current.osNickValue);
+          })
+          .catch((error) => console.warn("[orders] не узнали, кому ушёл заказ со стола ОС", error));
+      }
+      for (const o of orders) {
+        if (!o.osSource || o.createdBy !== uid) continue;
+        mine.add(o.id);
+        // Перевыдали — впишем и нового технаря.
+        if (o.status === "open") handled.current.delete(o.id);
+      }
+    };
     const onOrders = (orders: WorkOrder[]) => {
+      if (finOnly && permissions.hasRole("os")) labelGone(orders);
       const assigned = new Map<string, WorkOrder>();
       for (const order of orders) {
         if (!order.osSource || !order.assignedUid || order.status !== "assigned") continue;
@@ -171,5 +207,5 @@ export function useOsExchangeHandoff() {
       stopTimers();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, activeWorkspaceId, uid, backend, backupOwner]);
+  }, [enabled, activeWorkspaceId, uid, backend, backupOwner, finOnly]);
 }

@@ -32,8 +32,8 @@ import { useMembersRefresh } from "@/hooks/useMembersRefresh";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { osNickLabel } from "@/services/memberService";
-import { currentMonthSubPageId } from "@/services/monthTabService";
-import { periodLabel, periodRange, periodShortLabel, previousPeriodKey, recentPeriodKeys } from "@/utils/periods";
+import { currentLoadTabId } from "@/services/monthTabService";
+import { isFinPeriod, periodLabel, periodRange, periodShortLabel, previousPeriodKey, recentPeriodKeys } from "@/utils/periods";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { greetingByHour, greetingGlowShadow, hourInTimeZone, timeAgo, ymdPartsInTimeZone } from "@/utils/date";
 import { formatCurrency, formatNumber } from "@/utils/format";
@@ -72,7 +72,9 @@ export default function DashboardPage() {
   const permissions = usePermissions();
   const { profile } = useAuth();
   const monthKey = useCurrentPeriodKey();
+  // Месяц ведут по Google-таблице: цифры столов считает база, у кого их нет — «нет данных».
   const periods = usePeriodSettings();
+  const finOnly = isFinPeriod(monthKey, periods);
   const uid = profile?.uid ?? "";
   const enabled = permissions.isResolved;
   // «NOVA Studio»: без оценок ОС, премий, ABS и отчётов; «технари» — менеджеры.
@@ -125,8 +127,8 @@ export default function DashboardPage() {
   const responsibleOptions = activeWorkspace?.responsibleOptions ?? NO_OPTIONS;
   const kinds = useMemo(() => effectiveTechLoadKinds(activeWorkspace), [activeWorkspace]);
   const showPayment = useMemo(
-    () => statusOptions.some((o) => techLoadKindForOption(o, kinds) === "payment"),
-    [statusOptions, kinds]
+    () => finOnly || statusOptions.some((o) => techLoadKindForOption(o, kinds) === "payment"),
+    [statusOptions, kinds, finOnly]
   );
 
   const { day: today, month: monthIndex, year } = ymdPartsInTimeZone(now);
@@ -143,14 +145,14 @@ export default function DashboardPage() {
         statusOptions,
         kinds,
         responsibleOptions,
-        currentTabOf: (desk) => currentMonthSubPageId(desk, monthKey),
+        currentTabOf: (desk) => currentLoadTabId(desk, monthKey),
         today,
         days: range.days,
       }),
-    [members, pages, loads, orderTotals, monthKey, statusOptions, kinds, responsibleOptions, today, range]
+    [members, pages, loads, orderTotals, monthKey, statusOptions, kinds, responsibleOptions, today, range, finOnly]
   );
 
-  const byDone = useMemo(() => rankByDone(overview.technicians), [overview]);
+  const byDone = useMemo(() => rankByDone(overview.technicians, finOnly), [overview, finOnly]);
   // Премии технарям за места по «Готово» (Owner задаёт в «Настройки → Касса»).
   // В студии премий нет вовсе: вкладки «Касса» там нет, а пустой список
   // `techBonusesOf` превратил бы в премии Nova по умолчанию.
@@ -196,7 +198,9 @@ export default function DashboardPage() {
   const myOsValue = permissions.hasRole("os") ? myMember?.osNickValue ?? null : null;
   const myOsNick = myOsValue ? osNickLabel(myMember, responsibleOptions) : null;
   const myOsOrders = myOsValue ? overview.os.find((o) => o.osValue === myOsValue)?.count ?? 0 : 0;
-  const myDonePlace = placeOf(byDone, uid);
+  const myNumbers = overview.technicians.find((t) => t.member.uid === uid) ?? null;
+  // Цифр нет — места тоже нет: среди одних нулей оно было бы случайным.
+  const myDonePlace = finOnly && !myNumbers?.counted ? null : placeOf(byDone, uid);
   const myBonus = myDonePlace ? bonusForPlace(bonuses, myDonePlace - 1, byDone[myDonePlace - 1]?.doneTotal ?? 0) : 0;
   const myRatingPlace = studio ? null : placeOf(byRating, uid);
   const monthName = periodLabel(monthKey, periods);
@@ -223,6 +227,11 @@ export default function DashboardPage() {
   }
 
   const { totals } = overview;
+  /** Не знаем, свободен ли: цифр нет и выданного заказа за ним тоже. */
+  const noDataTechs = finOnly ? overview.technicians.filter((t) => t.desks.length > 0 && !t.counted && !t.busy).length : 0;
+  /** Цифр нет ни у кого: вместо нулей — прочерки и «нет данных». */
+  const noNumbers = finOnly && totals.techs > 0 && overview.technicians.every((t) => !t.counted);
+  const shownOr = (value: string) => (noNumbers ? "—" : value);
   const doneShare = totals.grandTotal > 0 ? totals.doneTotal / totals.grandTotal : null;
   const hour = hourInTimeZone(now);
   const who = myDisplayName(profile, members);
@@ -245,9 +254,11 @@ export default function DashboardPage() {
             <p
               className="text-[11px] text-muted-foreground"
               title={
-                studio
-                  ? "Цифры обновляются, когда менеджеры работают в своих столах"
-                  : "Цифры обновляются, когда технари работают в своих столах"
+                finOnly
+                  ? "Цифры берутся из Google-таблицы и обновляются после правок в ней"
+                  : studio
+                    ? "Цифры обновляются, когда менеджеры работают в своих столах"
+                    : "Цифры обновляются, когда технари работают в своих столах"
               }
             >
               обновлено {timeAgo(totals.updatedAt)}
@@ -267,7 +278,13 @@ export default function DashboardPage() {
         </p>
       )}
 
-      <PersonalDeskSection />
+      <PersonalDeskSection
+        fin={
+          finOnly
+            ? { counted: Boolean(myNumbers?.counted), grandTotal: myNumbers?.grandTotal ?? 0, doneTotal: myNumbers?.doneTotal ?? 0 }
+            : null
+        }
+      />
 
       {(myDonePlace || myRatingPlace || myOsValue) && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl border border-primary/30 bg-primary/[0.06] px-4 py-2.5 text-sm">
@@ -294,7 +311,7 @@ export default function DashboardPage() {
             <span>
               <span className="text-muted-foreground">ОС «{myOsNick}»: </span>
               <span className="font-semibold">
-                {formatNumber(myOsOrders)} {ordersWord(myOsOrders)}
+                {noNumbers ? "нет данных" : `${formatNumber(myOsOrders)} ${ordersWord(myOsOrders)}`}
               </span>
               <span className="text-muted-foreground"> в этом месяце</span>
             </span>
@@ -318,30 +335,36 @@ export default function DashboardPage() {
         )
       ) : (
         <>
+          {noNumbers && !loadsFailed && (
+            <p className="rounded-xl border border-border bg-card/60 px-3 py-2 text-sm text-muted-foreground">
+              Нет данных за этот месяц. Цифры берутся из Google-таблицы: появятся, когда в ней будут листы месяца и в строках — технари.
+            </p>
+          )}
           <div className={studio ? "grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5" : "grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"}>
             <StatTile
               accent
               label="Готово"
-              value={formatMoneyCompact(totals.doneTotal)}
-              title={formatCurrency(totals.doneTotal)}
+              value={shownOr(formatMoneyCompact(totals.doneTotal))}
+              title={noNumbers ? undefined : formatCurrency(totals.doneTotal)}
               meter={doneShare}
-              sub={doneShare !== null ? `${Math.round(doneShare * 100)}% от общей суммы` : "сумм пока нет"}
+              sub={noNumbers ? "нет данных" : doneShare !== null ? `${Math.round(doneShare * 100)}% от общей суммы` : "сумм пока нет"}
             />
             <StatTile
               label="Общая сумма"
-              value={formatMoneyCompact(totals.grandTotal)}
-              title={formatCurrency(totals.grandTotal)}
-              sub={totals.avgCheck ? `средний чек ${formatMoneyCompact(totals.avgCheck)}` : "—"}
+              value={shownOr(formatMoneyCompact(totals.grandTotal))}
+              title={noNumbers ? undefined : formatCurrency(totals.grandTotal)}
+              sub={noNumbers ? "нет данных" : totals.avgCheck ? `средний чек ${formatMoneyCompact(totals.avgCheck)}` : "—"}
             />
             <StatTile
               label="Заказов"
-              value={formatNumber(totals.orders)}
-              sub={`сегодня +${totals.today.orders} · 7 дней +${totals.week.orders}`}
+              value={shownOr(formatNumber(totals.orders))}
+              sub={noNumbers ? "нет данных" : `сегодня +${totals.today.orders} · 7 дней +${totals.week.orders}`}
             />
             <StatTile
               label="В работе"
-              value={formatNumber(totals.summary.busy)}
+              value={shownOr(formatNumber(totals.summary.busy))}
               sub={[
+                noNumbers ? "нет данных" : finOnly ? "с прошлыми месяцами" : null,
                 totals.summary.rework ? `переделка ${totals.summary.rework}` : null,
                 showPayment && totals.summary.payment ? `ждём оплату ${totals.summary.payment}` : null,
                 totals.summary.freeze ? `заморозка ${totals.summary.freeze}` : null,
@@ -351,8 +374,14 @@ export default function DashboardPage() {
             />
             <StatTile
               label="Свободны"
-              value={`${totals.freeTechs} из ${totals.techs}`}
-              sub={totals.busyTechs ? `заняты ${totals.busyTechs}` : "все свободны"}
+              value={shownOr(`${totals.freeTechs - noDataTechs} из ${totals.techs}`)}
+              sub={
+                noDataTechs
+                  ? [totals.busyTechs ? `заняты ${totals.busyTechs}` : null, `нет данных ${noDataTechs}`].filter(Boolean).join(" · ")
+                  : totals.busyTechs
+                    ? `заняты ${totals.busyTechs}`
+                    : "все свободны"
+              }
             />
             {!studio && (
               <StatTile
@@ -382,15 +411,24 @@ export default function DashboardPage() {
 
           {/* В студии рядом с рейтингом — график по месяцам: панели «ОС» там нет. */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <DoneLeaderboard ranked={byDone} myUid={uid} bonuses={bonuses} studio={studio} />
+            <DoneLeaderboard ranked={byDone} myUid={uid} bonuses={bonuses} studio={studio} noDataLabel={finOnly ? "нет данных" : null} />
             {studio ? (
               <MonthlyChart months={months} labelOf={(key) => periodShortLabel(key, periods)} />
             ) : (
-              <RatingLeaderboard ranked={byRating} unrated={unrated} myUid={uid} />
+              <RatingLeaderboard
+                ranked={byRating}
+                unrated={finOnly ? [] : unrated}
+                myUid={uid}
+                emptyText={
+                  finOnly
+                    ? "Оценки заказов ставились на столах Nova. Заказы этого месяца ведутся в Google-таблице — там оценок нет."
+                    : undefined
+                }
+              />
             )}
           </div>
 
-          <DailyChart days={overview.days} today={today} monthName={monthGenitive} />
+          <DailyChart days={overview.days} today={today} monthName={monthGenitive} fin={finOnly} />
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
             <div className="min-w-0 lg:col-span-3">
@@ -400,6 +438,7 @@ export default function DashboardPage() {
                 myUid={uid}
                 linkDesks={permissions.hasFullDeskAccess}
                 studio={studio}
+                noDataLabel={finOnly ? "нет данных" : null}
               />
             </div>
             <div className="min-w-0 lg:col-span-2">
@@ -414,7 +453,11 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {studio ? (
+          {finOnly ? (
+            <p className="text-center text-[11px] text-muted-foreground">
+              Цифры этого месяца — из Google-таблицы: заказы, где вписан технарь. «Готово» и суммы — по её статусам и ценам.
+            </p>
+          ) : studio ? (
             <p className="text-center text-[11px] text-muted-foreground">
               Цифры считает каждый стол, пока менеджер в нём работает; у Owner дашборд ещё и пересчитывает все столы.
               Пустые строки не считаются.

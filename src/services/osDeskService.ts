@@ -4,7 +4,7 @@ import { isOwnerOnlyPage } from "@/utils/permissions";
 import { generateId } from "@/utils/id";
 import { createPageDoc, ensureNewDeskAcl, fetchPageDoc, stripUndefined, updatePageColumns, updatePageMainTab } from "@/services/pageService";
 import { ensureMonthTab } from "@/services/monthTabService";
-import { currentPeriodKeyOf, periodSettingsOf } from "@/services/periodService";
+import { currentPeriodKeyOf, isFinPeriodOf, periodSettingsOf } from "@/services/periodService";
 import { periodLabel } from "@/utils/periods";
 import { OS_DATES_COLUMN_KEY, OS_TRANCHE_COLUMN_KEY, type OsDeskKeys } from "@/utils/osDeskKeys";
 import { findInProgressStatusOption, isApprovalStatusValue } from "@/utils/columnOptions";
@@ -423,10 +423,13 @@ export async function ensureOsDesk({ workspaceId, uid, name }: EnsureOsDeskInput
  *   умолчанию, а прошлый месяц остаётся под своим именем — туда можно
  *   вернуться, и его заказы не смешиваются с новыми.
  *
- * Зовётся из сессии хозяина стола (и Owner), один раз за заход.
+ * Зовётся из сессии хозяина стола (и Owner), один раз за заход. Месяц ведут
+ * по таблице ОС — ни вкладки, ни имени «Основной»: она осталась бы пустым
+ * «Январём» среди прошлых месяцев.
  */
 export async function ensureOsDeskMonth(page: WorkspacePage, uid: string): Promise<void> {
   const monthKey = currentPeriodKeyOf(page.workspaceId);
+  if (isFinPeriodOf(page.workspaceId, monthKey)) return;
   if (!page.mainTabMonthKey) {
     await updatePageMainTab(page.workspaceId, page.id, { name: periodLabel(monthKey, periodSettingsOf(page.workspaceId)), monthKey });
     return;

@@ -128,6 +128,8 @@ export interface OsTechCellInput {
   assignedIdentity?: TechIdentity | null;
   /** Когда выдан (для подсказки «у технаря с 24.09»). */
   issuedAt?: number | null;
+  /** Столы ведут по Google-таблице: строк в стол технаря больше не возим. */
+  finOnly?: boolean;
   now: number;
 }
 
@@ -190,6 +192,17 @@ export function osTechCellState(input: OsTechCellInput): OsTechCellState | null 
         bodyAction: "picker-change",
       };
     }
+    if (!dispatched && onApproval && input.finOnly) {
+      return {
+        ...base,
+        kind: "give",
+        left: badge,
+        chip: { label: "Выдать…", tone: "action", icon: "send" },
+        title: "Заказ прошлого месяца: выставьте его на «Заказы» или впишите технаря в Google-таблицу",
+        chipAction: "choice",
+        bodyAction: "choice",
+      };
+    }
     if (!dispatched && onApproval) {
       return {
         ...base,
@@ -199,6 +212,17 @@ export function osTechCellState(input: OsTechCellInput): OsTechCellState | null 
         title: `Отдать ${who ?? "технарю"}: статус станет «В работе», заказ уедет в его стол`,
         chipAction: "give",
         bodyAction: "picker-give",
+      };
+    }
+    if (!dispatched && input.finOnly && row.orderId) {
+      return {
+        ...base,
+        kind: "with-tech",
+        left: badge,
+        chip: { label: "", tone: "success", icon: "check", passive: true },
+        title: `Выдан с «Заказов»: ${who ?? "технарь"}. Заказ у него в «Финстоле»`,
+        chipAction: "none",
+        bodyAction: "none",
       };
     }
     if (!dispatched) {

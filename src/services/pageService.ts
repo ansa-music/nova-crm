@@ -471,12 +471,17 @@ export async function ensureNewDeskAcl(workspaceId: string, page: WorkspacePage)
 export async function seedCurrentMonthDesk(page: WorkspacePage): Promise<WorkspacePage> {
   const { createSubPage } = await import("@/services/subPageService");
   const { markMonthTab, monthTabId } = await import("@/services/monthTabService");
-  const { currentPeriodKeyOf, periodSettingsOf } = await import("@/services/periodService");
+  const { currentPeriodKeyOf, isFinPeriodOf, periodSettingsOf } = await import("@/services/periodService");
   const { periodLabel } = await import("@/utils/periods");
   try {
     // Same id/monthKey the month autopilot uses, so it recognizes this tab
     // as the month's instead of adding a second one.
     const monthKey = currentPeriodKeyOf(page.workspaceId);
+    // Месяц ведут по таблице ОС — вкладку не заводим, видимой остаётся «Основная».
+    if (isFinPeriodOf(page.workspaceId, monthKey)) {
+      await writePageDoc(page.workspaceId, page.id, { hideMainTab: false, updatedAt: Date.now() });
+      return { ...page, hideMainTab: false };
+    }
     const sub = await createSubPage({
       workspaceId: page.workspaceId,
       pageId: page.id,

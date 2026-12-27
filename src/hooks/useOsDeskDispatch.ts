@@ -40,6 +40,7 @@ import {
 } from "@/utils/columnOptions";
 import { logOsDispatch } from "@/services/osDispatchLogService";
 import { isExchangeHandoffRow } from "@/services/rows/osExchange";
+import { finOnlyOf } from "@/services/periodService";
 import { firestoreErrorText } from "@/utils/dbError";
 import { deskRowHref } from "@/utils/deskLinks";
 import { parseLooseNumber } from "@/utils/numberInput";
@@ -669,7 +670,7 @@ export function useOsDeskDispatch(input: OsDeskDispatchInput) {
         // «В работе», больше не про него: иначе она прятала бы «Отдать» в
         // ячейке, пока стол не откроют заново. Оборванная связь уже решена выше.
         setProblem(row.id, null);
-        if (techNick && client && !firstLook && !told.current.has(`${row.id}:approval`)) {
+        if (techNick && client && !firstLook && !finOnlyOf(cur.workspaceId) && !told.current.has(`${row.id}:approval`)) {
           told.current.add(`${row.id}:approval`);
           toast.info(`${client}: технарь намечен`, {
             description: "Заказ ещё на утверждении. Чтобы он уехал к технарю, нажмите «Отдать» в столбце «Технарь».",
@@ -757,6 +758,11 @@ export function useOsDeskDispatch(input: OsDeskDispatchInput) {
         continue;
       }
       if (!client && !at) continue;
+      // Отдан с «Заказов», когда столы уже ведут по таблице: копии у технаря нет и не будет.
+      if (!at && row.orderId && finOnlyOf(cur.workspaceId)) {
+        setProblem(row.id, null);
+        continue;
+      }
 
       const techUid = techUidByNick(allMembers, techNick);
       // Стол, где заказ уже лежит, — первым: у человека бывает несколько
@@ -770,7 +776,8 @@ export function useOsDeskDispatch(input: OsDeskDispatchInput) {
         setProblem(row.id, reason);
         if (!told.current.has(`${row.id}:${reason}`)) {
           told.current.add(`${row.id}:${reason}`);
-          toast.error(`${client || "Заказ"}: ${reason}`);
+          // Прошлый месяц при столах по таблице: причина — меткой на строке, без тоста.
+          if (at || !finOnlyOf(cur.workspaceId)) toast.error(`${client || "Заказ"}: ${reason}`);
         }
         // Заказ уже у технаря, а ОС сменил статус — статус доезжает и без
         // карты столбцов: ключ статуса записан на самой копии. Иначе

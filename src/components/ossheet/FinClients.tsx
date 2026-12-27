@@ -1,12 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { FinClientHead, FinClientRow } from "@/components/ossheet/FinClientRow";
+import { FinClientHead, FinClientRow, type FinIssue } from "@/components/ossheet/FinClientRow";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/utils/cn";
-import type { DeskOriginalKind } from "@/utils/deskOriginal";
+import { monthWord, type DeskOriginalKind } from "@/utils/deskOriginal";
 import { FIN_STAGE_LABELS, FIN_STAGE_ORDER, filterFinClients, searchFinClients, type FinDesk, type FinFilter } from "@/utils/finDesk";
 import { formatCount, formatNumber } from "@/utils/format";
 
@@ -27,7 +27,7 @@ const EMPTY_TITLES: Partial<Record<FinFilter, string>> = { open: "Всё зак�
 
 /** «Декабрь · 40 клиентов · 27 не закончено» — всегда по всем клиентам стола. */
 function countText({ month, counts }: FinDesk): string {
-  const name = month ? new Date(2000, month - 1, 1).toLocaleDateString("ru-RU", { month: "long" }) : "";
+  const name = month ? monthWord(month) : "";
   return [
     name.charAt(0).toUpperCase() + name.slice(1),
     formatCount(counts.all, ["клиент", "клиента", "клиентов"]),
@@ -38,7 +38,7 @@ function countText({ month, counts }: FinDesk): string {
 }
 
 /** «Нет заказа?» — почему клиента может не быть в списке и что с этим делать. */
-function MissingHelp({ kind }: { kind: DeskOriginalKind }) {
+function MissingHelp({ kind, only, pastSince }: { kind: DeskOriginalKind; only: boolean; pastSince: string | null }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const listRef = useRef<HTMLOListElement>(null);
@@ -67,7 +67,8 @@ function MissingHelp({ kind }: { kind: DeskOriginalKind }) {
         <ol ref={listRef} id={id} className="list-decimal space-y-1 pb-1 pl-7 pr-2 pt-1 text-[13px] leading-5 text-muted-foreground">
           <li>Ник не вписан в строку таблицы — {kind === "os" ? "впишите его в «Таблице ОС»" : "попросите ОС"}.</li>
           <li>Только что вписали — появится сам, до минуты.</li>
-          <li>Заказ старый и закрыт или выдан только в Nova — он в «Своей».</li>
+          {!only && <li>Заказ старый и закрыт или выдан только в Nova — он в «Своей».</li>}
+          {only && pastSince && <li>Заказ был до {pastSince} и закрыт — он в «⋯» → «Прошлые месяцы».</li>}
         </ol>
       )}
     </div>
@@ -88,6 +89,9 @@ export function FinClients({
   onQuery,
   opened,
   onToggle,
+  only,
+  pastSince,
+  issue,
 }: {
   /** Клиенты есть: пустой стол рисует оболочка. */
   desk: FinDesk;
@@ -99,6 +103,12 @@ export function FinClients({
   onQuery: (query: string) => void;
   opened: ReadonlySet<string>;
   onToggle: (key: string) => void;
+  /** Стол ведут только по таблице — «Своей» рядом нет. */
+  only: boolean;
+  /** «января» — с какого месяца; null — «Прошлых месяцев» у стола нет. */
+  pastSince: string | null;
+  /** Выставить сделку на «Заказы»; null — не с этого стола. */
+  issue: FinIssue | null;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
@@ -218,6 +228,7 @@ export function FinClients({
                 query={searching ? wanted : ""}
                 open={opened.has(client.key)}
                 onToggle={onToggle}
+                issue={issue}
               />
             ))}
           </div>
@@ -234,7 +245,7 @@ export function FinClients({
             }
           />
         )}
-        <MissingHelp kind={kind} />
+        <MissingHelp kind={kind} only={only} pastSince={pastSince} />
       </div>
     </>
   );

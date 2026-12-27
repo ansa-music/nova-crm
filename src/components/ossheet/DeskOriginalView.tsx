@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { createPortal } from "react-dom";
+import { useNavigate } from "react-router";
 import { CircleHelp, Copy, ExternalLink, FileSpreadsheet, Link2, Lock, UserRoundSearch, Users, X } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { pageChipClass } from "@/components/common/PageHeader";
 import { DeskOriginalTotals } from "@/components/ossheet/DeskOriginalTotals";
 import { FinClients } from "@/components/ossheet/FinClients";
 import { FinDeskSwitch } from "@/components/ossheet/FinDeskSwitch";
+import { FinIssuedPanel } from "@/components/ossheet/FinIssuedPanel";
 import { MonthSheetsNotice } from "@/components/ossheet/MonthSheetsNotice";
 import { OsSheetGrid } from "@/components/ossheet/OsSheetGrid";
 import { OsSheetSetupDialog } from "@/components/ossheet/OsSheetSetupDialog";
@@ -17,13 +19,30 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { refreshDeskOriginal, setDeskOriginalOn, sheetNameErrorText } from "@/services/deskOriginalService";
+import { currentMonthKey } from "@/services/monthTabService";
+import { subscribeLiveOrdersFeed } from "@/services/orderStore";
 import type { OsSheetSnapshot } from "@/services/osSheetService";
 import { copyText } from "@/services/promptService";
-import type { WorkspaceMember, WorkspacePage } from "@/types";
+import type { WorkOrderSheetSource, WorkspaceMember, WorkspacePage } from "@/types";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo } from "@/utils/date";
-import { deskOriginalCash, fitForPhone, isUpsellSheet, personColumnTitle, pickOriginalTab, sheetRowsWord, type DeskOriginalKind, type DeskOriginalState } from "@/utils/deskOriginal";
+import {
+  deskOriginalCash,
+  fitForPhone,
+  isUpsellSheet,
+  monthWord,
+  monthWordOf,
+  newestMonthSheets,
+  personColumnTitle,
+  pickOriginalTab,
+  sheetMonth,
+  sheetRank,
+  sheetRowsWord,
+  type DeskOriginalKind,
+  type DeskOriginalState,
+} from "@/utils/deskOriginal";
 import { buildFinDesk, type FinDeskView, type FinFilter } from "@/utils/finDesk";
+import { findFinItem, finIssueItems, isIssuable, type FinIssueItem } from "@/utils/finIssue";
 import { OS_SHEET_IDLE, osSheetAliveAt, osSheetLink, osSheetWaitText } from "@/utils/osSheet";
 import { personLabel } from "@/utils/peopleDesks";
 
@@ -44,23 +63,59 @@ const HINTS: Record<DeskOriginalKind, string> = {
   os: `${HINT_START}исправить можно в «Таблице ОС». Статусы в «Своей» отдельные.`,
 };
 
-const hintKey = (uid: string) => `nova:fin-desk-hint:${uid}`;
+/** Стол ведут только по таблице: «Своей» рядом нет. */
+const ONLY_HINTS: Record<DeskOriginalKind, string> = {
+  tech: `${HINT_START}ведёт её ОС. Что-то не так — скажите ему.`,
+  os: `${HINT_START}исправить можно в «Таблице ОС».`,
+};
 
-function hintSeen(uid: string): boolean {
+// У стола, который ведут только по таблице, подсказка другая — показываем и тем, кто прежнюю закрыл.
+const hintKey = (uid: string, only: boolean) => `nova:fin-desk-hint:${only ? "only:" : ""}${uid}`;
+
+function hintSeen(uid: string, only: boolean): boolean {
   try {
-    return localStorage.getItem(hintKey(uid)) !== null;
+    return localStorage.getItem(hintKey(uid, only)) !== null;
   } catch {
     return false;
   }
 }
 
-function rememberHint(uid: string) {
+function rememberHint(uid: string, only: boolean) {
   try {
-    localStorage.setItem(hintKey(uid), "1");
+    localStorage.setItem(hintKey(uid, only), "1");
   } catch {
     /* хранилище закрыто — подсказка просто покажется ещё раз */
   }
 }
+
+/** Заказов не показать, и сами они не придут. Где есть «Своя», «Финстол» такому человеку просто не открывается. */
+type Closed = "hidden" | "missing" | "denied" | "off" | "unconnected";
+
+function closedWhy(state: DeskOriginalState, sumsClosed: boolean, isOwner: boolean): Closed | null {
+  if (sumsClosed) return "hidden";
+  if (state.status === "missing") return "missing";
+  if (state.status !== "ready") return null;
+  if (!state.allowed) return "denied";
+  // Выключенный «Финстол» база отдаёт без признака «подключена».
+  if (!state.connected) return isOwner ? null : state.off ? "off" : "unconnected";
+  return state.amountsHidden ? "hidden" : null;
+}
+
+/** Сделки, чей заказ сейчас на «Заказах»: этот поток и так слушает всё приложение. */
+function useLiveSources(ws: string, on: boolean): WorkOrderSheetSource[] {
+  const [live, setLive] = useState<WorkOrderSheetSource[]>([]);
+  useEffect(() => {
+    if (!on) return;
+    return subscribeLiveOrdersFeed(ws, (orders) => {
+      const next = orders.flatMap((o) => (o.sheetSource ? [o.sheetSource] : []));
+      // Поток звенит на каждый отклик — список клиентов из-за этого не перерисовываем.
+      setLive((prev) => (prev.length === next.length && prev.every((s, i) => s.key === next[i].key) ? prev : next));
+    });
+  }, [ws, on]);
+  return live;
+}
+
+const NO_ITEMS: FinIssueItem[] = [];
 
 function useNow(stepMs = 30_000): number {
   const [now, setNow] = useState(() => Date.now());
@@ -77,11 +132,17 @@ function useNow(stepMs = 30_000): number {
  * строка на клиента, «Листы» — как в самой таблице. Чужие строки отсекает база
  * (20261070_desk_original.sql). ТОЛЬКО ПРОСМОТР у всех, и у Owner тоже:
  * «оригинал никто не может менять».
+ *
+ * `only` — месяц ведут только по таблице: другого вида у стола нет. Пустой
+ * экран тут значил бы «работы нет», поэтому на каждое «показать нечего» —
+ * причина и что делать.
  */
 export function DeskOriginalView({
   page,
   uid,
-  state,
+  state: received,
+  only,
+  pastSince,
   tab: chosen,
   onTab,
   view,
@@ -98,6 +159,9 @@ export function DeskOriginalView({
   page: WorkspacePage;
   uid: string;
   state: DeskOriginalState;
+  only: boolean;
+  /** «января» — с какого месяца столы ведут по таблице; null — «Прошлых месяцев» у стола нет. */
+  pastSince: string | null;
   tab: string | null;
   onTab: (name: string) => void;
   view: FinDeskView;
@@ -116,10 +180,14 @@ export function DeskOriginalView({
   barSlot?: HTMLElement | null;
 }) {
   const ws = page.workspaceId;
+  const navigate = useNavigate();
   const now = useNow();
   const phone = useIsMobile();
   const [setupOpen, setSetupOpen] = useState(false);
   const [namesOpen, setNamesOpen] = useState(false);
+  const closed = only ? closedWhy(received, amountsHidden && !isLead, isOwner) : null;
+  // Закрылось при открытом столе — прежних листов на экране не оставляем.
+  const state = closed && received.tabs ? { ...received, tabs: null, names: [] } : received;
   const lead = isLead && state.lead;
   const all = state.tabs ?? [];
   // Лист без столбца с именами человеку ничего не скажет; руководству — видно, что он передаётся зря.
@@ -143,11 +211,29 @@ export function DeskOriginalView({
       return next;
     });
   }, []);
-  const [hint, setHint] = useState(() => !hintSeen(uid));
+  const [hint, setHint] = useState(() => !hintSeen(uid, only));
   const closeHint = () => {
-    rememberHint(uid);
+    rememberHint(uid, only);
     setHint(false);
   };
+  const items = useMemo(() => (only ? finIssueItems(desk) : NO_ITEMS), [only, desk]);
+  // Таблица не прочиталась (и пока пробуем снова) или ещё не подключена: сделок не видно, а выданный заказ показать надо.
+  const unseen = Boolean(closed) || (!state.tabs && (state.status === "ready" ? !state.connected : state.checkedAt > 0));
+  // Выставить на «Заказы» — свою сделку ОС, а руководство — и чужую.
+  const canIssue = only && Boolean(page.osDesk) && (isOwnDesk || isLead);
+  const live = useLiveSources(ws, canIssue);
+  const issue = useMemo(
+    () =>
+      canIssue
+        ? {
+            free: new Set(items.filter(isIssuable).map((i) => i.source.key)),
+            live: new Set(live.map((source) => findFinItem(items, source)?.source.key ?? source.key)),
+            // Ключ — в состоянии перехода: в адресе остались бы имя и номер клиента.
+            onIssue: (key: string) => navigate("/orders", { state: { finIssue: key } }),
+          }
+        : null,
+    [canIssue, items, live, navigate]
+  );
   const person = members.find((m) => m.uid === state.person) ?? null;
   const personName = person ? personLabel(person) : null;
   const columnName = state.kind === "os" ? "ОС" : "технаря";
@@ -169,11 +255,13 @@ export function DeskOriginalView({
       await setDeskOriginalOn(uid, ws, page.id, next);
       toast.success(
         !next
-          ? "«Финстол» выключен — переключатель видите только вы"
+          ? only
+            ? "«Финстол» выключен — заказы на столах видите только вы"
+            : "«Финстол» выключен — переключатель видите только вы"
           : amountsHidden
             ? "«Финстол» включён — пока суммы скрыты, его видит только руководство"
             : state.pushedAt === null
-              ? "«Финстол» включён — переключатель появится, когда таблица передаст листы"
+              ? `«Финстол» включён — ${only ? "заказы появятся" : "переключатель появится"}, когда таблица передаст листы`
               : "«Финстол» включён на всех столах"
       );
     } catch (error) {
@@ -184,7 +272,23 @@ export function DeskOriginalView({
   };
 
   let body: ReactNode;
-  if (state.status === "error" && !state.tabs) {
+  if (closed) {
+    body = (
+      <ClosedStub
+        why={closed}
+        foreignOs={Boolean(page.osDesk) && !isOwnDesk}
+        own={isOwnDesk}
+        ownerInDisguise={ownerInDisguise}
+        action={
+          closed === "denied" || closed === "missing" ? (
+            <Button variant="outline" className={TOUCH} onClick={refresh}>
+              Проверить ещё раз
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  } else if (state.status === "error" && !state.tabs) {
     body = (
       <Alert
         tone="error"
@@ -204,7 +308,11 @@ export function DeskOriginalView({
         bordered
         icon={<FileSpreadsheet />}
         title="Google-таблица ещё не подключена"
-        description="Подключите её один раз — и у каждого на столе появится «Финстол» с его заказами."
+        description={
+          only
+            ? "Подключите её один раз — и каждый увидит на столе свои заказы."
+            : "Подключите её один раз — и у каждого на столе появится «Финстол» с его заказами."
+        }
         action={
           <Button className={TOUCH} onClick={() => setSetupOpen(true)}>
             <Link2 className="h-4 w-4" />
@@ -233,6 +341,26 @@ export function DeskOriginalView({
             <Button variant="outline" className={TOUCH} onClick={() => setSetupOpen(true)}>
               <Link2 className="h-4 w-4" />
               Подключение
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  } else if (!known && only && !pastSince && state.person && state.kind === "tech") {
+    // Новый технарь: в таблице его ещё нет ни в одной строке — это не поломка.
+    body = (
+      <EmptyState
+        bordered
+        icon={<Users />}
+        title={isOwnDesk ? "Ваших заказов в таблице пока нет" : `${personName ?? "У этого человека"}: заказов в таблице пока нет`}
+        description={`Появятся сами, когда ОС впишет ${isOwnDesk ? "ваш ник" : "ник"} в столбец технаря. ${
+          lead ? "В таблице он записан иначе — выберите имя." : "Уже вписал, а здесь пусто — попросите руководство связать имена: «Финстол» → «Кто есть кто»."
+        }`}
+        action={
+          lead ? (
+            <Button variant="outline" className={TOUCH} onClick={() => setNamesOpen(true)}>
+              <UserRoundSearch className="h-4 w-4" />
+              Выбрать имя
             </Button>
           ) : undefined
         }
@@ -313,6 +441,18 @@ export function DeskOriginalView({
   // Листы пришли, и понятно, чьи они: есть что показывать в обоих видах.
   const named = known && tabs.length > 0;
   const noColumn = lead && clientsView && named ? all.filter((t) => !t.sheet) : [];
+  // 1-го числа листов нового месяца может ещё не быть. «Остатки до Января» заводят раньше — по ним не судим.
+  const month = Number(currentMonthKey(now).slice(5));
+  const [orderSheet] = newestMonthSheets(all.map((t) => t.name).filter((name) => sheetRank(name) === 0), month);
+  const noMonth =
+    only && named && orderSheet && sheetMonth(orderSheet) !== month ? (
+      <Alert
+        tone="info"
+        className="shrink-0"
+        title={`Листов ${monthWordOf(month)} в таблице пока нет — показан ${monthWord(sheetMonth(orderSheet))}`}
+        data-fin-no-month
+      />
+    ) : null;
 
   const bar = tabs.length > 0 && (
     <div className={cn("flex shrink-0 flex-wrap gap-x-3 gap-y-2", barSlot ? "w-full items-center" : "items-start lg:flex-nowrap")} data-fin-bar>
@@ -411,12 +551,16 @@ export function DeskOriginalView({
           </label>
           <p className="min-w-0 flex-1 text-xs text-muted-foreground max-sm:order-last max-sm:basis-full">
             {!on
-              ? "Выключен: переключателя ни у кого нет, вид открыт только вам."
+              ? only
+                ? "Выключен: на столах вместо заказов — «Финстол выключен», видите их только вы."
+                : "Выключен: переключателя ни у кого нет, вид открыт только вам."
               : amountsHidden
                 ? "Включён, но в компании скрыты суммы — сейчас «Финстол» видит только руководство."
                 : state.pushedAt === null
-                  ? "Включён: переключатель появится у всех, когда таблица передаст первые листы."
-                  : "Включён: каждый видит переключатель и своих клиентов."}
+                  ? `Включён: ${only ? "заказы появятся" : "переключатель появится"} у всех, когда таблица передаст первые листы.`
+                  : only
+                    ? "Включён: каждый видит на столе свои заказы."
+                    : "Включён: каждый видит переключатель и своих клиентов."}
           </p>
           {/* Всегда на виду: в плашке месяца кнопка пропадала вместе с плашкой (жалоба 23.12.2026). */}
           <Button
@@ -432,8 +576,12 @@ export function DeskOriginalView({
         </div>
       )}
       {barSlot && bar ? createPortal(bar, barSlot) : bar}
-      {isOwner && (
-        <MonthSheetsNotice key={ws} workspaceId={ws} shown={all.map((t) => t.name)} setupOpen={setupOpen} onSetup={() => setSetupOpen(true)} />
+      {isOwner ? (
+        <MonthSheetsNotice key={ws} workspaceId={ws} shown={all.map((t) => t.name)} setupOpen={setupOpen} onSetup={() => setSetupOpen(true)}>
+          {noMonth}
+        </MonthSheetsNotice>
+      ) : (
+        noMonth
       )}
       {clientsView && named && hint && (
         <Alert
@@ -447,7 +595,8 @@ export function DeskOriginalView({
           }
           data-fin-hint
         >
-          {HINTS[state.kind]}
+          {(only ? ONLY_HINTS : HINTS)[state.kind]}
+          {only && pastSince && ` Заказы до ${pastSince} — «⋯» → «Прошлые месяцы».`}
         </Alert>
       )}
       {noColumn.length > 0 && (
@@ -480,9 +629,18 @@ export function DeskOriginalView({
           ))}
         </div>
       )}
+      {/* Технарю выданный заказ показываем и тогда, когда таблица ему закрыта: другого места у заказа нет. */}
+      {only && closed !== "denied" && (
+        <FinIssuedPanel
+          page={page}
+          kind={page.osDesk ? "os" : "tech"}
+          items={state.tabs ? items : unseen && !page.osDesk ? NO_ITEMS : null}
+          sheetClosed={unseen}
+        />
+      )}
       {body === null ? (
         // Прямым ребёнком корня: в обёртке с прокруткой список не сжался бы, и итоги ушли бы за край.
-        <FinClients desk={desk} kind={state.kind} filter={filter} onFilter={setFilter} query={query} onQuery={setQuery} opened={opened} onToggle={toggleClient} />
+        <FinClients desk={desk} kind={state.kind} filter={filter} onFilter={setFilter} query={query} onQuery={setQuery} opened={opened} onToggle={toggleClient} only={only} pastSince={pastSince} issue={issue} />
       ) : (
         // Заказов мало — итоги стоят сразу под ними, а не у нижнего края экрана.
         <div
@@ -530,6 +688,53 @@ export function DeskOriginalView({
           onChanged={refresh}
         />
       )}
+    </div>
+  );
+}
+
+const CLOSED_TITLES: Record<Closed, string> = {
+  hidden: "Суммы скрыты",
+  missing: "Финстол ещё не настроен",
+  denied: "Заказы этого стола вам не открыты",
+  off: "Финстол выключен",
+  unconnected: "Google-таблица ещё не подключена",
+};
+
+function ClosedStub({
+  why,
+  foreignOs,
+  own,
+  ownerInDisguise,
+  action,
+}: {
+  why: Closed;
+  /** Чужой стол ОС — его видят не все. */
+  foreignOs: boolean;
+  /** Свой стол: права на него доходят до базы не сразу. */
+  own: boolean;
+  ownerInDisguise: boolean;
+  action?: ReactNode;
+}) {
+  const texts: Record<Closed, string> = {
+    hidden: "Пока в компании скрыты суммы, заказы из таблицы видит только руководство. Откроют суммы — появятся здесь сами.",
+    missing: "База ещё не обновлена — это делает Owner. Заказы появятся здесь сами.",
+    denied: foreignOs
+      ? "Стол ОС видят он сам, другие ОС и руководство."
+      : own
+        ? "Доступ к столу ещё не дошёл до базы. Через пару минут то же самое — напишите Owner или Тимлиду."
+        : "Нынешние заказы этого стола вам не открыты. Нужны — попросите Owner или Тимлида.",
+    off: "Owner выключил его на столах. Включит — заказы появятся здесь сами.",
+    unconnected: "Подключает её Owner — после этого заказы появятся здесь сами.",
+  };
+  return (
+    <div data-fin-closed={why}>
+      <EmptyState
+        bordered
+        icon={why === "hidden" || why === "denied" ? <Lock /> : <FileSpreadsheet />}
+        title={CLOSED_TITLES[why]}
+        description={ownerInDisguise ? `${texts[why]} Вы сейчас смотрите под другой ролью — вернитесь в роль Owner.` : texts[why]}
+        action={action}
+      />
     </div>
   );
 }

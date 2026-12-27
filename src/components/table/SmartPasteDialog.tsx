@@ -19,6 +19,8 @@ export interface SmartPasteRequest {
   guess: PasteMappingResult;
   /** Сколько строк доступно от активной и ниже — по ним считаем нехватку. */
   availableRows: number;
+  /** Новых строк здесь не заводят: лишнее отбросится. */
+  noNewRows?: boolean;
   /** Подпись источника для шапки диалога («Excel» / «стол «Айбек»»). */
   sourceLabel: string;
 }
@@ -152,7 +154,12 @@ export function SmartPasteDialog({ request, onCancel, onApply }: SmartPasteDialo
             })}
           </div>
 
-          {missing > 0 && (
+          {missing > 0 && request.noNewRows && (
+            <p className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
+              Поместится {request.availableRows} из {request.availableRows + missing} строк — новых здесь не заводим
+            </p>
+          )}
+          {missing > 0 && !request.noNewRows && (
             <label className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
               <span className="text-sm">
                 Ниже не хватает {missing} строк — создать

@@ -1,3 +1,4 @@
+import { useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronDown, Loader2, Search, Unlink, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,7 @@ function ClientSearch({ dialog, tools, onPicked }: { dialog: TgDialog; tools: Tg
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
+  const finOnly = useFinOnly();
 
   useEffect(() => {
     const q = query.trim();
@@ -83,7 +85,7 @@ function ClientSearch({ dialog, tools, onPicked }: { dialog: TgDialog; tools: Tg
         {error && <p className="p-2 text-[12px] text-destructive">{error}</p>}
         {!error && query.trim().length < 2 && <p className="p-2 text-[12px] text-muted-foreground">Введите хотя бы 2 знака: имя или номер телефона.</p>}
         {!error && results && results.length === 0 && (
-          <p className="p-2 text-[12px] text-muted-foreground">Не нашлось. Ищите так, как клиент записан на столе: имя или номер.</p>
+          <p className="p-2 text-[12px] text-muted-foreground">{finOnly ? "Среди заказов прошлых месяцев не нашлось. Клиента из «Финстола» к чату пока не привязать." : "Не нашлось. Ищите так, как клиент записан на столе: имя или номер."}</p>
         )}
         {results?.map((r) => {
           const d = tools.describe(r);
@@ -110,6 +112,7 @@ export function TgClientButton({ dialog, tools }: { dialog: TgDialog; tools: TgC
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const client = tools.clients[dialog.id] ?? null;
+  const finOnly = useFinOnly();
   const name = client ? client.label.split(" · ")[0] || "Клиент" : null;
 
   async function pick(target: TgClientTarget | null) {
@@ -146,7 +149,7 @@ export function TgClientButton({ dialog, tools }: { dialog: TgDialog; tools: TgC
           </div>
         </div>
       )}
-      <p className="px-1 pb-1.5 text-[12px] text-muted-foreground">{client ? "Сменить клиента" : "Найти клиента на столах"}</p>
+      <p className="px-1 pb-1.5 text-[12px] text-muted-foreground">{client ? "Сменить клиента" : finOnly ? "Найти клиента прошлых месяцев" : "Найти клиента на столах"}</p>
       <div className={cn(busy && "pointer-events-none opacity-60")}>
         <ClientSearch dialog={dialog} tools={tools} onPicked={(t) => void pick(t)} />
       </div>
@@ -157,7 +160,7 @@ export function TgClientButton({ dialog, tools }: { dialog: TgDialog; tools: TgC
     return (
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button variant="outline" size="sm" className="shrink-0 gap-1.5" data-compact title="Привязать чат к клиенту на столе">
+          <Button variant="outline" size="sm" className="shrink-0 gap-1.5" data-compact title={finOnly ? "Привязать чат к клиенту прошлых месяцев" : "Привязать чат к клиенту на столе"}>
             <UserRound className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Клиент</span>
           </Button>

@@ -286,13 +286,20 @@ export function autoMonthSheets(sheets: string[], month: number): string[] {
     const found = monthSheets(sheets, (month - 1 - back + 12) % 12);
     if (found.every((list) => list.length === 0)) continue;
     const before = monthSheets(sheets, (month - 2 - back + 24) % 12);
-    return found.flatMap((own, kind) => (own.length > 0 ? own : before[kind])).slice(0, OS_SHEET_MAX_TABS);
+    const list = found.flatMap((own, kind) => (own.length > 0 ? own : before[kind]));
+    // Остатков нового месяца ещё нет — незаконченные заказы стоят только на прошлом «оформлении».
+    return (found[0].length > 0 && found[2].length === 0 ? [...list, ...before[0]] : list).slice(0, OS_SHEET_MAX_TABS);
   }
   return [];
 }
 
 /** Месяц, названный в листе: 1…12; 0 — месяца в названии нет. */
 export const sheetMonth = (name: string): number => monthOf(name) + 1;
+
+/** «январь», «января» — для фраз о листах и месяцах; `month` — 1…12. */
+export const monthWord = (month: number): string => new Date(2000, month - 1, 1).toLocaleDateString("ru-RU", { month: "long" });
+export const monthWordOf = (month: number): string =>
+  new Date(2000, month - 1, 1).toLocaleDateString("ru-RU", { day: "numeric", month: "long" }).replace(/^\d+\s+/, "");
 
 /** Имя листа для сравнения — как в скрипте (`novaSheetKey_`): регистр и лишние пробелы не важны. */
 const sheetKey = (name: string) => name.replace(/[\s\u00a0\u202f]+/g, " ").trim().toLowerCase();

@@ -14,7 +14,7 @@ import { carryDefaultIds } from "@/utils/carryOver";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { firestoreErrorText } from "@/utils/dbError";
 import { formatCount } from "@/utils/format";
-import { periodOfTabId, periodShortLabel, previousPeriodKey } from "@/utils/periods";
+import { isFinPeriod, periodOfTabId, periodShortLabel, previousPeriodKey } from "@/utils/periods";
 import { effectiveTechLoadKinds } from "@/utils/techLoad";
 import type { SubPage, Workspace, WorkspaceMember, WorkspacePage } from "@/types";
 
@@ -171,6 +171,16 @@ export function CarryOverSection({
       setBusy(null);
       void count();
     }
+  }
+
+  if (isFinPeriod(currentKey, periods)) {
+    return (
+      <Section eyebrow="Для всех" title="Перенос незавершённых">
+        <p className="text-xs leading-5 text-muted-foreground">
+          Столы ведутся по таблице ОС — переносить некуда и не нужно: незавершённые заказы прошлых месяцев остаются в своих вкладках.
+        </p>
+      </Section>
+    );
   }
 
   const locked = disabled || busy !== null;

@@ -39,6 +39,7 @@ import { startInstall } from "@/components/common/InstallApp";
 import { DESKS_ITEM_KEY, DESK_SHORTCUTS_LIMIT, EXTRA_ROUTE_META, MORE_ITEM_KEY, MORE_SECTION_KEY, pathMatches, pathOnly, type NavChild, type NavItem, type NavSection, type PageMeta } from "@/config/nav";
 import { roleLabel, memberHasRole, rolesLabel, type Role, type WorkspaceMember, type WorkspacePage } from "@/types";
 import { useAuth } from "@/hooks/useAuth";
+import { useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { usePermissions } from "@/hooks/usePermissions";
 import { usePeopleDesks } from "@/hooks/usePeopleDesks";
@@ -50,6 +51,7 @@ import { isWorkspaceAdmin } from "@/utils/adminAccess";
 import { displayNameOf, myDisplayName } from "@/utils/displayName";
 import { PAGE_ICON_MAP } from "@/utils/pageIcons";
 import { confirmDialog } from "@/utils/appDialog";
+import { confirmHideAmounts } from "@/utils/confirmHideAmounts";
 import { toast } from "@/components/ui/sonner";
 import { firestoreErrorText } from "@/utils/dbError";
 import { osDispatchLogState, subscribeOsDispatchLogState } from "@/services/osDispatchLogService";
@@ -173,6 +175,8 @@ export interface NavInputs {
   platformAdmin?: boolean;
   /** «Конструктор сайта» компании: слова, скрытые пункты, модули, «Главная». */
   site: SiteConfig;
+  /** Столы ведутся по таблице ОС: новых заказов в «Общей таблице» нет. */
+  finOnly: boolean;
 }
 
 /**
@@ -278,7 +282,9 @@ function navGates(inp: NavInputs) {
       : myDesk
         ? `/page/${myDesk.id}`
         : permissions.isResolved && permissions.role === "leadplus" && on("/leads")
-          ? "/leads"
+          ? inp.finOnly && showOsSheetNav && on("/os-sheet")
+            ? "/os-sheet"
+            : "/leads"
           : showDeskNav
           ? "/desks"
           : on("/dashboard")
@@ -719,6 +725,7 @@ export function NavModelProvider({ children }: { children: ReactNode }) {
     includeWorkspaceChat: true,
   });
   const { recentIds, pinnedIds } = useUserPageNav(uid ?? undefined);
+  const finOnly = useFinOnly();
   const deskAlerts = useUiStore((s) => s.deskAlerts);
   const osDispatchUnseen = useSyncExternalStore(subscribeOsDispatchLogState, osDispatchLogState).unseen;
   const openOrders = useSyncExternalStore(subscribeOpenOrdersState, openOrdersState);
@@ -771,8 +778,8 @@ export function NavModelProvider({ children }: { children: ReactNode }) {
   );
 
   const inputs = useMemo<NavInputs>(
-    () => ({ uid, members, allPages, pages, permissions, myDesk, recentIds, pinnedIds, platformAdmin, site }),
-    [uid, members, allPages, pages, permissions, myDesk, recentIds, pinnedIds, platformAdmin, site]
+    () => ({ uid, members, allPages, pages, permissions, myDesk, recentIds, pinnedIds, platformAdmin, site, finOnly }),
+    [uid, members, allPages, pages, permissions, myDesk, recentIds, pinnedIds, platformAdmin, site, finOnly]
   );
   const signals = useMemo<NavSignals>(
     () => ({ privateUnreadTotal, workspaceChatUnread, osDispatchUnseen, osRequestsPending, ordersAlert, openOrdersCount, deskAlerts, grokPool, telegramGranted, telegramTech, telegramUnread, weeklyToRate, bigQueue, interns }),
@@ -1016,6 +1023,7 @@ export function useAccountMenu(opts: { openCreatePage?: () => void; openCreateWo
       label: amountsHidden ? "Показать суммы всем" : "Скрыть суммы от ОС и технарей",
       icon: amountsHidden ? Eye : EyeOff,
       run: async () => {
+        if (!amountsHidden && !(await confirmHideAmounts(activeWorkspaceId))) return;
         try {
           await updateHideAmounts(activeWorkspaceId, !amountsHidden);
           toast.success(amountsHidden ? "Суммы снова видны всем" : "Суммы скрыты от ОС и технарей", {

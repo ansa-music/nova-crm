@@ -3,8 +3,10 @@ import { netOf, osRowTotal } from "@/utils/payment";
 import { db } from "@/firebase/firebase";
 import { paths } from "@/firebase/firestore";
 import { fetchSubPages } from "@/services/subPageService";
+import { supabaseRows } from "@/lib/supabaseRows";
 import { usesSupabaseRows } from "@/services/rows/rowsBackend";
 import { sbFetchRowsSince } from "@/services/rows/supabaseRowStore";
+import { isSbMissingError } from "@/services/sb/sbCollections";
 import { isBlankRow } from "@/utils/blankRow";
 import { almatyMidnightMillis, almatyNoonMillis, ymdPartsInTimeZone } from "@/utils/date";
 import { parseLooseNumber } from "@/utils/numberInput";
@@ -164,4 +166,62 @@ export async function fetchOsDeskMonthStats(
   }
   cache.set(key, { at: now, stats });
   return stats;
+}
+
+/**
+ * Сводка одного ОС за период, который ведут по Google-таблице (SQL 20261080,
+ * `fin_os_stats`): заказы, где в столбце «ОС» его имя. Суммы — в тенге, как
+ * вписаны: комиссии способов оплаты и «заказов сегодня» в сводке нет. При
+ * «Скрыть суммы» база вместо сумм отдаёт null — здесь 0, а экран рисует «•••».
+ */
+export interface FinOsStats {
+  uid: string;
+  orders: number;
+  done: number;
+  /** Цена заказов. */
+  sum: number;
+  /** Сколько из неё уже оплачено. */
+  paid: number;
+  upsells: number;
+  upsellSum: number;
+  /** Последний заказ, «2027-01-14»; null — заказов или дат нет. */
+  lastDay: string | null;
+}
+
+const finCache = new Map<string, { at: number; rows: FinOsStats[] }>();
+
+/**
+ * Сводки всех ОС одним чтением. null — «нет данных»: листов этого месяца в
+ * таблице ещё нет или SQL 20261080 не вставлен. Не прочиталось — ошибка.
+ * «Нет данных» не запоминаем: следующий заход спросит снова.
+ */
+export async function fetchFinOsStats(workspaceId: string, periodKey: string, force = false): Promise<FinOsStats[] | null> {
+  const key = `${workspaceId}:${periodKey}`;
+  const hit = finCache.get(key);
+  if (!force && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.rows;
+  const { data, error } = await supabaseRows.rpc("fin_os_stats", { p_workspace: workspaceId, p_period: periodKey });
+  if (error) {
+    if (isSbMissingError(error)) return null;
+    throw error;
+  }
+  const answer = data as { ready?: boolean; rows?: Partial<FinOsStats>[] } | null;
+  if (!answer?.ready) return null;
+  const rows = (answer.rows ?? []).flatMap((r): FinOsStats[] =>
+    r.uid
+      ? [
+          {
+            uid: r.uid,
+            orders: Number(r.orders) || 0,
+            done: Number(r.done) || 0,
+            sum: Number(r.sum) || 0,
+            paid: Number(r.paid) || 0,
+            upsells: Number(r.upsells) || 0,
+            upsellSum: Number(r.upsellSum) || 0,
+            lastDay: r.lastDay || null,
+          },
+        ]
+      : []
+  );
+  finCache.set(key, { at: Date.now(), rows });
+  return rows;
 }

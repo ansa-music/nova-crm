@@ -8,6 +8,7 @@ import {
   renewIssueClaim,
   type OsQueueIssue,
 } from "@/services/osQueueService";
+import { finOnlyOf } from "@/services/periodService";
 import { findPaymentMethod, osRowTotal, paymentPatch } from "@/utils/payment";
 import { parseDateInput } from "@/utils/osDates";
 import { tranchePatch } from "@/utils/osTranche";
@@ -36,11 +37,31 @@ import type { PaymentMethod, StatusOption, WorkspacePage } from "@/types";
  * продлевается (`os_queue_renew`), а повтор после сбоя сперва ищет строку с
  * меткой `osQueueIssue` = id выдачи. Захват перехватила другая сессия (наш
  * протух) — молча «skipped»: она найдёт нашу строку по метке.
+ *
+ * Столы ведутся по таблице ОС (`finOnlyOf`) — строки нет: только захват и
+ * отметка «выдан». Заказ ОС видит карточкой на «Очереди ОС».
  */
 export class DeliveryProblem extends Error {}
 
 /** Захват уже не наш — не ошибка, а проигранная гонка: тоста нет, release не нужен. */
 class LostClaim extends Error {}
+
+/** Выдача без строки на столе: захватили и отметили. */
+async function handOver(workspaceId: string, issueId: string): Promise<{ status: "delivered" | "cancelled" | "skipped" }> {
+  const got = await claimIssue(workspaceId, issueId);
+  if (!got) return { status: "skipped" };
+  try {
+    const done = await markIssueDelivered(workspaceId, issueId, got.token, null);
+    return { status: done.status === "cancelled" ? "cancelled" : "delivered" };
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === "42501") return { status: "skipped" };
+    await releaseIssue(workspaceId, issueId, got.token, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+    // База ещё требует адрес строки (сайт обновился раньше неё): выдача ждёт, пауза — от базы.
+    if (code === "22023") return { status: "skipped" };
+    throw error;
+  }
+}
 
 export async function deliverQueueIssue(input: {
   workspaceId: string;
@@ -57,6 +78,7 @@ export async function deliverQueueIssue(input: {
   at?: { page: string; tab: string; row: string };
 }> {
   const { workspaceId } = input;
+  if (finOnlyOf(workspaceId)) return handOver(workspaceId, input.issue.id);
   // Страховка Owner кладёт только в ГОТОВЫЙ стол ОС. Нет стола — не берём
   // захват: иначе захват → сбой → пауза крутились бы без толку.
   if (input.issue.recipientUid !== input.meUid && !findOsDeskOf([...input.osDesks], input.issue.recipientUid)) {

@@ -61,6 +61,10 @@ export interface TechnicianCardProps {
   /** Some status counts as «Ждём оплату»: show its tile. */
   showPayment: boolean;
   busy: boolean;
+  /** Месяц ведут по Google-таблице, а цифр этого технаря нет — «нет данных», а не «Свободен» и 0. */
+  noData: boolean;
+  /** Месяц ведут по Google-таблице: списка заказов и оценок за них здесь нет. */
+  fin: boolean;
   summary: TechLoadSummary;
   breakdown: StatusBreakdownItem[];
   /** Newest count among the desks; 0 = nothing counted this month yet. */
@@ -165,13 +169,17 @@ function StatusChips({ items, compact, limit }: { items: StatusBreakdownItem[]; 
   );
 }
 
+const NO_DATA_WHY = "Ника этого технаря нет в Google-таблице или цифры ещё не посчитаны";
+
 function StatusPill({
   noDesk,
   busy,
+  noData,
   dayOff,
 }: {
   noDesk: boolean;
   busy: boolean;
+  noData: boolean;
   dayOff: { state: "off" | "excused" } | null;
 }) {
   // Выходной важнее занятости: человека сегодня просто нет.
@@ -186,6 +194,16 @@ function StatusPill({
     return (
       <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium leading-4 text-muted-foreground">
         Без стола
+      </span>
+    );
+  }
+  if (noData && !busy) {
+    return (
+      <span
+        className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium leading-4 text-muted-foreground"
+        title={NO_DATA_WHY}
+      >
+        Нет данных
       </span>
     );
   }
@@ -218,7 +236,7 @@ function useDeskState() {
  */
 export function TechnicianCard(props: TechnicianCardProps) {
   const [open, setOpen] = useState(false);
-  const { member, isMe, desks, busy, summary, breakdown, myOrders, rating, orderScoreOf, onRateOrder, dayOff, todayHours } = props;
+  const { member, isMe, desks, busy, noData, fin, summary, breakdown, myOrders, rating, orderScoreOf, onRateOrder, dayOff, todayHours } = props;
   // «В сети» — max(Firestore, Supabase). Выборка общая на вкладку (кэш в
   // presenceService), десяток карточек не множит запросы.
   const workspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
@@ -278,7 +296,7 @@ export function TechnicianCard(props: TechnicianCardProps) {
                 <span className="shrink-0 rounded-full bg-primary/15 px-1.5 text-[10px] font-medium leading-4 text-primary">ты</span>
               )}
               <span className="ml-auto flex shrink-0 pl-1">
-                <StatusPill noDesk={noDesk} busy={busy} dayOff={props.dayOff} />
+                <StatusPill noDesk={noDesk} busy={busy} noData={noData} dayOff={props.dayOff} />
               </span>
             </div>
             <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
@@ -310,9 +328,15 @@ export function TechnicianCard(props: TechnicianCardProps) {
               summary.total === 0 && "text-muted-foreground"
             )}
           >
-            <span className="font-mono text-[13px] font-semibold tabular-nums">{summary.total}</span>
+            <span className="font-mono text-[13px] font-semibold tabular-nums">{noData ? "—" : summary.total}</span>
             <span className="text-[10px] text-muted-foreground">{ordersWord(summary.total)}</span>
           </span>
+          {/* Клиенты «в работе» — по всем листам: без этого «Занят» при «0 заказов» за месяц читался бы как ошибка. */}
+          {fin && busy && (
+            <span className="inline-flex shrink-0 items-center rounded-full border border-border/60 bg-background/40 px-2 py-0.5 text-[11px] leading-4 text-muted-foreground">
+              в работе {summary.busy}
+            </span>
+          )}
           <ScoreChip
             average={rating.count > 0 ? rating.average : null}
             title={`Средняя оценка за заказы, из 10 · оценено ${rating.count} ${ordersWord(rating.count)}`}
@@ -371,6 +395,8 @@ function TechnicianDialog({
   openDeskIds,
   showPayment,
   busy,
+  noData,
+  fin,
   summary,
   breakdown,
   updatedAt,
@@ -429,7 +455,7 @@ function TechnicianDialog({
                     ))}
               </span>
             </span>
-            <StatusPill noDesk={noDesk} busy={busy} dayOff={dayOff} />
+            <StatusPill noDesk={noDesk} busy={busy} noData={noData} dayOff={dayOff} />
           </DialogTitle>
         </DialogHeader>
 
@@ -460,7 +486,7 @@ function TechnicianDialog({
 
           <section className="flex flex-col gap-2">
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Заказы за месяц</p>
-            {summary.total > 0 ? (
+            {summary.total > 0 || filledMetrics.length > 0 ? (
               <>
                 {filledMetrics.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
@@ -482,10 +508,19 @@ function TechnicianDialog({
                 )}
                 <StatusBar items={breakdown} total={summary.total} />
                 <StatusChips items={breakdown} />
+                {fin && busy && (
+                  <p className="text-[11px] text-muted-foreground">
+                    «В работе» — все его клиенты в таблице, вместе с остатками прошлых месяцев. Полоса и статусы под ней — заказы этого месяца и остатки, которые он закрыл в этом месяце.
+                  </p>
+                )}
               </>
             ) : (
               <p className="text-[12px] text-muted-foreground">
-                {noDesk ? "Заказы появятся, когда у технаря будет стол." : "В этом месяце заказов нет."}
+                {noDesk
+                  ? "Заказы появятся, когда у технаря будет стол."
+                  : noData
+                    ? `Нет данных. ${NO_DATA_WHY}.`
+                    : "В этом месяце заказов нет."}
               </p>
             )}
           </section>
@@ -501,9 +536,19 @@ function TechnicianDialog({
               </p>
               {myOrders.items.length === 0 ? (
                 <p className="text-[12px] text-muted-foreground">
-                  {myOrders.summary.total > 0
-                    ? "Список появится, когда технарь откроет свой стол."
-                    : "У этого технаря пока нет ваших заказов."}
+                  {myOrders.summary.total === 0 ? (
+                    noData ? "Нет данных." : "У этого технаря пока нет ваших заказов."
+                  ) : fin ? (
+                    <>
+                      Клиенты и статусы — в вашем{" "}
+                      <Link to="/os-desk" className="text-primary hover:underline">
+                        Финстоле
+                      </Link>
+                      .
+                    </>
+                  ) : (
+                    "Список появится, когда технарь откроет свой стол."
+                  )}
                 </p>
               ) : (
                 <ul className="flex flex-col divide-y divide-border/50 rounded-xl border border-border/60">
@@ -611,7 +656,7 @@ function TechnicianDialog({
 
           <footer className="flex items-center gap-2 border-t border-border/60 pt-3 text-[11px] text-muted-foreground">
             <span className="min-w-0 flex-1 truncate">
-              {noDesk ? "Стол не назначен" : counted ? `обновлено ${timeAgo(updatedAt)}` : "в этом месяце стол ещё не открывали"}
+              {noDesk ? "Стол не назначен" : counted ? `обновлено ${timeAgo(updatedAt)}` : noData ? "нет данных за этот месяц" : "в этом месяце стол ещё не открывали"}
             </span>
             {(() => {
               const desk = primaryOpenDesk(desks, openDeskIds);

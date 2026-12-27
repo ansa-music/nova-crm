@@ -408,6 +408,26 @@ html[data-ui-beta][data-ui-theme="live"] .desk-beta .desk-fin-tiles > button {
   }
 }
 
+/* Столы ведут только по таблице: переключателя и карточек нет — ряд ростом с
+   кнопку, и «ФИНКА» справа на любой ширине. */
+html[data-ui-beta] .desk-beta .desk-beta-lane[data-solo] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+html[data-ui-beta] .desk-beta .desk-beta-lane[data-solo] > * {
+  grid-area: 1 / 1;
+}
+html[data-ui-beta] .desk-beta .desk-beta-lane[data-solo] > .desk-beta-modes {
+  grid-area: 1 / 2;
+  min-height: 0;
+}
+html[data-ui-beta]:not([data-site-fx]) .desk-beta .desk-beta-lane[data-solo] .desk-beta-finka {
+  width: auto;
+  min-height: 44px;
+  padding: 6px 16px;
+  font-size: 16px;
+}
+
 /* Карточки итогов на экране — в полосе итогов «Готово / В работе / Ждём» не
    повторяем (без карточек, например на весь экран, они там снова есть). */
 html[data-ui-beta]:not([data-site-fx]) .desk-beta:has(.desk-beta-metrics) .table-totals-status {

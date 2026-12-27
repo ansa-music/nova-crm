@@ -29,12 +29,14 @@ import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/EmptyState";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { OsQueueIssueSheet, type IssueResult, type QueueCandidate } from "@/components/osQueue/OsQueueIssueSheet";
+import { OsQueueReceived } from "@/components/osQueue/OsQueueReceived";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/sonner";
 import { useAuth } from "@/hooks/useAuth";
+import { useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { useUrlState } from "@/hooks/useUrlState";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import {
@@ -107,6 +109,9 @@ interface MemberStats {
  * Видят только ОС, Тимлид, Тимлид+ и Owner (пункт меню и база). Выдают и
  * правят Тимлиды, Owner и ответственные; сами ОС видят очередь со своей
  * позицией и ставят себе «отошёл / на месте».
+ *
+ * Столы ведутся по таблице ОС — строки на стол нет: свои полученные заказы ОС
+ * видит карточками и вписывает в таблицу сам.
  */
 export default function OsQueuePage() {
   const { activeWorkspaceId, activeWorkspace, members } = useWorkspace();
@@ -117,6 +122,7 @@ export default function OsQueuePage() {
   const ws = activeWorkspaceId ?? "";
   const q = useOsQueue(activeWorkspaceId);
   const data = q.data;
+  const finOnly = useFinOnly();
   const now = useNow(15_000);
   const dayStart = data?.settings.dayStart ?? 540;
   const nightStart = data?.settings.nightStart ?? 1260;
@@ -273,7 +279,9 @@ export default function OsQueuePage() {
       });
       q.apply(state);
       toast.success(`${issueLine(issue.summary)} → ${nameOf(recipientUid)}`, {
-        description: "Заказ ляжет на стол ОС сам. Отменить можно 3 минуты — в журнале внизу.",
+        description: finOnly
+          ? "ОС получит все данные и впишет заказ в таблицу. Отменить можно 3 минуты — в журнале внизу."
+          : "Заказ ляжет на стол ОС сам. Отменить можно 3 минуты — в журнале внизу.",
       });
       return "ok";
     } catch (error) {
@@ -291,7 +299,9 @@ export default function OsQueuePage() {
       title: "Отменить выдачу?",
       description: issue.desk
         ? `Очередь вернётся как была. Строка уже на столе у ${nameOf(issue.recipientUid, issue.recipientName)} — её база не удаляет: откройте и удалите, если заказ не его.`
-        : `Очередь вернётся как была, заказ на стол ${nameOf(issue.recipientUid, issue.recipientName)} не ляжет.`,
+        : finOnly
+          ? `Очередь вернётся как была. ${nameOf(issue.recipientUid, issue.recipientName)} увидит отмену; если заказ уже вписан в таблицу ОС, строку надо убрать там.`
+          : `Очередь вернётся как была, заказ на стол ${nameOf(issue.recipientUid, issue.recipientName)} не ляжет.`,
       confirmLabel: "Отменить выдачу",
     });
     if (!ok) return;
@@ -357,6 +367,11 @@ export default function OsQueuePage() {
     const live = (data?.issues ?? []).filter((i) => i.shift === shift && i.status !== "cancelled");
     return live.length ? live.reduce((a, b) => (b.issuedAt > a.issuedAt ? b : a)).id : null;
   }, [data, shift]);
+  // Мои заказы, у которых строки на столе нет и не будет: их вписывают в таблицу ОС.
+  const received = useMemo(
+    () => (data?.issues ?? []).filter((i) => i.recipientUid === uid && i.payload && !i.desk && (i.status === "delivered" || (finOnly && i.status === "pending"))),
+    [data, uid, finOnly]
+  );
   // Часы базы против часов телефона — для «ещё N с».
   const clockSkew = data ? data.now - Date.now() : 0;
 
@@ -542,6 +557,8 @@ export default function OsQueuePage() {
               </div>
             )}
 
+            {received.length > 0 && <OsQueueReceived workspaceId={ws} issues={received} methods={methods} osName={senderName} />}
+
             {/* Очередь смены. */}
             <section aria-label="Очередь">
               <header className="mb-2 flex items-baseline justify-between gap-3 px-1">
@@ -691,6 +708,7 @@ export default function OsQueuePage() {
                       canCancel={canManage && it.id === lastLiveId && it.status !== "cancelled" && now + clockSkew < it.cancelUntil}
                       cancelBusy={busyKey === `cancel:${it.id}`}
                       canOpen={Boolean(it.desk) && (canManage || it.recipientUid === uid)}
+                      finOnly={finOnly}
                       onCancel={() => void onCancel(it)}
                       onOpen={() => it.desk && openDeskRow(it.desk)}
                     />
@@ -711,6 +729,7 @@ export default function OsQueuePage() {
           nextUid={nextUid}
           methods={methods}
           today={almatyTodayStr(now)}
+          finOnly={finOnly}
           onIssue={onIssue}
         />
       )}
@@ -903,6 +922,7 @@ function JournalRow({
   canCancel,
   cancelBusy,
   canOpen,
+  finOnly,
   onCancel,
   onOpen,
 }: {
@@ -913,6 +933,8 @@ function JournalRow({
   canCancel: boolean;
   cancelBusy: boolean;
   canOpen: boolean;
+  /** Строки на стол не ложатся — ОС вписывает заказ в таблицу. */
+  finOnly: boolean;
   onCancel: () => void;
   onOpen: () => void;
 }) {
@@ -933,14 +955,14 @@ function JournalRow({
           <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">отменена</span>
         ) : issue.status === "delivered" ? (
           <span className="inline-flex items-center gap-0.5 rounded-md bg-[hsl(var(--success)/0.12)] px-1.5 py-0.5 text-[11px] text-[hsl(var(--success))]">
-            <Check className="h-3 w-3" aria-hidden /> на столе
+            <Check className="h-3 w-3" aria-hidden /> {issue.desk ? "на столе" : "выдан"}
           </span>
         ) : (
           <span
             className="rounded-md bg-[hsl(var(--warning)/0.14)] px-1.5 py-0.5 text-[11px] text-foreground"
-            title={issue.lastError ?? "Ляжет на стол, как только ОС будет в сети"}
+            title={finOnly ? "ОС увидит заказ, как только откроет Nova" : (issue.lastError ?? "Ляжет на стол, как только ОС будет в сети")}
           >
-            {issue.lastError ? "не легла — повтор" : "ждёт ОС"}
+            {issue.lastError && !finOnly ? "не легла — повтор" : "ждёт ОС"}
           </span>
         )}
       </span>

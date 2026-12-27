@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { Lock, Plus, Settings2, Table2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DeskCoverStrip } from "@/components/dashboard/DeskCoverStrip";
@@ -16,9 +16,11 @@ import { subPageRowsKey, useMultiSubPageRows } from "@/hooks/useMultiSubPageRows
 import { usePeopleDesks } from "@/hooks/usePeopleDesks";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { isMonthlyDesk } from "@/services/monthTabService";
 import { publishLeaderboardEntries, type LeaderboardEntryDraft } from "@/services/leaderboardService";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { doneMonthTotal } from "@/utils/dashboardTrends";
+import { deskHref, deskNavState } from "@/utils/deskLinks";
 import { nowOrderCounts, progressForPage } from "@/utils/deskProgress";
 import { formatCurrency } from "@/utils/format";
 import { resolvedCoverUrl } from "@/utils/peopleDesks";
@@ -39,8 +41,12 @@ const LEADERBOARD_PUBLISH_DEBOUNCE_MS = 3_000;
  * those desks only — the workspace-wide part below it is built from
  * aggregates. Also keeps the shared leaderboard entries (desk cover
  * progress on «Столы») fresh, like the old desk dashboard did.
+ *
+ * `fin` — месяц ведут по Google-таблице: строк на месячных столах нет, и читать
+ * их нечего. Деньги на обложке — мои цифры из счётчиков, а вместо «Пришло
+ * сегодня» и «Последних строк» — ссылка в Финстол.
  */
-export function PersonalDeskSection() {
+export function PersonalDeskSection({ fin }: { fin: { counted: boolean; grandTotal: number; doneTotal: number } | null }) {
   const { activeWorkspace, activeWorkspaceId, members } = useWorkspace();
   const permissions = usePermissions();
   const { profile } = useAuth();
@@ -51,7 +57,12 @@ export function PersonalDeskSection() {
   const studioPage =
     studioPages.find((p) => p.id === studioPageId) ?? (studioPageId && myDesk?.id === studioPageId ? myDesk : null);
 
-  const rowPageIds = useMemo(() => studioPages.filter((p) => !p.defaultSubPageId).map((p) => p.id), [studioPages]);
+  const finOnly = fin !== null;
+  const rowDesks = useMemo(
+    () => (finOnly ? studioPages.filter((p) => !isMonthlyDesk(p, members)) : studioPages),
+    [finOnly, studioPages, members]
+  );
+  const rowPageIds = useMemo(() => rowDesks.filter((p) => !p.defaultSubPageId).map((p) => p.id), [rowDesks]);
   // Свои столы — всегда с сервера (см. bypass в useCachedBatchLoads).
   const myUid = profile?.uid ?? "";
   const ownPageIds = useMemo(
@@ -62,10 +73,10 @@ export function PersonalDeskSection() {
   const rowsByPage = rowLoads.data;
   const defaultSubPagePairs = useMemo(
     () =>
-      studioPages
+      rowDesks
         .filter((p) => p.defaultSubPageId)
         .map((p) => ({ pageId: p.id, subPageId: p.defaultSubPageId as string })),
-    [studioPages]
+    [rowDesks]
   );
   // Колонки — только вкладки по умолчанию (одно чтение на стол), строки — её же.
   const subPageLoads = useMultiPageSubPages(activeWorkspaceId, defaultSubPagePairs, (pair) => ownPageIds.has(pair.pageId));
@@ -76,7 +87,7 @@ export function PersonalDeskSection() {
 
   const deskProgress = useMemo(
     () =>
-      studioPages.map((page) => {
+      rowDesks.map((page) => {
         // progressForPage ищет строки вкладки по её id, а id месячных вкладок
         // одинаковый на всех столах — даём ему строки именно этого стола.
         const tabId = page.defaultSubPageId;
@@ -84,7 +95,7 @@ export function PersonalDeskSection() {
         const ownTabRows: Record<string, PageRow[]> = tabId && tabRows ? { [tabId]: tabRows } : {};
         return progressForPage(page, subPagesByPage, ownTabRows, rowsByPage, statusOptions);
       }),
-    [studioPages, subPagesByPage, rowsBySubPage, rowsByPage, statusOptions]
+    [rowDesks, subPagesByPage, rowsBySubPage, rowsByPage, statusOptions]
   );
   // Числа стола известны, только когда его строки (и колонки вкладки по
   // умолчанию) реально прочитаны. Пока грузится или чтение упало, у
@@ -171,11 +182,13 @@ export function PersonalDeskSection() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leaderboardKey, activeWorkspaceId, profile?.uid]);
 
-  const myDeskGoal = myDeskProgress?.page.monthlyGoal ?? 0;
+  const finDesk = fin && myDesk && isMonthlyDesk(myDesk, members) ? fin : null;
+  const myDeskMoney = finDesk ? (finDesk.counted ? finDesk : null) : (myDeskProgress ?? null);
+  const myDeskGoal = myDesk?.monthlyGoal ?? 0;
   // monthlyGoal is a per-MONTH target: compare it with this month's «Готово».
-  const myDeskDoneThisMonth = myDeskProgress ? doneMonthTotal([myDeskProgress], statusOptions) : 0;
+  const myDeskDoneThisMonth = finDesk ? finDesk.doneTotal : myDeskProgress ? doneMonthTotal([myDeskProgress], statusOptions) : 0;
   const myDeskGoalPercent =
-    myDeskProgress && myDeskGoal > 0 ? Math.min(100, Math.round((myDeskDoneThisMonth / myDeskGoal) * 100)) : null;
+    myDeskMoney && myDeskGoal > 0 ? Math.min(100, Math.round((myDeskDoneThisMonth / myDeskGoal) * 100)) : null;
   // A Технарь without a desk yet: offer to create it right here.
   const offerNewDesk = !myDesk && permissions.deskCreatorRole === "manager" && permissions.canCreatePages;
   // Свой стол закрыт Owner («только для Owner»): обложка есть, открыть нельзя.
@@ -244,15 +257,16 @@ export function PersonalDeskSection() {
                   Стол закрыт Owner — таблицу ведёт Owner
                 </p>
               ) : null}
-              {myDeskProgress ? (
+              {finDesk && !finDesk.counted ? <p className="mt-2 text-sm text-white/70">Нет данных за этот месяц</p> : null}
+              {myDeskMoney ? (
                 <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 sm:gap-8">
                   <div>
                     <p className="text-[11px] font-medium uppercase tracking-wide text-white/70">Общий</p>
-                    <p className="mt-0.5 tabular text-lg font-medium text-white sm:text-xl">{formatCurrency(myDeskProgress.grandTotal)}</p>
+                    <p className="mt-0.5 tabular text-lg font-medium text-white sm:text-xl">{formatCurrency(myDeskMoney.grandTotal)}</p>
                   </div>
                   <div>
                     <p className="text-[11px] font-medium uppercase tracking-wide text-white/70">Готово</p>
-                    <p className="mt-0.5 tabular text-lg font-medium text-white sm:text-xl">{formatCurrency(myDeskProgress.doneTotal)}</p>
+                    <p className="mt-0.5 tabular text-lg font-medium text-white sm:text-xl">{formatCurrency(myDeskMoney.doneTotal)}</p>
                   </div>
                   {/* Цель задана не у всех столов: метрика с прочерком занимала
                       место рядом с деньгами и ничего не сообщала. */}
@@ -278,6 +292,19 @@ export function PersonalDeskSection() {
             Новый стол
           </Button>
         </div>
+      ) : null}
+
+      {finDesk && myDesk && !myDeskClosed ? (
+        <p className="rounded-xl border border-border bg-card/60 px-3 py-2.5 text-sm text-muted-foreground">
+          Заказы этого месяца — в Финстоле: клиенты, статусы и оплаты из Google-таблицы.{" "}
+          <Link
+            to={deskHref(myDesk.id)}
+            state={deskNavState({ to: "/dashboard", label: "Дашборд" })}
+            className="whitespace-nowrap font-medium text-primary hover:underline"
+          >
+            Открыть Финстол →
+          </Link>
+        </p>
       ) : null}
 
       <TechnicianQueue desks={deskProgress} statusOptions={statusOptions} members={members} />

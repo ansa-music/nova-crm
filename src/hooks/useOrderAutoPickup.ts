@@ -8,7 +8,7 @@ import { isRowsMigratingError } from "@/utils/dbError";
 import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { useCurrentPeriodKey } from "@/hooks/useCurrentPeriodKey";
+import { useCurrentPeriodKey, useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { myDisplayName } from "@/utils/displayName";
 import { toast } from "@/components/ui/sonner";
 import { useUiStore } from "@/store/uiStore";
@@ -65,6 +65,7 @@ export function useOrderAutoPickup() {
   const permissions = usePermissions();
   const { activeWorkspace, activeWorkspaceId, members, pages } = useWorkspace();
   const monthKey = useCurrentPeriodKey();
+  const finOnly = useFinOnly();
   /** Заказы, по которым запись уже идёт или прошла — снапшот прилетает несколько раз. */
   const handledRef = useRef<Set<string>>(new Set());
   /**
@@ -111,8 +112,9 @@ export function useOrderAutoPickup() {
           if (order.status !== "assigned" || order.assignedUid !== uid) continue;
           // Заказ со стола ОС заводит в стол сам ОС — строкой-заказом с его
           // меткой (useOsExchangeHandoff); обычная строка от технаря была бы
-          // вторым, «ничьим» экземпляром того же заказа.
-          if (order.osSource) continue;
+          // вторым, «ничьим» экземпляром того же заказа. В финский период строк
+          // нет вовсе — такой заказ база отмечает взятым, как все.
+          if (order.osSource && !finOnly) continue;
           if (handledRef.current.has(order.id)) continue;
           handledRef.current.add(order.id);
           void enqueuePickup(async (): Promise<string | null> => {
@@ -123,14 +125,25 @@ export function useOrderAutoPickup() {
             if (delivery?.state === "not_assigned") throw new OrderNotAssignedError();
             // «Уже» — положил выдающий, пока снимок ехал сюда: человеку об этом
             // скажет уведомление, второй раз не дублируем.
-            if (delivery?.state === "already") return null;
+            if (delivery?.state === "already") {
+              // Столы по таблице: «уже» — и самый первый ответ, а выдающий мог
+              // закрыть вкладку до уведомления. Метку «Мой стол» ставим сами.
+              if (delivery.fin && delivery.deskId) useUiStore.getState().markDeskAlert(delivery.deskId);
+              return null;
+            }
             if (delivery?.state === "delivered") return delivery.pageId ?? null;
+            // База его взятым не отметила (по её часам ещё прошлый месяц) — такой
+            // заказ везёт сам ОС, строкой его не кладём.
+            if (order.osSource) {
+              handledRef.current.delete(order.id);
+              return null;
+            }
             const latest = latestRef.current;
             if (!latest.selfDesk) {
               handledRef.current.delete(order.id);
               return null;
             }
-            await takeOrderToDesk({
+            const row = await takeOrderToDesk({
               workspaceId: activeWorkspaceId,
               order,
               page: latest.selfDesk,
@@ -139,7 +152,7 @@ export function useOrderAutoPickup() {
               monthKey: latest.monthKey,
               me: { uid, name: myDisplayName(latest.profile, latest.members) },
             });
-            return latest.selfDesk.id;
+            return row ? latest.selfDesk.id : null;
           })
             .then((deskId) => {
               if (!deskId) return;
@@ -208,7 +221,8 @@ export function useOrderAutoPickup() {
     return unsubscribe;
     // Подписка зависит только от того, КОГО и ГДЕ слушать. Всё остальное
     // читается из latestRef в момент записи, поэтому пересоздавать её на
-    // каждое обновление участников или смену месяца не нужно.
+    // каждое обновление участников или смену месяца не нужно. `finOnly` — в
+    // полночь первого месяца финки: выданное накануне перечитывается сразу.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, activeWorkspaceId, uid, selfDesk?.id, backend]);
+  }, [enabled, activeWorkspaceId, uid, selfDesk?.id, backend, finOnly]);
 }

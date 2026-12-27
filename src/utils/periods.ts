@@ -32,13 +32,20 @@ export interface PeriodSettings {
   until: string;
   /** Переносить незавершённые заказы в новый период автоматически. */
   autoCarry: boolean;
+  /**
+   * С какого месяца («YYYY-MM») столы ведутся ТОЛЬКО по Google-таблице
+   * («Финстол»): вкладок в «Своей» больше не заводим и ничего туда не
+   * переносим; "" — столы Nova, как раньше. Двойник в базе — `fin_only_from`
+   * (supabase/migrations/20261078_fin_only.sql). Менять вместе.
+   */
+  finFrom: string;
 }
 
 export const PERIOD_SPLIT_MIN = 10;
 export const PERIOD_SPLIT_MAX = 20;
 export const PERIOD_SPLIT_DEFAULT = 15;
 
-export const DEFAULT_PERIODS: PeriodSettings = { splitDay: PERIOD_SPLIT_DEFAULT, from: "", until: "", autoCarry: false };
+export const DEFAULT_PERIODS: PeriodSettings = { splitDay: PERIOD_SPLIT_DEFAULT, from: "", until: "", autoCarry: false, finFrom: "" };
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])(-[12])?$/;
@@ -63,7 +70,8 @@ export function sanitizePeriods(raw: unknown): PeriodSettings {
     until = "";
   }
   if (!from) until = "";
-  return { splitDay, from, until, autoCarry: source.autoCarry === true };
+  const finFrom = typeof source.finFrom === "string" && MONTH_RE.test(source.finFrom) ? source.finFrom : "";
+  return { splitDay, from, until, autoCarry: source.autoCarry === true, finFrom };
 }
 
 export function periodsOf(workspace: { periods?: unknown } | null | undefined): PeriodSettings {
@@ -86,6 +94,23 @@ export function monthOfPeriod(key: string): string {
 /** Идут ли у этого календарного месяца («YYYY-MM») половины. */
 export function isHalfMonth(monthKey: string, settings: PeriodSettings): boolean {
   return settings.from !== "" && monthKey >= settings.from && (settings.until === "" || monthKey < settings.until);
+}
+
+/** Период, в котором столы ведутся только по Google-таблице («Финстол»). Сравниваем месяц: у половин ключ длиннее. */
+export function isFinPeriod(key: string, settings: PeriodSettings): boolean {
+  return settings.finFrom !== "" && monthOfPeriod(key) >= settings.finFrom;
+}
+
+/** Последний период, который вели в «Своей»: с него открываются «Прошлые месяцы». Не финский период — он сам. */
+export function lastOwnPeriod(key: string, settings: PeriodSettings): string {
+  if (!isFinPeriod(key, settings)) return key;
+  const month = previousMonthOf(settings.finFrom);
+  return isHalfMonth(month, settings) ? `${month}-2` : month;
+}
+
+/** Служебная «вкладка» счётчиков, посчитанных по Google-таблице: настоящей у них нет. */
+export function finLoadTabId(key: string): string {
+  return `fin-${key}`;
 }
 
 function nextMonthOf(monthKey: string): string {

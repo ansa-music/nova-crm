@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { useCurrentPeriodKey } from "@/hooks/useCurrentPeriodKey";
+import { useCurrentPeriodKey, usePeriodSettings } from "@/hooks/useCurrentPeriodKey";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { refreshDeskLoadFromRows, subscribeDeskLoadHistory, subscribeDeskLoads } from "@/services/deskLoadService";
+import { refreshDeskLoadFromRows, subscribeDeskLoadHistory, subscribeDeskLoads, touchFinLoads } from "@/services/deskLoadService";
 import { currentMonthSubPageId, isMonthlyDesk } from "@/services/monthTabService";
 import { subscribeOrderRatings, subscribeOrderRatingTotals, type OrderRatingsScope } from "@/services/orderRatingService";
 import { useSbBackend, type SbBackend } from "@/services/sb/sbCollections";
 import { subscribeTechSchedules } from "@/services/techScheduleService";
 import { useScheduleBackend } from "@/services/scheduleStore";
+import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
+import { isFinPeriod } from "@/utils/periods";
 import { joinSharedSubscription } from "@/utils/sharedSubscription";
+import { readFinLoads } from "@/utils/techLoad";
 import type {
   DeskLoad,
   DeskLoadArchive,
@@ -40,13 +43,24 @@ function useDeskLoadsBackend(workspaceId: string | null): SbBackend | null {
  */
 const loadsSource = new WeakMap<DeskLoad[], SbBackend>();
 
+/** Список статусов этого workspace — им переводятся этапы таблицы в счётчиках (`readFinLoads`). */
+function useLoadStatusOptions(workspaceId: string | null) {
+  const { activeWorkspace } = useWorkspace();
+  return (activeWorkspace?.id === workspaceId ? activeWorkspace?.statusOptions : undefined) ?? DEFAULT_STATUS_OPTIONS;
+}
+
 /**
  * Every desk's month counts, live. `loads` stays null until the first
  * snapshot; a denied read sets `failed` — it is "unknown", never "empty".
  */
 export function useDeskLoads(workspaceId: string | null, enabled: boolean) {
   const backend = useDeskLoadsBackend(workspaceId);
-  const [loads, setLoads] = useState<DeskLoad[] | null>(null);
+  const statusOptions = useLoadStatusOptions(workspaceId);
+  const { activeWorkspaceId } = useWorkspace();
+  const periodKey = useCurrentPeriodKey();
+  // Из того же ключа, а не useFinOnly(): у него свой таймер, и в полночь месяц и признак разошлись бы на миг.
+  const finOnly = isFinPeriod(periodKey, usePeriodSettings());
+  const [rawLoads, setLoads] = useState<DeskLoad[] | null>(null);
   const [failed, setFailed] = useState(false);
   // Снимок подтверждён сервером (а не из кэша — Firestore или снимка
   // Supabase в localStorage) — только по такому можно решать, какие столы
@@ -77,6 +91,26 @@ export function useDeskLoads(workspaceId: string | null, enabled: boolean) {
       backend
     );
   }, [workspaceId, enabled, backend]);
+
+  const loads = useMemo(() => {
+    if (!rawLoads) return null;
+    const read = readFinLoads(rawLoads, statusOptions);
+    const source = loadsSource.get(rawLoads);
+    if (read !== rawLoads && source) loadsSource.set(read, source);
+    return read;
+  }, [rawLoads, statusOptions]);
+
+  const finMissing =
+    finOnly &&
+    workspaceId === activeWorkspaceId &&
+    synced &&
+    loadsBackend === "supabase" &&
+    rawLoads !== null &&
+    !rawLoads.some((load) => load.src === "fin" && load.monthKey === periodKey);
+  useEffect(() => {
+    if (finMissing && workspaceId) touchFinLoads(workspaceId, periodKey);
+  }, [finMissing, workspaceId, periodKey]);
+
   return { loads, failed, synced, loadsBackend };
 }
 
@@ -246,7 +280,8 @@ export function useDeskLoadHistoryState(workspaceId: string | null, fromMonthKey
   // только там — дочитываем их (молча, если таблицы нет).
   const withSupabase =
     backend === "firestore" && activeWorkspace?.id === workspaceId && activeWorkspace?.rowsBackend === "supabase";
-  const [history, setHistory] = useState<DeskLoadArchive[]>([]);
+  const statusOptions = useLoadStatusOptions(workspaceId);
+  const [rawHistory, setHistory] = useState<DeskLoadArchive[]>([]);
   const [status, setStatus] = useState<DeskLoadHistoryStatus>("loading");
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
@@ -266,6 +301,7 @@ export function useDeskLoadHistoryState(workspaceId: string | null, fromMonthKey
       { withSupabase }
     );
   }, [workspaceId, fromMonthKey, enabled, backend, withSupabase, attempt]);
+  const history = useMemo(() => readFinLoads(rawHistory, statusOptions), [rawHistory, statusOptions]);
   return { history, status, retry };
 }
 

@@ -1,9 +1,12 @@
 import { isDoneStatusLabel } from "@/utils/columnOptions";
 import { worksAsTechnician } from "@/utils/peopleDesks";
 import {
+  roundMoney,
   addTechLoad,
   autoTechLoadKind,
   EMPTY_TECH_LOAD,
+  findStatusOption,
+  finStatusOption,
   NO_STATUS_KEY,
   summarizeDeskLoad,
   techLoadKindForOption,
@@ -26,10 +29,25 @@ import {
  * Тимлид, an ОС or a Viewer sees the same dashboard as the Owner.
  */
 
+type SharedPart = NonNullable<DeskLoad["shared"]>;
+const NOTHING_SHARED: SharedPart = { total: 0, sum: 0, done: 0 };
+const addShared = (a: SharedPart, b: SharedPart = NOTHING_SHARED): SharedPart => ({ total: a.total + b.total, sum: a.sum + b.sum, done: a.done + b.done });
+
+/** Итоги команды: заказ, который делают двое, у каждого стоит целиком, а здесь — один раз. */
+export function teamTotals(techs: readonly OverviewTechnician[]): { orders: number; grandTotal: number; doneTotal: number } {
+  const shared = techs.reduce((acc, t) => addShared(acc, t.shared), NOTHING_SHARED);
+  const sum = (of: (t: OverviewTechnician) => number) => techs.reduce((n, t) => n + of(t), 0);
+  return {
+    orders: Math.round(sum((t) => t.summary.total) - shared.total),
+    grandTotal: roundMoney(sum((t) => t.grandTotal) - shared.sum),
+    doneTotal: roundMoney(sum((t) => t.doneTotal) - shared.done),
+  };
+}
+
 export interface OverviewTechnician {
   member: WorkspaceMember;
   desks: WorkspacePage[];
-  /** Some desk of theirs has counts for this month's tab. */
+  /** Some desk of theirs has counts for this month's tab (and their name is in the Google sheet, when counted from it). */
   counted: boolean;
   summary: TechLoadSummary;
   grandTotal: number;
@@ -37,6 +55,8 @@ export interface OverviewTechnician {
   doneTotal: number;
   /** «Ждём оплату» money — statuses of kind `payment` («ABS»: касса, которая ещё не пришла). */
   paymentTotal: number;
+  /** Сколько из этих цифр посчитано и у напарника (`DeskLoad.shared`) — вычитают итоги команды. */
+  shared: SharedPart;
   busy: boolean;
   /** Средняя оценка заказов за месяц, 1–10 (null — оценок нет). */
   ratingAvg: number | null;
@@ -102,11 +122,6 @@ export function technicianDesks(
     }));
 }
 
-function findOption(raw: string, statusOptions: StatusOption[]) {
-  const lower = raw.toLowerCase();
-  return statusOptions.find((o) => o.value === raw) ?? statusOptions.find((o) => o.label.toLowerCase() === lower);
-}
-
 /** «Готово» money out of per-status sums, judged by the status label the way the table's totals bar does. */
 /** Сумма заказов в статусах вида «Ждём оплату» (`payment` по карте Owner или по названию). */
 export function paymentSumFromStatusSums(
@@ -116,7 +131,7 @@ export function paymentSumFromStatusSums(
 ): number {
   let sum = 0;
   for (const [raw, value] of Object.entries(statusSums ?? {})) {
-    const option = statusOptions.find((o) => o.value === raw || o.label === raw);
+    const option = statusOptions.find((o) => o.value === raw || o.label === raw) ?? finStatusOption(raw);
     const kind = option ? techLoadKindForOption(option, kinds) : autoTechLoadKind(raw, raw);
     if (kind === "payment") sum += value;
   }
@@ -127,7 +142,7 @@ export function doneSumFromStatusSums(statusSums: Record<string, number> | undef
   let done = 0;
   for (const [raw, sum] of Object.entries(statusSums ?? {})) {
     if (raw === NO_STATUS_KEY || !sum) continue;
-    const option = findOption(raw, statusOptions);
+    const option = findStatusOption(raw, statusOptions);
     if (isDoneStatusLabel(option?.label ?? raw) || (option?.value ?? raw) === "done") done += sum;
   }
   return done;
@@ -147,7 +162,7 @@ export function buildOverview(input: {
   statusOptions: StatusOption[];
   kinds: Record<string, TechLoadKind> | undefined;
   responsibleOptions: StatusOption[];
-  /** This month's tab id of a desk, or null (monthTabService.currentMonthSubPageId). */
+  /** «Вкладка» счётчиков стола за период, or null (monthTabService.currentLoadTabId). */
   currentTabOf: (desk: WorkspacePage) => string | null;
   /** День месяца сегодня (по Алматы) и дни периода (1..31 или 16..31 — utils/periods.periodRange). */
   today: number;
@@ -168,15 +183,17 @@ export function buildOverview(input: {
     let grandTotal = 0;
     let doneTotal = 0;
     let paymentTotal = 0;
+    let shared = NOTHING_SHARED;
     let counted = false;
     let techUpdatedAt = 0;
     for (const desk of desks) {
       const load = loadByPage.get(desk.id);
       const tab = input.currentTabOf(desk);
       if (!load || !tab || load.monthKey !== monthKey || load.subPageId !== tab) continue;
-      counted = true;
+      if (load.named !== false) counted = true;
       summary = addTechLoad(summary, summarizeDeskLoad(load, statusOptions, kinds));
       grandTotal += load.grandTotal ?? 0;
+      shared = addShared(shared, load.shared);
       doneTotal += doneSumFromStatusSums(load.statusSums, statusOptions);
       paymentTotal += paymentSumFromStatusSums(load.statusSums, statusOptions, kinds);
       addRecord(statusCounts, load.statusCounts);
@@ -202,6 +219,7 @@ export function buildOverview(input: {
       grandTotal,
       doneTotal,
       paymentTotal,
+      shared,
       busy: summary.busy > 0,
       ratingAvg: ratingCount > 0 ? ratingSum / ratingCount : null,
       ratingCount,
@@ -210,8 +228,7 @@ export function buildOverview(input: {
   });
 
   const summary = technicians.reduce((acc, t) => addTechLoad(acc, t.summary), EMPTY_TECH_LOAD);
-  const grandTotal = technicians.reduce((n, t) => n + t.grandTotal, 0);
-  const doneTotal = technicians.reduce((n, t) => n + t.doneTotal, 0);
+  const { orders, grandTotal, doneTotal } = teamTotals(technicians);
   const ratingCount = technicians.reduce((n, t) => n + t.ratingCount, 0);
   const ratingSum = technicians.reduce((n, t) => n + (t.ratingAvg ?? 0) * t.ratingCount, 0);
   const withDesk = technicians.filter((t) => t.desks.length > 0);
@@ -234,7 +251,7 @@ export function buildOverview(input: {
   return {
     technicians,
     totals: {
-      orders: summary.total,
+      orders,
       grandTotal,
       doneTotal,
       summary,
@@ -243,7 +260,7 @@ export function buildOverview(input: {
       techs: withDesk.length,
       freeTechs: withDesk.filter((t) => !t.busy).length,
       busyTechs: withDesk.filter((t) => t.busy).length,
-      avgCheck: summary.total > 0 && grandTotal > 0 ? grandTotal / summary.total : null,
+      avgCheck: orders > 0 && grandTotal > 0 ? grandTotal / orders : null,
       today: { orders: todayRow?.count ?? 0, sum: todayRow?.sum ?? 0 },
       week: {
         orders: lastWeek.reduce((n, d) => n + d.count, 0),
@@ -292,13 +309,21 @@ export function monthlySeries(input: {
     let orders = 0;
     let grandTotal = 0;
     let doneTotal = 0;
+    let shared = NOTHING_SHARED;
     for (const doc of latest.values()) {
       if (doc.monthKey !== monthKey) continue;
       orders += doc.total ?? 0;
       grandTotal += doc.grandTotal ?? 0;
+      shared = addShared(shared, doc.shared);
       doneTotal += doneSumFromStatusSums(doc.statusSums, input.statusOptions);
     }
-    return { monthKey, current: false, orders, grandTotal, doneTotal };
+    return {
+      monthKey,
+      current: false,
+      orders: Math.round(orders - shared.total),
+      grandTotal: roundMoney(grandTotal - shared.sum),
+      doneTotal: roundMoney(doneTotal - shared.done),
+    };
   });
 }
 
@@ -352,13 +377,18 @@ export function placeOf<T extends { member: WorkspaceMember }>(ranked: T[], uid:
   return index < 0 ? null : index + 1;
 }
 
-/** By «Готово» money, then orders, then name — every technician with a desk. */
-export function rankByDone(technicians: OverviewTechnician[]): OverviewTechnician[] {
+/**
+ * By «Готово» money, then orders, then name — every technician with a desk.
+ * `noDataLast` — период ведут по Google-таблице: у кого цифр нет, тот ниже
+ * тех, у кого честный ноль, и места не занимает.
+ */
+export function rankByDone(technicians: OverviewTechnician[], noDataLast = false): OverviewTechnician[] {
   return technicians
     .filter((t) => t.desks.length > 0)
     .slice()
     .sort(
       (a, b) =>
+        (noDataLast ? Number(b.counted) - Number(a.counted) : 0) ||
         b.doneTotal - a.doneTotal ||
         b.summary.total - a.summary.total ||
         (a.member.nickname || a.member.name).localeCompare(b.member.nickname || b.member.name, "ru")

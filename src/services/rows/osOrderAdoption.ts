@@ -2,7 +2,7 @@ import { ensureOsDesk, findOsDeskOf, type OsDeskKeys } from "@/services/osDeskSe
 import { fetchPagesFresh, updatePageOsFieldKeys } from "@/services/pageService";
 import { fetchSubPageFresh } from "@/services/subPageService";
 import { currentMonthSubPageId, isMonthlyDesk } from "@/services/monthTabService";
-import { currentPeriodKeyOf } from "@/services/periodService";
+import { currentPeriodKeyOf, finOnlyOf } from "@/services/periodService";
 import { computeOsFieldKeys, sameOsFieldKeys } from "@/utils/osFieldKeys";
 import { DESK_ROWS_TABLE, supabaseRows } from "@/lib/supabaseRows";
 import { recordToRow, sbFetchAllPageRows, sbFetchRows, sbPatchRow } from "@/services/rows/supabaseRowStore";
@@ -404,6 +404,12 @@ export async function adoptOrdersToOsDesks(input: {
   };
   if (!usesSupabaseRows(workspaceId)) {
     throw new Error("Заказы переносятся только когда строки живут в Supabase");
+  }
+  // Столы ведут по таблице ОС — новых строк на столах ОС не заводим. Фоновая
+  // страховка Owner получает пустой отчёт и молчит, кнопка — причину.
+  if (finOnlyOf(workspaceId)) {
+    if (input.auto) return report;
+    throw new Error("Столы ведутся по таблице ОС — передавать заказы на столы ОС больше не нужно");
   }
 
   // Список столов — СВЕЖИЙ с сервера: неполный список молча оставил бы часть

@@ -10,7 +10,7 @@ import { fetchSubPages } from "@/services/subPageService";
 import { ensureFreezeStatus } from "@/services/workspaceService";
 import { toast } from "@/components/ui/sonner";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
-import { periodLabel, periodOfTabId, periodsOf, previousPeriodKey } from "@/utils/periods";
+import { isFinPeriod, periodLabel, periodOfTabId, periodsOf, previousPeriodKey } from "@/utils/periods";
 import { effectiveTechLoadKinds } from "@/utils/techLoad";
 
 // Session-wide: each desk/month is attempted once per page load, whatever
@@ -27,7 +27,8 @@ function enqueue(task: () => Promise<void>) {
  * Keeps every Технарь desk on its current-month tab (see monthTabService.ts).
  * The Owner's session maintains all Технарь desks — so opening the site on
  * the 1st rolls the whole team over — and a Технарь's session maintains
- * their own. Mounted once, in AppLayout.
+ * their own. Mounted once, in AppLayout. Месяц ведут по таблице ОС — не
+ * делает ничего: ни вкладок, ни автопереноса.
  *
  * Uses the REAL role: this is background maintenance the account is
  * genuinely allowed to do, not UI that a role simulation should hide.
@@ -55,6 +56,8 @@ export function useMonthTabAutopilot() {
 
   useEffect(() => {
     if (!ready || !activeWorkspaceId) return;
+    // До `attempted`: Owner выключит «только по таблице» посреди месяца — вкладки заведутся без перезагрузки.
+    if (isFinPeriod(monthKey, periodsOf(activeWorkspace))) return;
     for (const page of pages) {
       // Вкладка месяца на месте — но карта столбцов может отставать: у
       // столов, размеченных до появления «стола ОС», её нет вовсе, и ОС не

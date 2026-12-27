@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Section } from "@/components/ui/section";
 import { toast } from "@/components/ui/sonner";
 import { Switch } from "@/components/ui/switch";
+import { useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { coreMembersBackendFor, corePagesBackendFor } from "@/services/coreStore";
@@ -80,6 +81,8 @@ export default function DeskEditingPage() {
   const permissions = usePermissions();
   const { activeWorkspaceId, activeWorkspace, pages, members } = useWorkspace();
   const isOwner = permissions.actsAsOwner;
+  // Столы ведут по таблице: в «Своей» этого месяца нет, передавать ОС нечего.
+  const finOnly = useFinOnly();
   const mode = deskModeOf(activeWorkspace);
   const onSupabase = activeWorkspaceId ? usesSupabaseRows(activeWorkspaceId) : false;
   const [busy, setBusy] = useState<string | null>(null);
@@ -405,7 +408,7 @@ export default function DeskEditingPage() {
       >
         <p className="text-xs leading-5 text-muted-foreground">
           На столах «Заполняет сам» заказ с ником ОС сам появляется у ОС, а правки и статус доезжают за пару секунд.
-          «Передать ОС» нужна после «Вернуть» и для остальных столов.
+          {finOnly ? "Этот месяц столы ведут по таблице ОС — новые заказы здесь не появятся." : "«Передать ОС» нужна после «Вернуть» и для остальных столов."}
         </p>
         {techSyncBlock && (
           <p className="mt-2 text-xs font-medium text-warning" data-tech-sync-block>
@@ -432,8 +435,8 @@ export default function DeskEditingPage() {
             <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти технаря или стол" className="h-10 pl-8" />
           </div>
           <p className="mt-2 text-xs leading-5 text-muted-foreground">
-            «Заполняет сам» открывает технарю весь его стол в любом режиме — и заказы, которые выдал ОС. «Передать ОС» уводит
-            его заказы текущего месяца с ником ОС в столы ОС; «Вернуть» делает заказы ОС обычными строками технаря.
+            «Заполняет сам» открывает технарю весь его стол в любом режиме — и заказы, которые выдал ОС.{" "}
+            {finOnly ? null : "«Передать ОС» уводит его заказы текущего месяца с ником ОС в столы ОС; "}«Вернуть» делает заказы ОС обычными строками технаря.
           </p>
         </div>
         {shown.length === 0 ? (
@@ -477,7 +480,7 @@ export default function DeskEditingPage() {
                         ) : state.status === "error" ? (
                           <span className="text-destructive">не прочиталось</span>
                         ) : c?.noMonthTab ? (
-                          "нет вкладки этого месяца"
+                          finOnly ? "этот месяц — в «Финстоле»" : "нет вкладки этого месяца"
                         ) : (
                           <span className="font-mono tabular-nums">
                             заказов {c?.total ?? 0} · ведёт ОС {c?.managed ?? 0}
@@ -498,17 +501,19 @@ export default function DeskEditingPage() {
                       />
                       Заполняет сам
                     </label>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="min-h-11 gap-1.5 sm:min-h-0"
-                      disabled={disabled || !onSupabase || c?.adoptable === 0 || Boolean(c?.noMonthTab)}
-                      onClick={() => void adoptDesk(d)}
-                      title="Заказы текущего месяца с ником ОС — в столы ОС"
-                    >
-                      {busy === `adopt:${d.page.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                      Передать ОС
-                    </Button>
+                    {finOnly ? null : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="min-h-11 gap-1.5 sm:min-h-0"
+                        disabled={disabled || !onSupabase || c?.adoptable === 0 || Boolean(c?.noMonthTab)}
+                        onClick={() => void adoptDesk(d)}
+                        title="Заказы текущего месяца с ником ОС — в столы ОС"
+                      >
+                        {busy === `adopt:${d.page.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                        Передать ОС
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       size="sm"
@@ -530,10 +535,12 @@ export default function DeskEditingPage() {
 
       <Section eyebrow="Для всех" title="Перенос заказов между технарями и ОС">
         <div className="flex flex-wrap gap-2">
-          <Button className="min-h-11 gap-1.5 sm:min-h-0" onClick={() => void adoptAll()} disabled={disabled || !onSupabase}>
-            {busy === "__adoptAll" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowLeftRight className="h-4 w-4" />}
-            Технари → ОС: передать все заказы
-          </Button>
+          {finOnly ? null : (
+            <Button className="min-h-11 gap-1.5 sm:min-h-0" onClick={() => void adoptAll()} disabled={disabled || !onSupabase}>
+              {busy === "__adoptAll" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowLeftRight className="h-4 w-4" />}
+              Технари → ОС: передать все заказы
+            </Button>
+          )}
           <Button variant="outline" className="min-h-11 gap-1.5 sm:min-h-0" onClick={() => void releaseAll()} disabled={disabled || !onSupabase}>
             {busy === "__releaseAll" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Users className="h-4 w-4" />}
             ОС → технари: вернуть все заказы

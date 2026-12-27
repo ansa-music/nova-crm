@@ -502,6 +502,8 @@ interface DataTableProps {
    * «Добавить строку» и «Быстрый заказ» технарю не показываем.
    */
   ordersFromOsOnly?: boolean;
+  /** «Прошлые месяцы»: прежние строки правят, новых не заводят — ни кнопкой, ни клавишей, ни вставкой. */
+  noNewRows?: boolean;
   /**
    * Технарь заполняет этот стол сам (Owner: «технари заполняют сами» — всем
    * или этому столу): строки-заказы ОС он тоже правит (см. `OsManagedContext`).
@@ -621,7 +623,7 @@ function normalizeContact(raw: string, type: "phone" | "email" | string): string
   return v.toLowerCase();
 }
 
-export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, userId, userName, subPageId, focusRowId, focusOpenCard = false, manualRowOrder = false, viewer, renderRowPanel, ordersFromOsOnly = false, techFills = false, onSummaryChange, onActionsChange, cellPickerKeys, onOpenCellPicker, cellAction, cellAddon, lockedKeys, cardMeta, cellDisplay, cardFooter, rowCardHiddenKeys, tabNames, canMarkRowDone, groupHint, emptyState, studio = false, studioOrders = false }: DataTableProps) {
+export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, userId, userName, subPageId, focusRowId, focusOpenCard = false, manualRowOrder = false, viewer, renderRowPanel, ordersFromOsOnly = false, noNewRows = false, techFills = false, onSummaryChange, onActionsChange, cellPickerKeys, onOpenCellPicker, cellAction, cellAddon, lockedKeys, cardMeta, cellDisplay, cardFooter, rowCardHiddenKeys, tabNames, canMarkRowDone, groupHint, emptyState, studio = false, studioOrders = false }: DataTableProps) {
   // Внешний выбор ячейки: колбэк стабилен (через ref), иначе каждый рендер
   // стола перерисовывал бы все строки — TableRow сравнивает пропсы.
   const cellPickerRef = useRef(onOpenCellPicker);
@@ -2023,6 +2025,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   // непоследней странице Enter/Tab новую строку не заводит — её не было бы
   // видно, и пустышки копились бы в базе.
   const newRowWouldHide =
+    noNewRows ||
     hasNarrowingFilters ||
     (!groups && Number.isFinite(pageSize) && (pageIndex + 1) * pageSize < processedRows.length);
 
@@ -2411,7 +2414,10 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
 
     const missingRows = startRowIdx + matrix.length - rowIds.length;
     let effectiveRowIds = rowIds;
-    if (missingRows > 0) {
+    if (missingRows > 0 && noNewRows) {
+      matrix = matrix.slice(0, rowIds.length - startRowIdx);
+      toast.info("Вставлено только в имеющиеся строки — новых здесь не заводим");
+    } else if (missingRows > 0) {
       const create =
         opts?.createMissing ??
         (await confirmDialog({
@@ -2550,6 +2556,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       columns: displayColumns,
       guess,
       availableRows: Math.max(0, rowIds.length - startRowIdx),
+      noNewRows,
       sourceLabel: internal ? internal.source.name : "буфера обмена",
     });
   }
@@ -2567,7 +2574,8 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
     }
     const used = result.mapping.filter(Boolean).length;
     await applyMatrixPasteAt(body, start.rowIdx, 0, { colKeys: result.mapping, createMissing: result.createMissing });
-    toast.success(`Вставлено: ${body.length} стр. в ${used} стб.`);
+    const fits = noNewRows || !result.createMissing ? Math.min(body.length, request.availableRows) : body.length;
+    toast.success(`Вставлено: ${fits} стр. в ${used} стб.`);
   }
 
   function clearSelectedCells() {
@@ -2838,7 +2846,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   }
 
   async function insertRowRelative(anchorId: string, where: "above" | "below") {
-    if (!canEdit) return;
+    if (!canEdit || noNewRows) return;
     // Position follows what's on screen in the ledger view, and needs a
     // manual order to stick. The ledger alone would have put the new row at
     // the bottom whatever "above"/"below" said.
@@ -3723,8 +3731,8 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   const onActionsChangeRef = useRef(onActionsChange);
   onActionsChangeRef.current = onActionsChange;
   const hasActionsListener = Boolean(onActionsChange);
-  const canAddRowAction = canEdit && !ordersFromOsOnly;
-  const canQuickOrderAction = canEdit && !ordersFromOsOnly;
+  const canAddRowAction = canEdit && !ordersFromOsOnly && !noNewRows;
+  const canQuickOrderAction = canAddRowAction;
   // На весь экран / иммерсивно шапка стола скрыта вместе с её «+ Заказ» —
   // тогда кнопку рисует тулбар, иначе быстрый заказ было бы неоткуда открыть.
   const chromeHidden = useUiStore((s) => s.tableFullscreen || s.tableImmersive);
@@ -3940,7 +3948,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
   }
 
   async function handleDuplicateRowById(rowId: string | null | undefined) {
-    if (!rowId || !canEdit) return;
+    if (!rowId || !canEdit || noNewRows) return;
     const row = rows.find((r) => r.id === rowId);
     if (!row) return;
     const copy = await duplicateRowService(workspaceId, page.id, row, nextRowOrder());
@@ -4831,7 +4839,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
         onRowResizeStart={rowHandlers.onRowResizeStart}
         onContextMenuOpen={handleContextMenuOpen}
         onExpandRow={setExpandedRowId}
-        onDuplicateRow={rowHandlers.onDuplicateRow}
+        onDuplicateRow={noNewRows ? undefined : rowHandlers.onDuplicateRow}
         onDeleteRow={rowHandlers.onDeleteRow}
         onCopyDiskUrl={rowHandlers.onCopyDiskUrl}
         diskUrl={diskColumn ? (parseHttpUrl(String(row.cells[diskColumn.key] ?? ""))?.href ?? null) : null}
@@ -4844,8 +4852,8 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
         anyChecked={selectedRowIds.size > 0}
         zebra={index % 2 === 1}
         onMarkDone={rowHandlers.onMarkDone}
-        onInsertRowAbove={rowHandlers.onInsertRowAbove}
-        onInsertRowBelow={rowHandlers.onInsertRowBelow}
+        onInsertRowAbove={noNewRows ? undefined : rowHandlers.onInsertRowAbove}
+        onInsertRowBelow={noNewRows ? undefined : rowHandlers.onInsertRowBelow}
         onMoveRow={rowHandlers.onMoveRow}
         onCopyRow={rowHandlers.onCopyRow}
         expandedColKey={expandedTextCell?.rowId === row.id ? expandedTextCell.colKey : null}
@@ -4966,7 +4974,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
         density={density}
         onDensityChange={handleDensityChange}
         onAddRow={handleAddRow}
-        canAddRows={!ordersFromOsOnly}
+        canAddRows={!ordersFromOsOnly && !noNewRows}
         onQuickOrder={canQuickOrderAction ? () => deskActionsRef.current.quickOrder() : undefined}
         quickOrderButton={chromeHidden}
         highlightCount={highlightedRowIds.length}
@@ -5042,7 +5050,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
           tabNames={tabNames}
           emptyText={emptyState ? [emptyState.title, emptyState.description].filter(Boolean).join(". ") : undefined}
           onAddOrder={
-            canEdit && !ordersFromOsOnly
+            canAddRowAction
               ? () => {
                   setQuickOrderStatus(null);
                   setQuickOrderOpen(true);
@@ -5060,7 +5068,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
           onOpenRow={setExpandedRowId}
           tabNames={tabNames}
           onAddOrder={
-            canEdit && !ordersFromOsOnly
+            canAddRowAction
               ? (statusValue) => {
                   setQuickOrderStatus(statusValue);
                   setQuickOrderOpen(true);
@@ -5221,7 +5229,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
                                   : undefined
                             }
                             action={
-                              canEdit ? (
+                              canEdit && !noNewRows ? (
                                 <Button size="sm" className="gap-1.5" onClick={handleAddRow}>
                                   <Plus className="h-3.5 w-3.5" /> Добавить строку
                                 </Button>
@@ -5252,7 +5260,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
                     <ContextMenuItem onClick={handleCopySelectedRows}>
                       <Copy className="h-3.5 w-3.5" /> Копировать выбранные ({selectedRowIds.size})
                     </ContextMenuItem>
-                    <ContextMenuItem onClick={() => void handleDuplicateSelected()} disabled={!canEdit}>
+                    <ContextMenuItem onClick={() => void handleDuplicateSelected()} disabled={!canEdit || noNewRows}>
                       <CopyPlus className="h-3.5 w-3.5" /> Дублировать выбранные
                     </ContextMenuItem>
                     {kanbanStatusColumn && (
@@ -5321,18 +5329,18 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
                   </>
                 )}
                 <ContextMenuSeparator />
-                <ContextMenuItem onClick={handleDuplicateRow} disabled={!canEdit}>
+                <ContextMenuItem onClick={handleDuplicateRow} disabled={!canEdit || noNewRows}>
                   Дублировать строку <ContextMenuShortcut>Ctrl+Shift+D</ContextMenuShortcut>
                 </ContextMenuItem>
                 <ContextMenuItem
                   onClick={() => void insertRowRelative(contextRowIdRef.current ?? activeCell?.rowId ?? "", "above")}
-                  disabled={!canEdit}
+                  disabled={!canEdit || noNewRows}
                 >
                   Вставить строку сверху <ContextMenuShortcut>Ctrl+Shift+Enter</ContextMenuShortcut>
                 </ContextMenuItem>
                 <ContextMenuItem
                   onClick={() => void insertRowRelative(contextRowIdRef.current ?? activeCell?.rowId ?? "", "below")}
-                  disabled={!canEdit}
+                  disabled={!canEdit || noNewRows}
                 >
                   Вставить строку снизу <ContextMenuShortcut>Ctrl+Enter</ContextMenuShortcut>
                 </ContextMenuItem>
@@ -5440,7 +5448,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
       </DndContext>
       )}
 
-      {canEdit && !ordersFromOsOnly && viewMode === "table" && processedRows.length > 0 && (
+      {canAddRowAction && viewMode === "table" && processedRows.length > 0 && (
         <button
           type="button"
           // В Signature скрыта: та же «Строка» уже стоит в тулбаре — одна кнопка на действие.
@@ -5633,7 +5641,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
             ? markRowDone
             : undefined
         }
-        onDuplicate={(id) => void handleDuplicateRowById(id)}
+        onDuplicate={noNewRows ? undefined : (id) => void handleDuplicateRowById(id)}
         onMoveRow={canReorderRows ? moveRowBy : undefined}
         canMoveUp={expandedRowId ? rowMoveTarget(expandedRowId, "up") !== -1 : false}
         canMoveDown={expandedRowId ? rowMoveTarget(expandedRowId, "down") !== -1 : false}
@@ -5716,7 +5724,7 @@ export function DataTable({ workspaceId, page, rows, canEdit, canEditStructure, 
         otherOptionColumns={bulkOtherOptionColumns}
         onSetOptionValue={handleBulkOptionValue}
         onCopy={handleCopySelectedRows}
-        onDuplicate={() => void handleDuplicateSelected()}
+        onDuplicate={noNewRows ? undefined : () => void handleDuplicateSelected()}
         onExportCsv={handleExportSelectedCsv}
         onHighlight={bulkHighlightIds.length > 0 ? handleBulkHighlight : undefined}
         highlightOff={!bulkHighlightOn}

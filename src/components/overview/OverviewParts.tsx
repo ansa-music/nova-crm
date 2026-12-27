@@ -7,7 +7,7 @@ import { ScoreMeter } from "@/components/technicians/ScoreRating";
 import { cn } from "@/utils/cn";
 import { AMOUNTS_HIDDEN, HIDDEN_AMOUNT, currencySymbol, formatCurrency, formatNumber } from "@/utils/format";
 import { personLabel } from "@/utils/peopleDesks";
-import { NO_STATUS_KEY } from "@/utils/techLoad";
+import { findStatusOption, NO_STATUS_KEY } from "@/utils/techLoad";
 import type { OverviewDay, OverviewMonth, OverviewOsShare, OverviewTechnician } from "@/utils/overviewStats";
 import { formatScore, type StatusOption, type WorkspaceMember } from "@/types";
 import { bonusForPlace } from "@/utils/overviewStats";
@@ -262,6 +262,7 @@ export function DoneLeaderboard({
   myUid,
   bonuses = [],
   studio = false,
+  noDataLabel = null,
 }: {
   ranked: OverviewTechnician[];
   myUid: string;
@@ -269,6 +270,8 @@ export function DoneLeaderboard({
   bonuses?: readonly number[];
   /** «NOVA Studio» — подписи про менеджеров вместо технарей. */
   studio?: boolean;
+  /** Чем подписать того, чьих цифр за период нет; null — как нули. */
+  noDataLabel?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const leader = ranked[0]?.doneTotal ?? 0;
@@ -293,6 +296,7 @@ export function DoneLeaderboard({
       ) : (
         <ol className="flex flex-col gap-2.5">
           {shown.map((tech, i) => {
+            const noData = noDataLabel !== null && !tech.counted;
             const share = tech.grandTotal > 0 ? Math.round((tech.doneTotal / tech.grandTotal) * 100) : null;
             return (
               <li
@@ -300,15 +304,19 @@ export function DoneLeaderboard({
                 className={cn("rounded-xl px-2 py-1.5", tech.member.uid === myUid && "bg-primary/[0.07] ring-1 ring-primary/25")}
               >
                 <div className="flex items-center gap-2.5">
-                  <PlaceBadge place={i + 1} />
+                  {noData ? <span className="w-6 shrink-0" aria-hidden /> : <PlaceBadge place={i + 1} />}
                   <Person
                     tech={tech}
                     me={tech.member.uid === myUid}
-                    sub={`${formatNumber(tech.summary.total)} ${ordersWord(tech.summary.total)}${share !== null ? ` · ${share}% от общей суммы` : ""}`}
+                    sub={
+                      noData
+                        ? noDataLabel
+                        : `${formatNumber(tech.summary.total)} ${ordersWord(tech.summary.total)}${share !== null ? ` · ${share}% от общей суммы` : ""}`
+                    }
                   />
                   <div className="flex shrink-0 flex-col items-end gap-1">
-                    <p className="text-right text-sm font-semibold tabular-nums" title={formatCurrency(tech.doneTotal)}>
-                      {formatMoneyCompact(tech.doneTotal)}
+                    <p className="text-right text-sm font-semibold tabular-nums" title={noData ? undefined : formatCurrency(tech.doneTotal)}>
+                      {noData ? "—" : formatMoneyCompact(tech.doneTotal)}
                     </p>
                     {bonusForPlace(bonuses, i, tech.doneTotal) > 0 ? (
                       <BonusChip amount={bonusForPlace(bonuses, i, tech.doneTotal)} />
@@ -344,19 +352,19 @@ export function RatingLeaderboard({
   ranked,
   unrated,
   myUid,
+  emptyText = "Оценок пока нет. ОС ставят оценку от 1 до 10 каждому своему заказу — в карточке заказа на своём столе или на «Технари».",
 }: {
   ranked: OverviewTechnician[];
   unrated: OverviewTechnician[];
   myUid: string;
+  emptyText?: string;
 }) {
   const [open, setOpen] = useState(false);
   const shown = open ? ranked : ranked.slice(0, LEADERBOARD_PREVIEW);
   return (
     <Panel eyebrow="Рейтинг" title="По оценкам заказов">
       {ranked.length === 0 ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">
-          Оценок пока нет. ОС ставят оценку от 1 до 10 каждому своему заказу — в карточке заказа на своём столе или на «Технари».
-        </p>
+        <p className="py-6 text-center text-sm text-muted-foreground">{emptyText}</p>
       ) : (
         <ol className="flex flex-col gap-2.5">
           {shown.map((tech, i) => (
@@ -428,7 +436,18 @@ function DayTooltip({
 
 const axisTick = { fontSize: 11, fill: "hsl(var(--muted-foreground))" };
 
-export function DailyChart({ days, today, monthName }: { days: OverviewDay[]; today: number; monthName: string }) {
+export function DailyChart({
+  days,
+  today,
+  monthName,
+  fin = false,
+}: {
+  days: OverviewDay[];
+  today: number;
+  monthName: string;
+  /** Месяц ведут по Google-таблице: заказ без даты ни на какой день не ложится. */
+  fin?: boolean;
+}) {
   const [metricChoice, setMetric] = useState<"count" | "sum">("count");
   // «Скрыть суммы»: только штуки — столбики сумм выдали бы соотношение денег.
   const metric = AMOUNTS_HIDDEN ? "count" : metricChoice;
@@ -528,7 +547,11 @@ export function DailyChart({ days, today, monthName }: { days: OverviewDay[]; to
         </div>
       )}
       {hasData && !asTable && (
-        <p className="mt-2 text-[11px] text-muted-foreground">Ярче — сегодня. По дате заказа, а если её нет — по дню, когда строку создали.</p>
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          {fin
+            ? "Ярче — сегодня. По дате заказа; заказов без даты здесь нет."
+            : "Ярче — сегодня. По дате заказа, а если её нет — по дню, когда строку создали."}
+        </p>
       )}
     </Panel>
   );
@@ -631,6 +654,7 @@ export function LoadChart({
   myUid,
   linkDesks,
   studio = false,
+  noDataLabel = null,
 }: {
   technicians: OverviewTechnician[];
   showPayment: boolean;
@@ -638,6 +662,8 @@ export function LoadChart({
   linkDesks: boolean;
   /** «NOVA Studio» — подписи про менеджеров вместо технарей. */
   studio?: boolean;
+  /** Чем подписать того, чьих цифр за период нет; null — как заказов нет. */
+  noDataLabel?: string | null;
 }) {
   const segments = LOAD_SEGMENTS.filter((s) => showPayment || s.kind !== "payment");
   const rows = technicians
@@ -665,6 +691,7 @@ export function LoadChart({
         <ul className="flex flex-col gap-2">
           {rows.map(({ tech, shown }) => {
             const name = personLabel(tech.member) || tech.member.email;
+            const noData = noDataLabel !== null && !tech.counted && shown === 0;
             return (
               <li key={tech.member.uid} className="grid grid-cols-[minmax(0,7.5rem)_1fr_2.25rem] items-center gap-2 sm:grid-cols-[minmax(0,10rem)_1fr_2.5rem]">
                 <span className={cn("truncate text-xs", tech.member.uid === myUid ? "font-medium text-primary" : "text-foreground/90")}>
@@ -689,9 +716,15 @@ export function LoadChart({
                       />
                     );
                   })}
-                  {shown === 0 && <span className="h-full w-full rounded-[4px] bg-muted/60" title={`${name}: заказов нет`} />}
+                  {shown === 0 && !noData && (
+                    <span className="h-full w-full rounded-[4px] bg-muted/60" title={`${name}: заказов нет`} />
+                  )}
+                  {noData && (
+                    <span className="whitespace-nowrap text-[11px] leading-[14px] text-muted-foreground">{noDataLabel}</span>
+                  )}
                 </div>
-                <span className="text-right text-xs tabular-nums text-muted-foreground">{tech.summary.total}</span>
+                {/* «В работе» бывает больше, чем заказов за месяц: остатки прошлых месяцев из таблицы. */}
+                <span className="text-right text-xs tabular-nums text-muted-foreground">{noData ? "—" : Math.max(tech.summary.total, shown)}</span>
               </li>
             );
           })}
@@ -719,12 +752,11 @@ export function StatusBars({
       rows.push({ key: raw, label: "Без статуса", color: null, count, rank: 999 });
       continue;
     }
-    const lower = raw.toLowerCase();
-    const option = statusOptions.find((o) => o.value === raw) ?? statusOptions.find((o) => o.label.toLowerCase() === lower);
+    const option = findStatusOption(raw, statusOptions);
     const key = option?.value ?? raw;
     const existing = rows.find((r) => r.key === key);
     if (existing) existing.count += count;
-    else rows.push({ key, label: option?.label ?? raw, color: option?.color ?? null, count, rank: option ? statusOptions.indexOf(option) : 998 });
+    else rows.push({ key, label: option?.label ?? raw, color: option?.color ?? null, count, rank: option && statusOptions.includes(option) ? statusOptions.indexOf(option) : 998 });
   }
   rows.sort((a, b) => a.rank - b.rank);
   const max = Math.max(1, ...rows.map((r) => r.count));

@@ -4,6 +4,7 @@ import { ArrowRightLeft, Send, Undo2 } from "lucide-react";
 import { AccessDenied } from "@/components/common/AccessDenied";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
 import { describeOsDispatch, useCanSeeOsDispatchLog } from "@/hooks/useOsDispatchLogWatch";
+import { useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { useUrlState } from "@/hooks/useUrlState";
 import { deskFromLocation, deskNavState, deskRowHref } from "@/utils/deskLinks";
 import { toast } from "@/components/ui/sonner";
@@ -34,11 +35,13 @@ const KIND_TONE: Record<OsDispatchKind, string> = {
  * «Выдачи ОС» — мониторинг выборочных выдач заказов для Тимлида и Owner
  * (просьба Nurba 23.09.2026). Сюда попадает каждый заказ, который ОС отдал со
  * своего стола выбранному технарю, смена технаря и снятие заказа. Заказы,
- * отданные через биржу, живут на «Заказах».
+ * отданные через биржу, живут на «Заказах». Столы ведутся по таблице ОС —
+ * отдавать со стола больше нечего, и журнал остаётся историей.
  */
 export default function OsDispatchPage() {
   const t = useTerms();
   const canSee = useCanSeeOsDispatchLog();
+  const finOnly = useFinOnly();
   const log = useSyncExternalStore(subscribeOsDispatchLogState, osDispatchLogState);
   // Фильтр — в адресе (`?f=today`): F5 и ссылка коллеге открывают тот же.
   const [filter, setFilter] = useUrlState<Filter>("f", "all", { values: FILTERS });
@@ -97,7 +100,11 @@ export default function OsDispatchPage() {
       <PageHeader
         eyebrow="Мониторинг"
         title="Выдачи ОС"
-        description="Каждый заказ, который ОС отдал со своего стола выбранному технарю, — сразу, как это случилось. Смена технаря и снятие заказа — тоже здесь. Заказы через биржу — на «Заказах»."
+        description={
+          finOnly
+            ? "История прошлых месяцев: заказы, которые ОС отдавали технарям со своих столов. Теперь технаря вписывают в таблицу ОС — в этот список такие выдачи не попадают. Заказы через биржу — на «Заказах»."
+            : "Каждый заказ, который ОС отдал со своего стола выбранному технарю, — сразу, как это случилось. Смена технаря и снятие заказа — тоже здесь. Заказы через биржу — на «Заказах»."
+        }
         filters={
           <div className="flex flex-wrap gap-2">
             {chips.map((chip) => (
@@ -124,8 +131,12 @@ export default function OsDispatchPage() {
           {filter === "all"
             ? log.fromCache
               ? "Загружаю…"
-              : "Выборочных выдач пока не было."
-            : (filter === "today" ? !todayComplete : incomplete)
+              : finOnly
+                ? "Выдач со столов ОС не было. Теперь технаря вписывают в таблицу ОС, и сюда такие выдачи не попадают."
+                : "Выборочных выдач пока не было."
+            : finOnly && filter === "today" && todayComplete
+              ? "Сегодня пусто: технаря теперь вписывают в таблицу ОС, и сюда такие выдачи не попадают."
+              : (filter === "today" ? !todayComplete : incomplete)
               ? "Среди загруженных выдач таких нет."
               : "Здесь пусто."}
         </p>

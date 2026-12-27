@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { useSiteConfig } from "@/config/siteTerms";
 import { isModuleEnabled } from "@/types/siteConfig";
 import { sbDeliverOrder, subscribeLiveOrdersFeed, useOrdersBackend } from "@/services/orderStore";
@@ -16,7 +17,8 @@ const RETRY_MS = 60_000;
  * закрыли на полуслове, пропала связь, «Рандом» записал победителя в базе, а
  * показать не успел. Сессии руководства и ОС-автора просят базу доложить его
  * (`order_deliver` — повтор безопасен). Свои заказы технарь забирает сам
- * (useOrderAutoPickup), заказы со стола ОС везёт useOsExchangeHandoff.
+ * (useOrderAutoPickup), заказы со стола ОС везёт useOsExchangeHandoff — кроме
+ * финского периода: строк нет, и базе всё равно, откуда заказ.
  *
  * Отдельного слушателя нет: читает общий поток живых заказов вкладки.
  */
@@ -27,6 +29,7 @@ export function useOrderDeliverySweep() {
   const ordersOn = isModuleEnabled(useSiteConfig(), "orders");
   const backend = useOrdersBackend(activeWorkspaceId);
   const uid = profile?.uid ?? "";
+  const finOnly = useFinOnly();
   const lead = permissions.upkeepRetire;
   const enabled = Boolean(
     ordersOn && activeWorkspaceId && uid && permissions.isResolved && backend === "supabase" && (lead || permissions.hasRole("os"))
@@ -89,7 +92,7 @@ export function useOrderDeliverySweep() {
             o.status === "assigned" &&
             Boolean(o.assignedUid) &&
             o.assignedUid !== uid &&
-            !o.osSource &&
+            (finOnly || !o.osSource) &&
             (leadRef.current || o.createdBy === uid)
         );
         const alive = new Set(waiting.map(keyOf));
@@ -104,5 +107,5 @@ export function useOrderDeliverySweep() {
       if (timer) clearTimeout(timer);
       stop();
     };
-  }, [enabled, activeWorkspaceId, uid]);
+  }, [enabled, activeWorkspaceId, uid, finOnly]);
 }

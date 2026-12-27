@@ -249,9 +249,9 @@ select tst.expect('«Али+» можно связать', tst.dor_as('DO', 'tec
 delete from public.os_sheet_people where workspace_id = 'WDO';
 update public.core_docs set data = data - 'techNick' where workspace_id = 'WDO' and kind = 'member' and id = 'T4';
 
--- Ник переименовали в списке — старая копия у человека больше не считается.
+-- Ник переименовали — строки таблицы со старым именем остаются за человеком (20261078).
 update public.core_docs set data = jsonb_set(data, '{responsibleOptions,0,label}', '"Веста Н"') where workspace_id = 'WDO' and kind = 'workspace';
-select tst.expect('старое имя ника — уже не его', tst.dor_rows('S1', 'osdesk_S1', 0) || tst.dor('S1', 'osdesk_S1', '->''names'''), '["Веста Н"]');
+select tst.expect('старое имя ника — всё ещё его', tst.dor_rows('S1', 'osdesk_S1', 0) || tst.dor('S1', 'osdesk_S1', '->''names'''), 'Клиент А,Клиент Б,Клиент Е,Клиент Ж["Веста", "Веста Н"]');
 update public.core_docs set data = jsonb_set(data, '{responsibleOptions,0,label}', '"Веста"') where workspace_id = 'WDO' and kind = 'workspace';
 
 -- Выключатель Owner.

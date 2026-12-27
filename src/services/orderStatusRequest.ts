@@ -1,6 +1,7 @@
 import { sendNotification } from "@/services/notificationService";
 import { submitOrderRequest, type NewOrderRequest } from "@/services/orderRequestService";
 import { patchTechOrderRow } from "@/services/pageService";
+import { finOnlyOf } from "@/services/periodService";
 import { memberHasRole, type PageRow, type WorkspaceMember } from "@/types";
 import { deskRowHref } from "@/utils/deskLinks";
 
@@ -41,6 +42,10 @@ export async function requestOrderStatus(input: {
   const osUid = managed ? (row.osUid as string) : (input.osUid ?? "");
   if (!osUid) {
     throw new Error("У заказа нет ОС — просить некого");
+  }
+  // Такую просьбу ОС выполняет, забирая заказ на свой стол, а новых строк там больше не заводят.
+  if (!managed && finOnlyOf(input.workspaceId)) {
+    throw new Error("ОС не взял этот заказ на свой стол, а теперь заказы ведутся в таблице ОС — поставьте статус сами или попросите Owner");
   }
   const request: NewOrderRequest = {
     kind: "status",

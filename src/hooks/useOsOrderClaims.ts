@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { toast } from "@/components/ui/sonner";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { currentPeriodKeyOf } from "@/services/periodService";
+import { currentPeriodKeyOf, finOnlyOf } from "@/services/periodService";
 import { sendNotification } from "@/services/notificationService";
 import { osDeskId } from "@/services/osDeskService";
 import { openOsDeskCurrentTab, type OsDeskTab } from "@/services/rows/osDeskIssue";
@@ -149,9 +149,11 @@ function cellOf(row: ClaimPick["candidate"]["row"], key: string | undefined): st
 /**
  * Один заход: спросить базу, отобрать годные строки, забрать (не больше
  * `CLAIM_MAX_PER_RUN`), сказать ОС и технарям. `ClaimUnsupportedError` —
- * наружу (SQL не вставлен).
+ * наружу (SQL не вставлен). Столы ведут по таблице ОС — не забираем ничего и
+ * молчим: новых строк на столе ОС больше не заводим.
  */
 export async function runOsClaimPass(ctx: OsClaimContext): Promise<OsClaimPassResult> {
+  if (finOnlyOf(ctx.workspaceId)) return { claimed: 0, waitMs: null };
   const candidates = await sbFetchOsClaimable(ctx.workspaceId);
   if (candidates.length === 0) {
     ctx.seen.clear();
@@ -528,6 +530,9 @@ export async function claimRowForRequest(input: {
 }): Promise<ClaimedForRequest> {
   if (!usesSupabaseRows(input.workspaceId)) throw new Error("Заказ можно взять себе только когда строки в Supabase");
   if (!input.osNickValue) throw new Error("У вас не закреплён ник ОС — попросите Owner или Тимлида на «Команде»");
+  if (finOnlyOf(input.workspaceId)) {
+    throw new Error("Заказы теперь ведутся в таблице ОС — взять этот к себе на стол нельзя. Поменяйте его в таблице, а просьбу отклоните.");
+  }
   let candidates;
   try {
     candidates = (await sbFetchOsClaimable(input.workspaceId, 1000)).filter(

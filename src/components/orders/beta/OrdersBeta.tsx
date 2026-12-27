@@ -145,10 +145,14 @@ export function OrdersBeta({ model }: { model: OrdersBetaModel }) {
         ? "Выданных заказов нет"
         : model.historyHasMore
           ? tab === "taken"
-            ? "Среди последних заказов в столы ничего не забрали"
+            ? model.finOnly
+              ? "Среди последних заказов выданных нет"
+              : "Среди последних заказов в столы ничего не забрали"
             : "Среди последних заказов отменённых нет"
           : tab === "taken"
-            ? "В столы пока ничего не забрали"
+            ? model.finOnly
+              ? "Технарям пока ничего не выдали"
+              : "В столы пока ничего не забрали"
             : "Отменённых нет";
 
   return (
@@ -161,7 +165,7 @@ export function OrdersBeta({ model }: { model: OrdersBetaModel }) {
         </header>
       )}
 
-      <OrderSteps tab={tab} counts={counts} onPick={setTab} />
+      <OrderSteps tab={tab} counts={counts} finOnly={model.finOnly} onPick={setTab} />
 
       <div className="mb-3 flex min-h-9 min-w-0 flex-wrap items-center gap-2">
         {model.canClaim && tab === "open" && (

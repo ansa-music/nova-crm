@@ -48,7 +48,7 @@ function emit() {
  */
 function orderKeyOf(item: OrderPopupItem): string {
   return item.title
-    .replace(/^(Вам выдан заказ|Новый заказ):\s*/i, "")
+    .replace(/^(Вам выдан заказ|Заказ ваш|Новый заказ):\s*/i, "")
     .replace(/^Заказ\s+/i, "")
     .replace(/\s+открыт всем$/i, "")
     .trim()
@@ -86,9 +86,9 @@ function snapshot() {
   return queue;
 }
 
-/** «Вам выдан заказ: …». */
+/** «Вам выдан заказ: …» или «Заказ ваш: …» (столы по таблице, строки на столе нет). */
 export function isAssignedOrderNotification(n: Pick<Notification, "title">): boolean {
-  return /^Вам выдан заказ/i.test(n.title);
+  return /^(Вам выдан заказ|Заказ ваш)/i.test(n.title);
 }
 
 /** Уведомление про заказ → окно. «Отклик» и «отозван» — не окно, а обычный тост. */
@@ -171,7 +171,7 @@ export function OrderPopupHost() {
         </span>
         <div className="min-w-0 flex-1">
           <p className="eyebrow">{current.eyebrow ?? (current.assigned ? "Вам выдан заказ" : freshEyebrow)}</p>
-          <p className="mt-0.5 text-[15px] font-semibold leading-snug">{current.title.replace(/^(Вам выдан заказ|Новый заказ):\s*/i, "")}</p>
+          <p className="mt-0.5 text-[15px] font-semibold leading-snug">{current.title.replace(/^(Вам выдан заказ|Заказ ваш|Новый заказ):\s*/i, "")}</p>
           {current.body ? <p className="mt-1 text-[13px] leading-snug text-muted-foreground">{current.body}</p> : null}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button

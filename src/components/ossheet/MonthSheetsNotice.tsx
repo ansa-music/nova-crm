@@ -1,16 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { currentMonthKey } from "@/services/monthTabService";
 import { fetchOsSheetConfig, osSheetErrorText, saveOsSheetOptions, type OsSheetConfig } from "@/services/osSheetService";
-import { missedMonthSheets, newestMonthSheets, pickForNewMonth, sheetMonth } from "@/utils/deskOriginal";
+import { missedMonthSheets, monthWord, newestMonthSheets, pickForNewMonth, sheetMonth } from "@/utils/deskOriginal";
 
 /** Пока плашка нужна: код в таблице могли заменить, листы — уже передать. */
 const REFRESH_MS = 30_000;
 
 /** «декабрь» — месяц, который назван в листе. */
-const monthName = (sheet: string) => new Date(2000, sheetMonth(sheet) - 1, 1).toLocaleDateString("ru-RU", { month: "long" });
+const monthName = (sheet: string) => monthWord(sheetMonth(sheet));
 
 /**
  * «Показан октябрь, в таблице уже декабрь» — только Owner, над листами
@@ -23,12 +23,15 @@ export function MonthSheetsNotice({
   shown,
   setupOpen,
   onSetup,
+  children = null,
 }: {
   workspaceId: string;
   /** Листы на экране. */
   shown: string[];
   setupOpen: boolean;
   onSetup: () => void;
+  /** Вместо плашки, когда листов нового месяца в таблице и правда нет. С ним не молчим: кроме этих листов на столе ничего нет. */
+  children?: ReactNode;
 }) {
   const month = Number(currentMonthKey().slice(5));
   const [last] = newestMonthSheets(shown, month);
@@ -56,9 +59,10 @@ export function MonthSheetsNotice({
     };
   }, [workspaceId, needed, setupOpen, busy]);
 
-  if (!needed || !cfg) return null;
+  if (!needed) return children;
+  if (!cfg) return null;
   const [fresh] = missedMonthSheets(cfg.sheets, shown, month);
-  if (!fresh) return null;
+  if (!fresh) return children;
   const title = `Показан ${monthName(last)}, в таблице уже ${monthName(fresh)}`;
   const setup = (
     <Button size="sm" variant="outline" onClick={onSetup}>
@@ -69,7 +73,7 @@ export function MonthSheetsNotice({
   const auto = cfg.pick.length === 0;
   if (auto ? cfg.script >= 2 : missedMonthSheets(cfg.sheets, cfg.pick, month).length === 0) {
     // Выбор уже верный — ждём таблицу. Сами листы месяца не пришли и без нажатия — значит, скрыты в таблице: молчим.
-    return auto && !saved ? null : (
+    return auto && !saved && !children ? null : (
       <Alert tone="info" title={`Переключаем на ${monthName(fresh)}`} action={setup} className="shrink-0" data-os-sheet-month="wait">
         {cfg.script < 2
           ? // Несколько листов прежний код читает дольше 6 минут, и Google обрывает его на полпути.

@@ -852,6 +852,7 @@ function novaChoose_(ss, sheets, pick) {
 /**
  * Оформление, апсейлы и остатки текущего месяца; листов ещё не завели — последнего месяца, что есть. Новый
  * месяц заводят не весь сразу: какого листа в нём ещё нет — берём прошлого месяца (старше — уже не нужен).
+ * Пока нет «Остатков», шлём и прошлое «оформление»: без него все, кто доделывает старое, стали бы свободны.
  */
 function novaMonthSheets_(sheets, tz) {
   function rank(name) {
@@ -872,9 +873,17 @@ function novaMonthSheets_(sheets, tz) {
     var found = byKind(back);
     if (!found[0].length && !found[1].length && !found[2].length) continue;
     var before = byKind(back + 1);
-    return found.reduce(function (list, own, kind) {
-      return list.concat(own.length ? own : before[kind]);
+    // Лист «Остатков» завели, но ещё не заполнили — всё равно что нет.
+    if (found[0].length) {
+      found[2] = found[2].filter(function (sh) {
+        return sh.getLastRow() > 1;
+      });
+    }
+    var list = found.reduce(function (acc, own, kind) {
+      return acc.concat(own.length ? own : before[kind]);
     }, []);
+    // Остатков нового месяца ещё нет — незаконченные заказы стоят только на прошлом «оформлении».
+    return found[0].length && !found[2].length ? list.concat(before[0]) : list;
   }
   return [];
 }

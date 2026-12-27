@@ -4,10 +4,11 @@ import { ArrowRight, Check, Crown, Hourglass, Target } from "lucide-react";
 import { MetricCard } from "@/components/ui/metric-card";
 import { useCurrentPeriodKey, usePeriodSettings } from "@/hooks/useCurrentPeriodKey";
 import { useDeskLoads } from "@/hooks/useDeskLoads";
+import { useFinOsStats } from "@/hooks/useFinOsStats";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { currentMonthSubPageId } from "@/services/monthTabService";
+import { currentLoadTabId } from "@/services/monthTabService";
 import { fetchOsDeskMonthStats, type OsDeskMonthStats } from "@/services/osDeskStatsService";
-import { periodLabel, periodRange } from "@/utils/periods";
+import { isFinPeriod, periodLabel, periodRange } from "@/utils/periods";
 import type { OsDeskKeys } from "@/services/osDeskService";
 import { buildOsAbs, monthUpsellOverlay, nextKpiTier, splitPercent } from "@/utils/absStats";
 import { isBlankRow } from "@/utils/blankRow";
@@ -47,6 +48,10 @@ interface UpsellEntry {
  * Ниже — апсейлы ОТКРЫТОЙ вкладки списком (с процентом каждой строки,
  * сходящимся с итогом списка), подписанные её именем: на прошлой вкладке это
  * прошлый месяц, в деньги текущего он не входит.
+ *
+ * Месяц ведут по Google-таблице — цифры месяца оттуда же: KPI из счётчиков
+ * базы, апсейл — `fin_os_stats` (комиссии там нет). Строки стола — это прошлые
+ * месяцы, в деньги этого они не идут.
  */
 export function OsDeskStats({
   page,
@@ -70,6 +75,7 @@ export function OsDeskStats({
   const monthKey = useCurrentPeriodKey();
   const periods = usePeriodSettings();
   const range = useMemo(() => periodRange(monthKey, periods), [monthKey, periods]);
+  const finOnly = isFinPeriod(monthKey, periods);
   const { loads, failed } = useDeskLoads(activeWorkspaceId, true);
   const settings = useMemo(() => osPayOf(activeWorkspace), [activeWorkspace]);
   const kinds = useMemo(() => effectiveTechLoadKinds(activeWorkspace), [activeWorkspace]);
@@ -78,8 +84,9 @@ export function OsDeskStats({
 
   // Сводка месяца по всем вкладкам стола — тот же кэш, что у «ABS» и «Столов ОС».
   const [monthStats, setMonthStats] = useState<OsDeskMonthStats | "error" | null>(null);
+  const finStats = useFinOsStats(activeWorkspaceId, monthKey, finOnly);
   useEffect(() => {
-    if (!activeWorkspaceId) return;
+    if (!activeWorkspaceId || finOnly) return;
     let cancelled = false;
     setMonthStats(null);
     fetchOsDeskMonthStats(activeWorkspaceId, page, { range })
@@ -90,7 +97,7 @@ export function OsDeskStats({
     };
     // Стол читаем при открытии и смене месяца, не на каждый снимок документа стола.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeWorkspaceId, page.id, range]);
+  }, [activeWorkspaceId, page.id, range, finOnly]);
 
   // Открытая вкладка: живые апсейлы — все (для списка) и только этого месяца
   // (для денег месяца, по правилу «ABS»: max(createdAt, filledAt) с 1-го числа).
@@ -129,11 +136,14 @@ export function OsDeskStats({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, keys.upsell, keys.client, settings.upsellPct, range]);
 
-  const month = monthUpsellOverlay({
-    stats: monthStats && monthStats !== "error" ? monthStats : null,
-    tabKey: tabId ?? "",
-    live: tabUpsells.live,
-  });
+  const finUpsell = finStats.byUid.get(osUid)?.upsellSum ?? null;
+  const month = finOnly
+    ? { net: finUpsell ?? 0, gross: finUpsell ?? 0 }
+    : monthUpsellOverlay({
+        stats: monthStats && monthStats !== "error" ? monthStats : null,
+        tabKey: tabId ?? "",
+        live: tabUpsells.live,
+      });
 
   const abs = useMemo(() => {
     const all = buildOsAbs({
@@ -141,7 +151,7 @@ export function OsDeskStats({
       pages,
       loads: loads ?? [],
       monthKey,
-      currentTabOf: (desk) => currentMonthSubPageId(desk, monthKey),
+      currentTabOf: (desk) => currentLoadTabId(desk, monthKey),
       statusOptions,
       kinds,
       settings,
@@ -149,7 +159,7 @@ export function OsDeskStats({
       upsellGrossOf: (uid) => (uid === osUid ? month.gross : null),
     });
     return { mine: all.find((r) => r.member.uid === osUid) ?? null, ranked: all.filter((r) => r.kpiPlace !== null).length };
-  }, [members, pages, loads, monthKey, statusOptions, kinds, settings, osUid, month.net, month.gross]);
+  }, [members, pages, loads, monthKey, finOnly, statusOptions, kinds, settings, osUid, month.net, month.gross]);
 
   const tranches = useMemo(() => trancheTotals(rows), [rows]);
   const mine = abs.mine;
@@ -162,8 +172,11 @@ export function OsDeskStats({
   const monthLower = monthName.toLowerCase();
   const next = mine && mine.kpiEligible && !loadsFailed ? nextKpiTier(mine, settings) : null;
   const tiers = [...settings.kpiTiers].sort((a, b) => a.minPct - b.minPct);
-  const statsPending = monthStats === null;
-  const statsFailed = monthStats === "error";
+  const statsPending = finOnly ? finStats.status === "loading" : monthStats === null;
+  const statsFailed = finOnly ? finStats.status === "error" : monthStats === "error";
+  // Цифр этого месяца в Google-таблице нет — «нет данных», а не нули.
+  const noOrders = finOnly && loads !== null && !loads.some((l) => l.src === "fin" && l.monthKey === monthKey);
+  const noUpsell = finOnly && !statsPending && finUpsell === null;
 
   const kpiValue = loadsLoading ? "…" : loadsFailed ? "—" : mine && mine.kpiPct !== null ? `${mine.kpiPct}%` : "—";
   const kpiSub = loadsLoading
@@ -172,11 +185,13 @@ export function OsDeskStats({
       ? "не удалось прочитать заказы — обновите страницу"
       : !mine
         ? "у ОС нет ника — KPI не считается"
-        : mine.summary.total === 0
-          ? `заказов за ${monthLower} пока нет`
-          : `${formatNumber(mine.done)} из ${formatNumber(mine.summary.total)} в «Готово»${
-              mine.kpiEligible ? "" : ` · в KPI — от ${settings.kpiMinOrders} заказов`
-            }`;
+        : noOrders
+          ? "нет данных"
+          : mine.summary.total === 0
+            ? `заказов за ${monthLower} пока нет`
+            : `${formatNumber(mine.done)} из ${formatNumber(mine.summary.total)} в «Готово»${
+                mine.kpiEligible ? "" : ` · в KPI — от ${settings.kpiMinOrders} заказов`
+              }`;
   const upsellScope = statsFailed
     ? "только открытая вкладка — сводка стола не прочиталась"
     : statsPending
@@ -184,8 +199,20 @@ export function OsDeskStats({
       : month.gross !== month.net
         ? `вписано ${formatCurrency(month.gross)} · все вкладки`
         : "все вкладки стола";
+  const upsellSub = !finOnly
+    ? `после комиссии · ${upsellScope}`
+    : statsPending
+      ? "считаю по Google-таблице…"
+      : statsFailed
+        ? "не прочиталось — откройте статистику ещё раз"
+        : noUpsell
+          ? "нет данных"
+          : "из Google-таблицы, комиссия не вычтена";
+  // Пока сводка из таблицы читается, «0 ₸» апсейла — ещё не цифра.
+  const finPending = finOnly && statsPending;
+  const upsellMoney = (value: number) => (finPending ? "…" : noUpsell ? "—" : formatCurrency(value));
   const payParts = [
-    `${settings.upsellPct}% апсейла ${formatCurrency(upsellPay)}`,
+    noUpsell ? "без апсейла" : `${settings.upsellPct}% апсейла ${upsellMoney(upsellPay)}`,
     loadsFailed ? "KPI не прочитан" : null,
     !loadsFailed && mine?.tier ? `порог ${mine.tier.minPct}% ${formatCurrency(mine.tier.amount)}` : null,
     !loadsFailed && mine && mine.kpiTopPay > 0 ? `топ-1 KPI ${formatCurrency(mine.kpiTopPay)}` : null,
@@ -211,11 +238,11 @@ export function OsDeskStats({
           tone="primary"
           size="sm"
         />
-        <MetricCard label={`Апсейл за ${monthLower}`} value={formatCurrency(month.net)} sub={`после комиссии · ${upsellScope}`} size="sm" />
-        <MetricCard label={`${settings.upsellPct}% от апсейла`} value={formatCurrency(upsellPay)} sub="в зарплату ОС" tone="success" size="sm" />
+        <MetricCard label={`Апсейл за ${monthLower}`} value={upsellMoney(month.net)} sub={upsellSub} size="sm" />
+        <MetricCard label={`${settings.upsellPct}% от апсейла`} value={upsellMoney(upsellPay)} sub="в зарплату ОС" tone="success" size="sm" />
         <MetricCard
           label="Доплаты за месяц"
-          value={loadsLoading ? "…" : formatCurrency(totalPay)}
+          value={loadsLoading || finPending ? "…" : noOrders && noUpsell ? "—" : formatCurrency(totalPay)}
           sub={payParts.join(" + ")}
           tone="success"
           size="sm"

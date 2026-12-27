@@ -1,3 +1,4 @@
+import { confirmHideAmounts } from "@/utils/confirmHideAmounts";
 import { useEffect, useMemo, useState } from "react";
 import { CreditCard, EyeOff, Loader2, Trophy } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -126,6 +127,7 @@ function HideAmountsCard() {
 
   async function toggle(next: boolean) {
     if (!activeWorkspaceId) return;
+    if (next && !(await confirmHideAmounts(activeWorkspaceId))) return;
     setBusy(true);
     try {
       await updateHideAmounts(activeWorkspaceId, next);

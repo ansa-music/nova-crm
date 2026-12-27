@@ -13,13 +13,13 @@ import { timeAgo } from "@/utils/date";
 import { parseHttpUrl } from "@/utils/httpUrl";
 import { parseStudioOrderNote } from "@/utils/quickOrder";
 import { NO_NICK_LABEL } from "@/utils/displayName";
-import { deskFromLocation, deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
-import { orderClaimScope, WORK_ORDER_CLAIM_SCOPE_LABELS, WORK_ORDER_STATUS_LABELS, type WorkOrder } from "@/types";
+import { deskFromLocation, deskNavState, deskRowHref } from "@/utils/deskLinks";
+import { orderClaimScope, WORK_ORDER_CLAIM_SCOPE_LABELS, type WorkOrder } from "@/types";
 import type { OrdersBetaModel } from "./types";
 import { ACT_BTN, DeadlineChip, UrgencyChip } from "./OrderCard";
 import { ClaimForPicker } from "./ClaimForPicker";
 import { ClaimRequestButton, ClaimRequestsList } from "./ClaimRequestBits";
-import { claimantsOf, deadlineInfo, orderMeta, orderPrice, osMemberOf, STATUS_DOT, STATUS_TEXT } from "./orderBits";
+import { claimantsOf, deadlineInfo, finTaken, orderMeta, orderPrice, orderStatusLabel, osMemberOf, sheetTag, STATUS_DOT, STATUS_TEXT } from "./orderBits";
 
 interface OrderDetailsSheetProps {
   order: WorkOrder | null;
@@ -86,6 +86,8 @@ function OrderDetails({ order, model, leaving, onClose, onDone }: OrderDetailsSh
   const authorIsOs =
     osName !== "" && (author === NO_NICK_LABEL || author.trim().toLocaleLowerCase("ru") === osName.toLocaleLowerCase("ru"));
   const link = parseHttpUrl(order.link);
+  const fin = finTaken(order);
+  const takenDesk = model.takenDeskHref(order);
   // «Назад» со стола — на тот же адрес, с той же вкладкой заказов.
   const back = deskNavState({ ...deskFromLocation(location), label: sectionTitle });
   const sbEditable = canManage && model.sbOrders && order.source !== "fs" && !studio;
@@ -117,7 +119,8 @@ function OrderDetails({ order, model, leaving, onClose, onDone }: OrderDetailsSh
       dot: "bg-warning",
     });
   }
-  if (order.takenAt) events.push({ at: order.takenAt, text: `В столе · ${nameOf(order.assignedUid, order.assignedName)}`, dot: "bg-success" });
+  // Без строки в столе «выдан» и «взят» — один миг: вторая строка была бы повтором.
+  if (order.takenAt && !fin) events.push({ at: order.takenAt, text: `В столе · ${nameOf(order.assignedUid, order.assignedName)}`, dot: "bg-success" });
   if (order.cancelledAt && order.status === "cancelled") events.push({ at: order.cancelledAt, text: "Отменён", dot: "bg-muted-foreground/60" });
   events.sort((a, b) => b.at - a.at);
 
@@ -150,7 +153,7 @@ function OrderDetails({ order, model, leaving, onClose, onDone }: OrderDetailsSh
       );
     }
   }
-  if (order.status === "assigned" && order.osSource) {
+  if (order.status === "assigned" && order.osSource && !model.finOnly) {
     actions.push(
       <p key="os-src" className="w-full text-xs text-muted-foreground">
         {isAssignee ? "Приедет в ваш стол от ОС" : "Уедет к технарю от ОС"}
@@ -158,7 +161,7 @@ function OrderDetails({ order, model, leaving, onClose, onDone }: OrderDetailsSh
       </p>
     );
   }
-  if (order.status === "assigned" && isAssignee && !order.osSource) {
+  if (order.status === "assigned" && isAssignee && !order.osSource && !model.finOnly) {
     actions.push(
       <Button
         key="take"
@@ -222,14 +225,14 @@ function OrderDetails({ order, model, leaving, onClose, onDone }: OrderDetailsSh
       </Button>
     );
   }
-  if (sbEditable && order.status === "taken" && !order.osSource) {
+  if (sbEditable && order.status === "taken" && (!order.osSource || fin)) {
     actions.push(
       <Button key="reissue" size="sm" variant="outline" className={ACT_BTN} disabled={busy} onClick={() => model.reissue(order)}>
         <Undo2 className="h-3.5 w-3.5" /> Перевыдать
       </Button>
     );
   }
-  if (canManage && order.status === "taken" && order.osSource) {
+  if (canManage && order.status === "taken" && order.osSource && !fin) {
     actions.push(
       <Button key="reissue-os" asChild size="sm" variant="outline" className={ACT_BTN}>
         <Link
@@ -257,7 +260,7 @@ function OrderDetails({ order, model, leaving, onClose, onDone }: OrderDetailsSh
       <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-inherit px-4 py-2">
         <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", STATUS_TEXT[order.status])}>
           <span className={cn("h-1.5 w-1.5 rounded-full", STATUS_DOT[order.status])} aria-hidden />
-          {WORK_ORDER_STATUS_LABELS[order.status]}
+          {orderStatusLabel(order)}
         </span>
         {isAssignee && order.status === "assigned" && <span className="rounded-md bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary">выдан вам</span>}
         <span className="flex-1" />
@@ -279,6 +282,9 @@ function OrderDetails({ order, model, leaving, onClose, onDone }: OrderDetailsSh
         </div>
 
         <div className="flex flex-wrap gap-1.5">
+          {order.sheetSource && (
+            <span className="inline-flex items-center rounded-md border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">{sheetTag(order.sheetSource)}</span>
+          )}
           <UrgencyChip order={order} />
           <DeadlineChip order={order} />
           {deadline && order.status !== "taken" && order.status !== "cancelled" && (
@@ -399,7 +405,7 @@ function OrderDetails({ order, model, leaving, onClose, onDone }: OrderDetailsSh
           </Box>
         )}
 
-        {(order.phone || order.link || (order.status === "taken" && order.takenPageId && model.canOpenTakenDesk(order.takenPageId))) && (
+        {(order.phone || order.link || takenDesk || fin) && (
           <Box>
             {order.phone && (
               <div className="flex min-h-11 items-center gap-2.5">
@@ -440,18 +446,19 @@ function OrderDetails({ order, model, leaving, onClose, onDone }: OrderDetailsSh
                 <Link2 className="mx-3 h-4 w-4 shrink-0 sm:mx-2.5" /> ссылка без https
               </div>
             ) : null}
-            {order.status === "taken" && order.takenPageId && model.canOpenTakenDesk(order.takenPageId) && (
+            {(takenDesk || fin) && (
               <div className="flex min-h-11 items-center gap-2.5">
                 <Inbox className="mx-3 h-4 w-4 shrink-0 text-success sm:mx-2.5" />
-                <span className="min-w-0 flex-1 truncate text-sm">Стол · {nameOf(order.assignedUid, order.assignedName)}</span>
-                <Button asChild size="sm" variant="outline" className={ACT_BTN}>
-                  <Link
-                    to={order.takenRowId ? deskRowHref(order.takenPageId, order.takenSubPageId, order.takenRowId) : deskHref(order.takenPageId, order.takenSubPageId)}
-                    state={back}
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" /> Открыть стол
-                  </Link>
-                </Button>
+                <span className="min-w-0 flex-1 truncate text-sm">
+                  {fin ? "Выдан:" : "Стол ·"} {nameOf(order.assignedUid, order.assignedName)}
+                </span>
+                {takenDesk && (
+                  <Button asChild size="sm" variant="outline" className={ACT_BTN}>
+                    <Link to={takenDesk} state={back}>
+                      <ExternalLink className="h-3.5 w-3.5" /> {fin ? "Стол технаря" : "Открыть стол"}
+                    </Link>
+                  </Button>
+                )}
               </div>
             )}
           </Box>

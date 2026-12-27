@@ -54,6 +54,27 @@ export interface DeskLoad {
   dayCounts?: Record<string, number>;
   /** Price sums per day of the month, same days as `dayCounts`. */
   daySums?: Record<string, number>;
+  /**
+   * «fin» — посчитала база по Google-таблице ОС (SQL 20261080), а не вкладка
+   * технаря. Ключи статусов там — этапы («fin:work»); в значения статусов их
+   * переводит `readFinLoads` (utils/techLoad) сразу после чтения.
+   */
+  src?: "fin";
+  /**
+   * Только у `src: "fin"`: КЛИЕНТЫ технаря по этапам по всем листам таблицы,
+   * вместе с остатками и апсейлами прошлых месяцев. Кто занят — по ним, а не
+   * по `statusCounts`: там заказы только этого периода.
+   */
+  openCounts?: Record<string, number>;
+  /** Только у `src: "fin"`: false — имени технаря в таблице нет, нули значат «не знаем». */
+  named?: boolean;
+  /**
+   * Только у `src: "fin"`: в ячейке вписаны двое — заказ стоит у каждого целиком.
+   * Столько из цифр этого стола лишнее, когда складывают команду.
+   */
+  shared?: { total: number; sum: number; done: number };
+  /** Только у `src: "fin"`: то же для KPI ОС — столько из `osStatusCounts` посчитано и у напарника. */
+  osShared?: Record<string, Record<string, number>>;
   updatedAt: number;
   updatedBy: string;
   /**

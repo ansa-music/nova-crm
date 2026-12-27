@@ -65,7 +65,7 @@ import {
   reorderSubPages,
 } from "@/services/subPageService";
 import { ensureMonthTabForKey, findMonthTab } from "@/services/monthTabService";
-import { nextPeriodKey, periodCompactLabel, periodShortLabel, previousPeriodKey, type PeriodSettings } from "@/utils/periods";
+import { isFinPeriod, nextPeriodKey, periodCompactLabel, periodOfTabId, periodShortLabel, previousPeriodKey, type PeriodSettings } from "@/utils/periods";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { setDefaultSubPage } from "@/services/pageService";
 import { snapshotSubPage, restoreSubPageSnapshot } from "@/services/pageSnapshotService";
@@ -92,6 +92,12 @@ interface SubPageTabsProps {
   userId: string;
   /** Текущий период по Алматы («2026-09» или «2026-10-2») — центр сегмента. */
   monthKey: string;
+  /**
+   * Другой центр сегмента: столы ведутся по таблице ОС, и «Прошлые месяцы»
+   * открываются на последнем своём периоде (`lastOwnPeriod`), а не на пустом
+   * нынешнем. `monthKey` остаётся настоящим — по нему решаем, заводить ли вкладки.
+   */
+  currentKey?: string;
   /** Настройка периодов workspace — соседи сегмента и подписи. */
   periods: PeriodSettings;
   /**
@@ -135,6 +141,7 @@ export function SubPageTabs({
   canSetDefault,
   userId,
   monthKey,
+  currentKey = monthKey,
   isMonthly,
   periods,
 }: SubPageTabsProps) {
@@ -147,6 +154,11 @@ export function SubPageTabs({
   const visible = subPages.filter((s) => !s.isArchived).sort((a, b) => a.order - b.order);
   const archived = subPages.filter((s) => s.isArchived).sort((a, b) => a.order - b.order);
   const archivedCount = archived.length;
+
+  // Столы ведутся по таблице ОС — у стола технаря и стола ОС новых вкладок не заводим.
+  const ownDesk = isMonthly || Boolean(page.osDesk);
+  const tabsClosed = ownDesk && isFinPeriod(monthKey, periods);
+  const canAddTab = canManage && !tabsClosed;
 
   async function handleAddTab() {
     const name = await promptDialog({ title: "Новая вкладка", label: "Название", defaultValue: `Вкладка ${subPages.length + 1}`, maxLength: 60, confirmLabel: "Создать" });
@@ -318,15 +330,21 @@ export function SubPageTabs({
         disabled: page.defaultSubPageId === sub.id,
       });
     }
-    actions.push({
-      label: "Дублировать",
-      icon: <Copy className="h-3.5 w-3.5" />,
-      onClick: () => {
-        setDuplicateTarget(sub);
-        setDuplicateMode("data");
-      },
-    });
-    actions.push({ label: "Создать следующий месяц", icon: <ArrowRightCircle className="h-3.5 w-3.5" />, onClick: () => void handleNextMonth(sub) });
+    if (!tabsClosed) {
+      actions.push({
+        label: "Дублировать",
+        icon: <Copy className="h-3.5 w-3.5" />,
+        onClick: () => {
+          setDuplicateTarget(sub);
+          setDuplicateMode("data");
+        },
+      });
+    }
+    // Решает месяц ПОСЛЕ этой вкладки: его могут вести уже по таблице ОС.
+    const afterTab = nextPeriodKey(periodOfTabId(sub.id) ?? sub.monthKey ?? monthKey, periods);
+    if (!tabsClosed && !(ownDesk && isFinPeriod(afterTab, periods))) {
+      actions.push({ label: "Создать следующий месяц", icon: <ArrowRightCircle className="h-3.5 w-3.5" />, onClick: () => void handleNextMonth(sub) });
+    }
     actions.push({
       label: sub.isArchived ? "Восстановить из архива" : "Архивировать",
       icon: sub.isArchived ? <ArchiveRestore className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />,
@@ -358,10 +376,13 @@ export function SubPageTabs({
   // Телефон: сегмент стоит в одной строке с кнопками шапки — месяцы тремя буквами.
   const compact = useIsMobile();
   const segmentKeys: Array<[string, MonthSegment["slot"]]> = [
-    [previousPeriodKey(monthKey, periods), "prev"],
-    [monthKey, "current"],
-    [nextPeriodKey(monthKey, periods), "next"],
+    [previousPeriodKey(currentKey, periods), "prev"],
+    [currentKey, "current"],
   ];
+  // Следующий месяц ведут по таблице ОС — вкладки у него не будет. Заведённая
+  // раньше остаётся в «···».
+  const nextKey = nextPeriodKey(currentKey, periods);
+  if (!isFinPeriod(nextKey, periods)) segmentKeys.push([nextKey, "next"]);
   const segments: MonthSegment[] = segmentKeys.map(([key, slot]) => {
     const isMain = !hideMain && page.mainTabMonthKey === key;
     // findMonthTab по id отдаёт и архивную вкладку — в сегменте она была бы
@@ -378,6 +399,8 @@ export function SubPageTabs({
   // перетаскиванием: три выключенных месяца там ничего бы не значили.
   const legacyRow = !isMonthly && !anySegmentFound;
   const restTabs = visible.filter((s) => !segmentTabIds.has(s.id));
+  // Без «Новой вкладки» в «···» может не остаться ни одного пункта.
+  const menuEmpty = tabsClosed && restTabs.length === 0 && archivedCount === 0 && (hideMain || mainInSegment);
 
   const duplicateDialog = (
     <Dialog open={Boolean(duplicateTarget)} onOpenChange={(o) => !o && setDuplicateTarget(null)}>
@@ -482,7 +505,7 @@ export function SubPageTabs({
           </SortableContext>
         </DndContext>
 
-        {canManage && !showArchived && (
+        {canAddTab && !showArchived && (
           <button
             onClick={handleAddTab}
             className="flex shrink-0 items-center gap-1 rounded-full px-2 py-1.5 text-sm text-muted-foreground hover:bg-card/60 hover:text-foreground"
@@ -575,9 +598,10 @@ export function SubPageTabs({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="h-9 shrink-0 rounded-md px-2.5 text-[12.5px] text-muted-foreground transition-colors hover:text-foreground sm:h-7 sm:px-2"
+              className="h-9 shrink-0 rounded-md px-2.5 text-[12.5px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50 sm:h-7 sm:px-2"
               aria-label="Все вкладки"
-              title="Все вкладки"
+              title={menuEmpty ? "Других вкладок нет" : "Все вкладки"}
+              disabled={menuEmpty}
             >
               ···
             </button>
@@ -627,7 +651,7 @@ export function SubPageTabs({
                 ))}
               </>
             )}
-            {canManage && (
+            {canAddTab && (
               <>
                 {(restTabs.length > 0 || archivedCount > 0 || (!hideMain && !mainInSegment)) && <DropdownMenuSeparator />}
                 <DropdownMenuItem onClick={() => void handleAddTab()}>

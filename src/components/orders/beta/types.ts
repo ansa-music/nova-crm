@@ -27,6 +27,8 @@ export interface OrdersBetaModel {
   fullAccess: boolean;
   /** Биржа в Supabase: «Изменить» и «Перевыдать» из стола. */
   sbOrders: boolean;
+  /** Столы ведут в Google-таблице: забирать заказ в стол Nova некуда. */
+  finOnly: boolean;
   hasMyDesk: boolean;
   myDeskClosed: boolean;
 
@@ -63,7 +65,8 @@ export interface OrdersBetaModel {
   myClaimBlock: (order: WorkOrder) => string | null;
   /** Кого руководство может отметить «Откликом за технаря». */
   notClaimedCandidates: (order: WorkOrder) => AssignCandidate[];
-  canOpenTakenDesk: (pageId: string) => boolean;
+  /** Куда ведёт «Открыть стол» у взятого заказа; null — стола нет или он закрыт. */
+  takenDeskHref: (order: WorkOrder) => string | null;
 
   // ── действия (те же функции, что у прежнего вида) ──
   openIssue: () => void;

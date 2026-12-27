@@ -3,6 +3,7 @@ import { supabaseRows } from "@/lib/supabaseRows";
 import { isSbMissingError } from "@/services/sb/sbCollections";
 import { listenTopic, ringTopic } from "@/services/sb/topicDoorbell";
 import { sendNotification } from "@/services/notificationService";
+import { finOnlyOf } from "@/services/periodService";
 import { formatTengeShort } from "@/utils/osQueueParse";
 
 /**
@@ -14,6 +15,9 @@ import { formatTengeShort } from "@/utils/osQueueParse";
  * очереди целиком (экран кладёт его сразу, не дожидаясь звонка). Живость —
  * звонок `nova:{ws}:osq` (звонит и база, и своя запись) + опрос 60 с на виду.
  * Нет SQL (42P01 / PGRST202 / PGRST205) — `available: false`.
+ *
+ * Когда столы ведутся по таблице ОС (`finOnlyOf`), строки на стол нет: ОС
+ * видит выданный заказ карточкой на экране очереди и вписывает его в таблицу.
  */
 
 export type OsQueueShift = "day" | "night";
@@ -59,6 +63,7 @@ export interface OsQueueIssue {
   summary: { client: string; minutes: number | null; total: number | null };
   status: "pending" | "delivered" | "cancelled";
   deliveredAt: number | null;
+  /** null — ещё не лёг, или строки нет вовсе: ОС вписывает заказ в таблицу. */
   desk: { page: string; tab: string; row: string } | null;
   cancelledAt: number | null;
   cancelledBy: string | null;
@@ -254,8 +259,8 @@ export const osQueueApi = {
 
 /**
  * Выдать заказ. Атомарно в базе: проверка версии, получатель — в конец
- * смены, запись в журнал. Строку на стол кладёт сессия получателя (или
- * Owner) — `useOsQueueDelivery`. Уведомление — ТОЛЬКО получателю.
+ * смены, запись в журнал. Довозит сессия получателя (или Owner) —
+ * `useOsQueueDelivery`. Уведомление — ТОЛЬКО получателю.
  */
 export async function issueFromQueue(input: {
   workspaceId: string;
@@ -282,11 +287,12 @@ export async function issueFromQueue(input: {
   const issue = toIssue((res.issue ?? {}) as Record<string, unknown>);
   const state = toState((res.state ?? {}) as Record<string, unknown>);
   ringTopic(osQueueTopic(workspaceId));
+  const who = payload.phone ? `${payload.client.trim()} · ${payload.phone}` : `Выдал(а) ${input.issuer.name}`;
   void sendNotification(
     {
       workspaceId,
       title: `Вам заказ из очереди: ${issueLine(issue.summary)}`,
-      body: payload.phone ? `${payload.client.trim()} · ${payload.phone}` : `Выдал(а) ${input.issuer.name}`,
+      body: finOnlyOf(workspaceId) ? `${who} · впишите его в таблицу ОС` : who,
       priority: "important",
       fromUid: input.issuer.uid,
       fromName: input.issuer.name,
@@ -308,11 +314,12 @@ export async function cancelQueueIssue(input: {
   const res = await rpc<Record<string, unknown>>("os_queue_cancel", { p_workspace: input.workspaceId, p_id: input.issue.id });
   ringTopic(osQueueTopic(input.workspaceId));
   const issue = toIssue((res.issue ?? {}) as Record<string, unknown>);
+  const noRow = finOnlyOf(input.workspaceId) ? "Вписывать его в таблицу ОС не нужно. Уже вписали — уберите строку" : "Заказ на ваш стол не ляжет";
   void sendNotification(
     {
       workspaceId: input.workspaceId,
       title: `Выдачу отменили: ${input.issue.summary.client || "заказ"}`,
-      body: issue.desk ? "Строка уже легла на ваш стол — удалите её, если заказ не ваш" : "Заказ на ваш стол не ляжет",
+      body: issue.desk ? "Строка уже легла на ваш стол — удалите её, если заказ не ваш" : noRow,
       priority: "normal",
       fromUid: input.sender.uid,
       fromName: input.sender.name,
@@ -351,19 +358,20 @@ export async function renewIssueClaim(workspaceId: string, id: string, token: st
   return ok === true;
 }
 
+/** `at: null` — строки на столе нет, ОС вписывает заказ в таблицу. База без 20261078 ответит на это 22023. */
 export async function markIssueDelivered(
   workspaceId: string,
   id: string,
   token: string,
-  at: { page: string; tab: string; row: string },
+  at: { page: string; tab: string; row: string } | null,
 ): Promise<OsQueueIssue> {
   const raw = await rpc<Record<string, unknown>>("os_queue_delivered", {
     p_workspace: workspaceId,
     p_id: id,
     p_token: token,
-    p_page: at.page,
-    p_tab: at.tab,
-    p_row: at.row,
+    p_page: at?.page ?? "",
+    p_tab: at?.tab ?? "",
+    p_row: at?.row ?? "",
   });
   ringTopic(osQueueTopic(workspaceId));
   return toIssue(raw);

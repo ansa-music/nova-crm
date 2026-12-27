@@ -15,6 +15,7 @@ import { publishOsOrders } from "@/services/osOrdersService";
 import { useSbBackend } from "@/services/sb/sbCollections";
 import { DEFAULT_STATUS_OPTIONS } from "@/utils/columnOptions";
 import { myDisplayName } from "@/utils/displayName";
+import { isFinPeriod } from "@/utils/periods";
 import { collectOsOrders, countDeskLoad, deskLoadSignature, osOrdersSignature } from "@/utils/techLoad";
 import type { OsOrderItem, PageRow, StatusOption, SubPage, WorkspacePage } from "@/types";
 
@@ -159,6 +160,9 @@ export function useDeskLoadPublisher({
 }) {
   const monthKey = useCurrentPeriodKey();
   const periods = usePeriodSettings();
+  // Месяц ведут по Google-таблице — его счётчики считает база. Вкладка этого
+  // месяца в «Своей» могла остаться (завела старая сессия): она бы их затёрла.
+  const finOnly = isFinPeriod(monthKey, periods);
   const { members, activeWorkspace, allPages } = useWorkspace();
   const { profile } = useAuth();
   // Куда пишутся счётчики: Firestore или Supabase (services/sb/sbCollections.ts).
@@ -187,7 +191,7 @@ export function useDeskLoadPublisher({
       page.autoMonthKey === monthKey &&
       page.autoMonthSubPageId === subPage.id
   );
-  const active = isMonthTab && canEdit && !rowsLoading && rowsFromServer && Boolean(uid) && backend !== null;
+  const active = isMonthTab && !finOnly && canEdit && !rowsLoading && rowsFromServer && Boolean(uid) && backend !== null;
 
   const counts = useMemo(
     () => (active && subPage ? countDeskLoad(subPage.columns, rows, responsibleOptions, monthKey, periods) : null),

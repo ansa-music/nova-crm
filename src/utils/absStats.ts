@@ -1,6 +1,6 @@
 import { isDoneStatusLabel } from "@/utils/columnOptions";
 import { memberHasRole } from "@/types/role";
-import { NO_STATUS_KEY, summarizeDeskLoad, type TechLoadSummary } from "@/utils/techLoad";
+import { finStatusOption, NO_STATUS_KEY, summarizeDeskLoad, type TechLoadSummary } from "@/utils/techLoad";
 import type { DeskLoad, OsKpiTier, OsPaySettings, StatusOption, TechLoadKind, WorkspaceMember, WorkspacePage } from "@/types";
 
 /**
@@ -15,7 +15,7 @@ import type { DeskLoad, OsKpiTier, OsPaySettings, StatusOption, TechLoadKind, Wo
  */
 
 function optionOf(raw: string, options: StatusOption[]): StatusOption | undefined {
-  return options.find((o) => o.value === raw) ?? options.find((o) => o.label === raw);
+  return options.find((o) => o.value === raw) ?? options.find((o) => o.label === raw) ?? finStatusOption(raw);
 }
 
 /** Сколько заказов в «Готово» — по названию статуса, как касса «Готово» у технарей. */
@@ -82,8 +82,10 @@ export function buildOsAbs(input: OsKpiInput): OsAbsRow[] {
     for (const [osValue, counts] of Object.entries(load.osStatusCounts ?? {})) {
       const acc = perOs.get(osValue) ?? { counts: {}, total: 0 };
       for (const [raw, n] of Object.entries(counts)) {
-        acc.counts[raw] = (acc.counts[raw] ?? 0) + n;
-        acc.total += n;
+        // Заказ, который делают двое, у ОС один (`DeskLoad.osShared`).
+        const own = n - (load.osShared?.[osValue]?.[raw] ?? 0);
+        acc.counts[raw] = (acc.counts[raw] ?? 0) + own;
+        acc.total += own;
       }
       perOs.set(osValue, acc);
     }
@@ -92,7 +94,8 @@ export function buildOsAbs(input: OsKpiInput): OsAbsRow[] {
   const osMembers = input.members.filter((m) => m.status === "active" && m.uid && m.osNickValue && memberHasRole(m, "os"));
   const rows: OsAbsRow[] = osMembers.map((member) => {
     const osValue = member.osNickValue as string;
-    const acc = perOs.get(osValue) ?? { counts: {}, total: 0 };
+    const raw = perOs.get(osValue) ?? { counts: {}, total: 0 };
+    const acc = { counts: Object.fromEntries(Object.entries(raw.counts).map(([k, n]) => [k, Math.round(n)])), total: Math.round(raw.total) };
     const summary = summarizeDeskLoad({ total: acc.total, statusCounts: acc.counts }, input.statusOptions, input.kinds);
     const done = doneCountFromStatusCounts(acc.counts, input.statusOptions);
     const kpiPct = acc.total > 0 ? Math.round((done / acc.total) * 1000) / 10 : null;

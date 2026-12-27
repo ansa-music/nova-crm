@@ -3,7 +3,7 @@ import { db } from "@/firebase/firebase";
 import { getDocsResumable, paths, withErrorReporting } from "@/firebase/firestore";
 import { supabaseRows } from "@/lib/supabaseRows";
 import { currentMonthSubPageId } from "@/services/monthTabService";
-import { periodSettingsOf } from "@/services/periodService";
+import { isFinPeriodOf, periodSettingsOf } from "@/services/periodService";
 import {
   isSbMissingError,
   markSbTableMissing,
@@ -452,6 +452,8 @@ export function forgetPublishedSignature(key: string, signature: string) {
  * publishes only if the numbers differ from `current`. The Owner's
  * «Технари» screen uses this to catch desks nobody has opened since their
  * counts last changed. Resolves to whether the desk's counts were written.
+ * Период, который ведут по Google-таблице, не пересчитываем: его цифры
+ * считает база (SQL 20261080), а строки «Своей» их затёрли бы.
  */
 export async function refreshDeskLoadFromRows(
   page: WorkspacePage,
@@ -463,7 +465,7 @@ export async function refreshDeskLoadFromRows(
 ): Promise<boolean> {
   const subPageId = currentMonthSubPageId(page, monthKey);
   const responsibleUserId = page.responsibleUserId;
-  if (!db || !subPageId || !responsibleUserId) return false;
+  if (!db || !subPageId || !responsibleUserId || isFinPeriodOf(page.workspaceId, monthKey)) return false;
   const [sub, rows] = await Promise.all([
     fetchSubPage(page.workspaceId, page.id, subPageId),
     fetchSubPageRows(page.workspaceId, page.id, subPageId),
@@ -526,9 +528,10 @@ export interface DeskLoadRearchiveInput {
  * `desk_load_rearchive` (20261007; клиент в desk_load_history напрямую не
  * пишет); нет функции — как в Firestore: транзакция правит deskLoad, пока он
  * за тот же период, и пишет deskLoadHistory/{page}_{period}. Отдаёт, куда
- * записалось; null — некуда (нет Firebase).
+ * записалось; null — некуда (нет Firebase) или период считает база по таблице.
  */
 export async function rearchiveDeskLoad(input: DeskLoadRearchiveInput, backend: SbBackend): Promise<SbBackend | null> {
+  if (isFinPeriodOf(input.workspaceId, input.monthKey)) return null;
   const load: Omit<DeskLoad, "updatedAt"> = {
     ...input.counts,
     pageId: input.pageId,
@@ -753,6 +756,26 @@ export function subscribeDeskLoadHistory(
 // ---------------------------------------------------------------------
 // Живые счётчики всех столов.
 // ---------------------------------------------------------------------
+
+const touchedFinLoads = new Set<string>();
+
+/**
+ * Счётчиков периода, который ведут по Google-таблице, ещё нет ни у одного
+ * стола — просим базу посчитать, не дожидаясь правки в таблице. Раз на
+ * загрузку страницы; посчитанное придёт обычным звонком. Нет функции (SQL
+ * 20261080 не вставлен) — молча: экраны и так пишут «нет данных».
+ */
+export function touchFinLoads(workspaceId: string, periodKey: string) {
+  const key = `${workspaceId}:${periodKey}`;
+  if (touchedFinLoads.has(key)) return;
+  touchedFinLoads.add(key);
+  void supabaseRows.rpc("fin_loads_touch", { p_workspace: workspaceId }).then(({ error }) => {
+    if (!error || isSbMissingError(error)) return;
+    // Сбой сети — следующий экран попросит снова.
+    touchedFinLoads.delete(key);
+    console.warn("Не удалось попросить базу посчитать столы по таблице:", error.message);
+  });
+}
 
 /**
  * Firestore: live, but only while a screen that needs it is open — one

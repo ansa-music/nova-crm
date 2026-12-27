@@ -10,16 +10,19 @@ import { RequestDeskViewButton } from "@/components/pagesnav/RequestDeskViewButt
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useAuth } from "@/hooks/useAuth";
+import { useCurrentPeriodKey, usePeriodSettings } from "@/hooks/useCurrentPeriodKey";
+import { useFinOsStats, type FinOsStatsStatus } from "@/hooks/useFinOsStats";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useViewRequests } from "@/hooks/useViewRequests";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { osNickLabel } from "@/services/memberService";
-import { fetchOsDeskMonthStats, type OsDeskMonthStats } from "@/services/osDeskStatsService";
+import { fetchOsDeskMonthStats, type FinOsStats, type OsDeskMonthStats } from "@/services/osDeskStatsService";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo, zonedDateFormat } from "@/utils/date";
 import { deskHref, deskNavState } from "@/utils/deskLinks";
 import { displayNameOf, myDisplayName } from "@/utils/displayName";
 import { personLabel } from "@/utils/peopleDesks";
+import { isFinPeriod, periodLabel } from "@/utils/periods";
 import { formatCurrency } from "@/utils/format";
 import { useTerms } from "@/config/siteTerms";
 import type { WorkspaceMember, WorkspacePage } from "@/types";
@@ -46,6 +49,12 @@ export default function OsDesksPage() {
   const permissions = usePermissions();
   const uid = profile?.uid ?? null;
   const { requestView, latestForPage, reload } = useViewRequests(activeWorkspaceId, uid);
+  // Месяц ведут по Google-таблице: сводки всех ОС — одним чтением, строк столов не читаем.
+  const periodKey = useCurrentPeriodKey();
+  const periods = usePeriodSettings();
+  const finOnly = isFinPeriod(periodKey, periods);
+  const periodName = periodLabel(periodKey, periods).toLowerCase();
+  const finStats = useFinOsStats(activeWorkspaceId, periodKey, finOnly);
   const [stats, setStats] = useState<Record<string, StatsState>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [inactiveOpen, setInactiveOpen] = useState(false);
@@ -102,8 +111,8 @@ export default function OsDesksPage() {
   );
 
   useEffect(() => {
-    void load(false);
-  }, [load]);
+    if (!finOnly) void load(false);
+  }, [load, finOnly]);
 
   if (!permissions.isResolved) return null;
 
@@ -120,12 +129,14 @@ export default function OsDesksPage() {
     },
     { today: 0, month: 0, price: 0, upsell: 0, net: 0 }
   );
+  const finRows = openable.flatMap((page) => finStats.byUid.get(page.responsibleUserId ?? "") ?? []);
+  const finSum = (pick: (row: FinOsStats) => number) => finRows.reduce((n, row) => n + pick(row), 0);
   const monthName = zonedDateFormat("ru-RU", { month: "long" }).format(new Date());
 
   async function refresh() {
     setRefreshing(true);
     try {
-      await load(true);
+      await (finOnly ? finStats.reload() : load(true));
     } finally {
       setRefreshing(false);
     }
@@ -138,11 +149,13 @@ export default function OsDesksPage() {
         eyebrow="Мониторинг"
         title={t("osDesk")}
         description={
-          permissions.hasFullDeskAccess
-            ? `Личные таблицы ОС: что записано сегодня и за ${monthName}, цена и апсейл. Вы видите и правите все столы ОС.`
-            : permissions.seesOsDesks
-              ? `Личные таблицы ОС: что записано сегодня и за ${monthName}, цена и апсейл. Чужие столы открыты всем на просмотр.`
-              : "Личные таблицы ОС. Чтобы открыть чужой стол, запросите просмотр — разрешает сам ОС."
+          finOnly
+            ? `Заказы ОС за ${periodName} — из Google-таблицы: сколько, на какую сумму, сколько оплачено и апсейлы.`
+            : permissions.hasFullDeskAccess
+              ? `Личные таблицы ОС: что записано сегодня и за ${monthName}, цена и апсейл. Вы видите и правите все столы ОС.`
+              : permissions.seesOsDesks
+                ? `Личные таблицы ОС: что записано сегодня и за ${monthName}, цена и апсейл. Чужие столы открыты всем на просмотр.`
+                : "Личные таблицы ОС. Чтобы открыть чужой стол, запросите просмотр — разрешает сам ОС."
         }
         actions={
           openable.length > 0 || inactiveDesks.length > 0 ? (
@@ -195,7 +208,16 @@ export default function OsDesksPage() {
         />
       ) : (
         <>
-          {openable.length > 1 && (
+          {finOnly && openable.length > 1 && finRows.length > 0 && (
+            <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <Tile label="Заказов" value={String(finSum((r) => r.orders))} hint={`за ${periodName}`} />
+              <Tile label="Готово" value={String(finSum((r) => r.done))} hint="заказов у всех" />
+              <Tile label="Цена" value={formatCurrency(finSum((r) => r.sum))} hint="всех заказов" />
+              <Tile label="Оплачено" value={formatCurrency(finSum((r) => r.paid))} hint="клиентами" />
+              <Tile label="Апсейл" value={formatCurrency(finSum((r) => r.upsellSum))} hint={`за ${periodName}`} className="max-sm:col-span-2" />
+            </div>
+          )}
+          {!finOnly && openable.length > 1 && (
             <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
               <Tile label="Сегодня" value={String(totals.today)} hint="заказов у всех" />
               <Tile label={`За ${monthName}`} value={String(totals.month)} hint="заказов у всех" />
@@ -251,7 +273,9 @@ export default function OsDesksPage() {
                   </div>
 
                   {canOpen ? (
-                    s?.status === "ok" ? (
+                    finOnly ? (
+                      <FinSummary status={finStats.status} row={finStats.byUid.get(page.responsibleUserId ?? "") ?? null} />
+                    ) : s?.status === "ok" ? (
                       <>
                         <div className="grid grid-cols-2 gap-2">
                           <Stat label="Сегодня" value={String(s.stats.todayCount)} />
@@ -384,6 +408,47 @@ export default function OsDesksPage() {
 
 function nameOf(owner: WorkspaceMember | null, page: WorkspacePage): string {
   return owner ? displayNameOf(owner) : page.name;
+}
+
+/** Сводка одного ОС из Google-таблицы. Нет строки — «нет данных», а не нули. */
+function FinSummary({ status, row }: { status: FinOsStatsStatus; row: FinOsStats | null }) {
+  if (status === "loading") {
+    return (
+      <p className="flex items-center gap-2 text-[12px] text-muted-foreground">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Считаем месяц…
+      </p>
+    );
+  }
+  if (status === "error") return <p className="text-[12px] text-warning">Сводку не удалось прочитать — нажмите «Обновить».</p>;
+  if (!row) {
+    return (
+      <p className="text-[12px] text-muted-foreground">
+        {status === "none"
+          ? "Нет данных: в Google-таблице ещё нет листов этого месяца."
+          : "Нет данных по этому ОС: его нет в команде."}
+      </p>
+    );
+  }
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-2">
+        <Stat label="Заказов" value={String(row.orders)} />
+        <Stat label="Готово" value={String(row.done)} />
+        <Stat label="Цена" value={formatCurrency(row.sum)} />
+        <Stat label="Оплачено" value={formatCurrency(row.paid)} />
+        <div className="col-span-2">
+          <Stat label={`Апсейлы · ${row.upsells}`} value={formatCurrency(row.upsellSum)} />
+        </div>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        {row.lastDay
+          ? `Последний заказ ${row.lastDay.slice(8, 10)}.${row.lastDay.slice(5, 7)}`
+          : row.orders > 0
+            ? "Даты у заказов не вписаны"
+            : "Заказов с ником этого ОС в Google-таблице за этот месяц нет"}
+      </p>
+    </>
+  );
 }
 
 function Tile({ label, value, hint, className }: { label: string; value: string; hint: string; className?: string }) {

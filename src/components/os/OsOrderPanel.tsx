@@ -142,7 +142,7 @@ function stateHint(state: OsTechCellState, claims: number): string | null {
     case "reissue":
       return "Прежний заказ сняли с «Заказов». «Выдать заново…» — всем или одному технарю.";
     case "give":
-      return "Технарь намечен. Нажмите «Отдать» — заказ уедет к нему.";
+      return state.chipAction === "give" ? "Технарь намечен. Нажмите «Отдать» — заказ уедет к нему." : state.title;
     case "pick":
       return "Технаря нет. Выберите — заказ уедет к нему сразу.";
     case "waiting":

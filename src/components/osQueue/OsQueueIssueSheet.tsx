@@ -92,6 +92,8 @@ export function OsQueueIssueSheet(props: {
   nextUid: string | null;
   methods: readonly PaymentMethod[];
   today: string;
+  /** Строка на стол не ляжет: ОС получит данные и впишет заказ в таблицу. */
+  finOnly: boolean;
   onIssue: (payload: OsQueuePayload, recipientUid: string) => Promise<IssueResult>;
 }) {
   const mobile = useIsMobile();
@@ -145,6 +147,7 @@ function IssueBody({
   nextUid,
   methods,
   today,
+  finOnly,
   onIssue,
   onDraft,
 }: {
@@ -155,6 +158,7 @@ function IssueBody({
   nextUid: string | null;
   methods: readonly PaymentMethod[];
   today: string;
+  finOnly: boolean;
   onIssue: (payload: OsQueuePayload, recipientUid: string) => Promise<IssueResult>;
   onDraft: (draft: DraftState) => void;
 }) {
@@ -324,14 +328,14 @@ function IssueBody({
 
       {/* Предпросмотр — всё правится. */}
       <section aria-label="Распознанные поля" className="osq-preview rounded-xl border border-border p-3">
-        <p className="mb-2 text-[12px] text-muted-foreground">Проверьте поля — так заказ ляжет на стол ОС. Поправленное руками вставка больше не трогает.</p>
+        <p className="mb-2 text-[12px] text-muted-foreground">Проверьте поля — {finOnly ? "с этими данными ОС впишет заказ в таблицу" : "так заказ ляжет на стол ОС"}. Поправленное руками вставка больше не трогает.</p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {field("client", "Имя клиента *")}
           {field("phone", "Номер", { inputMode: "tel" })}
           {field("total", "Общая сумма, ₸", { inputMode: "numeric", hint: total !== null ? formatTengeShort(total) : undefined })}
           <div className="grid min-w-0 grid-cols-2 gap-3">
             {field("prepay", "Предоплата", { inputMode: "numeric" })}
-            {field("rest", "Остаток", { inputMode: "numeric", hint: "2-й транш" })}
+            {field("rest", "Остаток", { inputMode: "numeric", hint: finOnly ? undefined : "2-й транш" })}
           </div>
           <div className="grid min-w-0 grid-cols-2 gap-3">
             {field("minutes", "Минут", { inputMode: "decimal" })}
@@ -353,7 +357,7 @@ function IssueBody({
             </div>
           </div>
           <div className="min-w-0 sm:col-span-2">
-            <Label htmlFor="osq-wishes" hint="увидит технарь">
+            <Label htmlFor="osq-wishes" hint={finOnly ? undefined : "увидит технарь"}>
               Пожелания
             </Label>
             <textarea
@@ -365,7 +369,7 @@ function IssueBody({
             />
           </div>
           <div className="min-w-0 sm:col-span-2">
-            <Label htmlFor="osq-osnote" hint="столбец «Примечание» · только ОС">
+            <Label htmlFor="osq-osnote" hint={finOnly ? "только ОС" : "столбец «Примечание» · только ОС"}>
               Заметка ОС
             </Label>
             <textarea
@@ -432,7 +436,7 @@ function IssueBody({
 
       <div className="sticky bottom-0 -mx-1 flex flex-col gap-2 bg-background/95 px-1 pb-1 pt-2 sm:flex-row sm:items-center sm:justify-between">
         <span className="text-[12px] text-muted-foreground">
-          {missing ?? (recipient ? `Ляжет на стол: ${recipient.name}` : "")}
+          {missing ?? (recipient ? `${finOnly ? "Получит" : "Ляжет на стол"}: ${recipient.name}` : "")}
           <span className="hidden sm:inline"> · Ctrl+Enter — выдать</span>
         </span>
         <button

@@ -427,6 +427,17 @@ export type OrderOp = "create" | "claim" | "scope" | "assign" | "unassign" | "ca
 export class OrderNotInSupabase extends Error {}
 
 /**
+ * Эту сделку Google-таблицы уже выставили или выдали (NV415, SQL 20261079).
+ * Текст базы готов для тоста: «Этот заказ уже на «Заказах»: <клиент>».
+ */
+export class OrderSheetDuplicateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OrderSheetDuplicateError";
+  }
+}
+
+/**
  * Операция над заказом в Supabase. Нет таблицы — бросает OrderNotInSupabase
  * (и запоминает «таблицы нет»); заказа нет в базе — тоже. Иначе — заказ,
  * каким его оставила база.
@@ -439,6 +450,7 @@ export async function sbOrderWrite(workspaceId: string, id: string, op: OrderOp,
       throw new OrderNotInSupabase("orders: SQL не накатан");
     }
     if (error.code === "P0002") throw new OrderNotInSupabase("orders: заказа нет в Supabase");
+    if (error.code === "NV415") throw new OrderSheetDuplicateError(error.message || "Этот заказ уже на «Заказах»");
     throw sbError(error);
   }
   markSbTablePresent("orders");
@@ -513,6 +525,10 @@ export interface OrderDelivery {
   rowId?: string | null;
   deskName?: string | null;
   deskCreated?: boolean;
+  /** Столы ведутся по финке: строки в столе нет и не будет (`state: "already"`, адрес пуст). */
+  fin?: boolean;
+  /** Только при `fin`: стол технаря — туда ведёт ссылка из уведомления. */
+  deskId?: string | null;
 }
 
 const DELIVER_TIMEOUT_MS = 12_000;
@@ -613,6 +629,134 @@ export async function fetchOrderAnywhere(workspaceId: string, id: string, fresh:
   if (!db) return null;
   const snap = fresh ? await getDocFromServer(paths.order(workspaceId, id)) : await getDoc(paths.order(workspaceId, id));
   return snap.exists() ? { ...mapFirestoreOrder(snap.data(), snap.id), source: "fs" } : null;
+}
+
+// ---------------------------------------------------------------------
+// Выданные без строки в столе: столы ведутся по Google-таблице.
+// ---------------------------------------------------------------------
+
+/** Чьи выданные: технаря — кому отдали; ОС — кто выставил (автор или его ник на заказе). */
+export type FinTakenOwner = { kind: "tech"; uid: string } | { kind: "os"; uid: string; osValue: string };
+
+const FIN_TAKEN_LIMIT = 200;
+/** Серию звонков — одним чтением: на бирже звонит каждый отклик. */
+const FIN_TAKEN_SETTLE_MS = 1_000;
+const FIN_TAKEN_POLL_MS = 60_000;
+
+/** Строка в кавычках для фильтра `or` PostgREST: в нике бывают запятая и скобки. */
+const orValue = (value: string) => `"${value.replace(/["\\]/g, "\\$&")}"`;
+
+/**
+ * Недавно взятые заказы одного человека (`takenVia: "fin"`), новые сверху.
+ * Живой поток держит только открытые и выданные, а эти нужны столу, пока имя
+ * технаря не впишут в таблицу.
+ *
+ * Чтений мало: целиком — один раз, дальше по звонку «Заказов» спрашиваем только
+ * номера правок и дочитываем изменившиеся. Свёрнутая вкладка не читает.
+ */
+export function subscribeFinTakenOrders(
+  workspaceId: string,
+  owner: FinTakenOwner,
+  periodMs: number,
+  onData: (orders: WorkOrder[]) => void,
+  onError?: (error: unknown) => void
+): () => void {
+  const known = new Map<string, { rev: number; order: WorkOrder }>();
+  let synced = false;
+  let stopped = false;
+  let running = false;
+  let again = false;
+  let readAt = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const list = (columns: string) => {
+    const q = supabaseRows
+      .from(ORDERS_TABLE)
+      .select(columns)
+      .eq("workspace_id", workspaceId)
+      .eq("deleted", false)
+      .eq("status", "taken")
+      .eq("data->>takenVia", "fin")
+      // Взят не позже последней правки: отбор по ней лишнего не отрежет.
+      .gte("updated_at", Date.now() - periodMs);
+    const mine =
+      owner.kind === "tech"
+        ? q.eq("assigned_uid", owner.uid)
+        : owner.osValue
+          ? q.or(`created_by.eq.${orValue(owner.uid)},data->>osValue.eq.${orValue(owner.osValue)}`)
+          : // Варианта ника у ОС нет: заказ за него выставлен с пустым osValue, чей он — решит сделка на его столе.
+            q.or(`created_by.eq.${orValue(owner.uid)},data->>osValue.eq.${orValue("")}`);
+    return mine.order("updated_at", { ascending: false }).limit(FIN_TAKEN_LIMIT);
+  };
+
+  async function read() {
+    if (stopped) return;
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    try {
+      const { data, error } = await list(synced ? "id,rev" : ORDER_COLUMNS);
+      if (error) throw error;
+      const rows = (data ?? []) as unknown as OrderRow[];
+      let fresh = rows;
+      if (synced) {
+        const changed = rows.filter((row) => known.get(row.id)?.rev !== Number(row.rev)).map((row) => row.id);
+        fresh = [];
+        if (changed.length > 0) {
+          const full = await supabaseRows.from(ORDERS_TABLE).select(ORDER_COLUMNS).eq("workspace_id", workspaceId).in("id", changed);
+          if (full.error) throw full.error;
+          // Пока дочитывали, заказ могли перевыдать — его уберёт следующий звонок, но показывать уже нечего.
+          fresh = ((full.data ?? []) as unknown as OrderRow[]).filter((row) => row.status === "taken" && !row.deleted);
+        }
+      }
+      if (stopped) return;
+      readAt = Date.now();
+      const ids = new Set(rows.map((row) => row.id));
+      let dirty = !synced || fresh.length > 0;
+      for (const id of [...known.keys()]) if (!ids.has(id)) dirty = known.delete(id) || dirty;
+      for (const row of fresh) known.set(row.id, { rev: Number(row.rev) || 0, order: rowToOrder(row, workspaceId) });
+      synced = true;
+      if (dirty) onData([...known.values()].map((x) => x.order).sort((a, b) => (b.takenAt ?? 0) - (a.takenAt ?? 0)));
+    } catch (error) {
+      if (stopped) return;
+      console.warn("[orders] выданные заказы не прочитаны — повторим", error);
+      // Уже показанное остаётся на экране: опрос повторит сам.
+      if (!synced) onError?.(error);
+    } finally {
+      running = false;
+      if (again) {
+        again = false;
+        schedule();
+      }
+    }
+  }
+
+  function schedule() {
+    if (stopped || timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (document.visibilityState === "visible") void read();
+      else readAt = 0;
+    }, FIN_TAKEN_SETTLE_MS);
+  }
+
+  const onTime = () => {
+    if (document.visibilityState === "visible" && Date.now() - readAt >= FIN_TAKEN_POLL_MS) void read();
+  };
+  const stopRing = listenTopic(ordersTopic(workspaceId), schedule);
+  const poll = setInterval(onTime, FIN_TAKEN_POLL_MS);
+  document.addEventListener("visibilitychange", onTime);
+  void read();
+
+  return () => {
+    stopped = true;
+    stopRing();
+    clearInterval(poll);
+    if (timer) clearTimeout(timer);
+    document.removeEventListener("visibilitychange", onTime);
+  };
 }
 
 // ---------------------------------------------------------------------

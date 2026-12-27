@@ -1,5 +1,5 @@
 import { memo, useId, type ReactNode } from "react";
-import { AlertTriangle, ChevronDown, Copy, Phone } from "lucide-react";
+import { AlertTriangle, ChevronDown, Copy, Phone, Store } from "lucide-react";
 import { money } from "@/components/ossheet/DeskOriginalTotals";
 import { HighlightText } from "@/components/table/HighlightText";
 import { StatusBadge } from "@/components/table/StatusBadge";
@@ -8,6 +8,7 @@ import { toast } from "@/components/ui/sonner";
 import { copyText } from "@/services/promptService";
 import { cn } from "@/utils/cn";
 import { ymdPartsInTimeZone } from "@/utils/date";
+import { finIssueSource } from "@/utils/finIssue";
 import type { DeskOriginalKind } from "@/utils/deskOriginal";
 import { FIN_KIND_LABELS, FIN_STAGE_LABELS, firstPhone, type FinClient, type FinContact, type FinDeal, type FinKind, type FinLine, type FinStage } from "@/utils/finDesk";
 
@@ -18,6 +19,14 @@ import { FIN_KIND_LABELS, FIN_STAGE_LABELS, firstPhone, type FinClient, type Fin
  * Диапазоны `[@container(…)]` у одного элемента не должны пересекаться: Tailwind
  * ставит такие правила по алфавиту, и «от 640» перебило бы «от 1120».
  */
+
+/** Сделки стола ОС, которые можно выставить на «Заказы»; ключ — `finIssueSource`. */
+export interface FinIssue {
+  free: ReadonlySet<string>;
+  /** Уже на «Заказах»: второй раз не выставляют. */
+  live: ReadonlySet<string>;
+  onIssue: (key: string) => void;
+}
 
 /** Цвет статуса по смыслу. Запас — для «Космоса», там `--fin-*` нет. Красного нет: отказ — конец, а не тревога. */
 const TONES: Record<FinStage, string> = {
@@ -156,6 +165,7 @@ export const FinClientRow = memo(function FinClientRow({
   query,
   open,
   onToggle,
+  issue,
 }: {
   client: FinClient;
   /** Чей стол: у ОС вторая сторона — технарь, у технаря — ОС. */
@@ -163,6 +173,7 @@ export const FinClientRow = memo(function FinClientRow({
   query: string;
   open: boolean;
   onToggle: (key: string) => void;
+  issue: FinIssue | null;
 }) {
   const id = useId();
   const { name, contact, main, orders, upsells, people, debt } = client;
@@ -250,7 +261,7 @@ export const FinClientRow = memo(function FinClientRow({
           )}
         </div>
       </div>
-      {open && <Details id={id} client={client} kind={kind} />}
+      {open && <Details id={id} client={client} kind={kind} issue={issue} />}
     </div>
   );
 });
@@ -300,8 +311,10 @@ function gapText({ gap, orderDay, orderDateText }: FinDeal): string {
 
 const rowText = ({ rowNo }: FinLine) => (rowNo === null ? "" : `строка ${rowNo} в таблице`);
 
-function Deal({ deal, kind }: { deal: FinDeal; kind: DeskOriginalKind }) {
+function Deal({ client, deal, kind, issue }: { client: FinClient; deal: FinDeal; kind: DeskOriginalKind; issue: FinIssue | null }) {
   const { lines, extra, people } = deal;
+  // Ключ бывает общим у двух сделок одного дня — вписан ли технарь, смотрим у самой сделки.
+  const issueKey = issue && !deal.old && !lines.some((l) => l.tech) ? finIssueSource(client, deal).key : null;
   // Апсейл без своего заказа стоит наравне с заказами.
   const nested = deal.kind === "upsell" && !deal.gap;
   const notes = [
@@ -341,6 +354,20 @@ function Deal({ deal, kind }: { deal: FinDeal; kind: DeskOriginalKind }) {
             {notes.length > 0 && <p>{notes.join(" · ")}</p>}
           </div>
         )}
+        {issue && issueKey && issue.free.has(issueKey) && (
+          <div className={cn("col-span-full mt-1.5", nested && "[@container(min-width:820px)]:pl-4")}>
+            {issue.live.has(issueKey) ? (
+              <p className="text-xs font-medium text-success" data-fin-issue="live">
+                Уже на «Заказах» — ждёт технаря
+              </p>
+            ) : (
+              <Button size="sm" variant="outline" className="[@media(pointer:coarse)]:h-11" onClick={() => issue.onIssue(issueKey)} data-fin-issue="free">
+                <Store className="h-3.5 w-3.5" aria-hidden />
+                На «Заказы»
+              </Button>
+            )}
+          </div>
+        )}
       </div>
       {lines.length > 1 &&
         lines.map((line, i) => (
@@ -372,7 +399,7 @@ function Deal({ deal, kind }: { deal: FinDeal; kind: DeskOriginalKind }) {
 /** На телефоне две кнопки делят строку пополам, номер стоит над ними. */
 const CONTACT_BUTTON = "grow [@container(min-width:640px)]:grow-0 [@media(pointer:coarse)]:h-11";
 
-function Details({ id, client, kind }: { id: string; client: FinClient; kind: DeskOriginalKind }) {
+function Details({ id, client, kind, issue }: { id: string; client: FinClient; kind: DeskOriginalKind; issue: FinIssue | null }) {
   const { contact, otherNames } = client;
   const deals = [...client.orders.flatMap((order) => [order, ...order.upsells]), ...client.loose];
   const afterFee = deals.some(({ paid, cash }) => paid !== null && cash !== null && paid !== cash);
@@ -419,7 +446,7 @@ function Details({ id, client, kind }: { id: string; client: FinClient; kind: De
         <span>{sideLabel(kind)}</span>
       </div>
       {deals.map((deal) => (
-        <Deal key={deal.key} deal={deal} kind={kind} />
+        <Deal key={deal.key} client={client} deal={deal} kind={kind} issue={issue} />
       ))}
       <div className={cn("flex justify-between gap-3 border-t border-border pt-2 font-semibold [@container(min-width:820px)]:grid", TABLE_COLUMNS)} data-fin-sum>
         <span>В кассу</span>

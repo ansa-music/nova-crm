@@ -11,6 +11,7 @@ import {
   ArchiveRestore,
   ArrowLeft,
   BarChart3,
+  CalendarDays,
   Eye,
   EyeOff,
   HardHat,
@@ -60,7 +61,7 @@ import { CarryOverBanner } from "@/components/table/CarryOverBanner";
 import { CarryOverDialog } from "@/components/table/CarryOverDialog";
 import { DeskOriginalView } from "@/components/ossheet/DeskOriginalView";
 import { FinDeskSwitch } from "@/components/ossheet/FinDeskSwitch";
-import { useDeskOriginalMode } from "@/hooks/useDeskOriginal";
+import { useAfterTyping, useDeskOriginalMode } from "@/hooks/useDeskOriginal";
 import { useAmountsHidden } from "@/hooks/useAmountsHidden";
 import { hasFullAccess } from "@/utils/permissions";
 import { useCarryOver } from "@/hooks/useCarryOver";
@@ -182,12 +183,14 @@ import { TechOrderPanel } from "@/components/os/TechOrderPanel";
 import { OrderStatusRequestDialog } from "@/components/os/OrderStatusRequestDialog";
 import { useMyPendingOrderRequests } from "@/hooks/useMyPendingOrderRequests";
 import { orderRequestId, type OrderRequest } from "@/services/orderRequestService";
-import { isMonthlyDesk } from "@/services/monthTabService";
+import { findMonthTab, isMonthlyDesk } from "@/services/monthTabService";
+import { isFinPeriod, lastOwnPeriod, periodLabel } from "@/utils/periods";
+import { monthWordOf } from "@/utils/deskOriginal";
 import type { PageRow, PaymentMethod, SubPage, WorkspacePage } from "@/types";
 import type { DeskSummary, DeskTableActions } from "@/types/deskSummary";
 import { AMOUNTS_HIDDEN, formatNumber } from "@/utils/format";
 import { useUiBeta } from "@/config/uiBeta";
-import { DeskBetaMetrics } from "@/components/table/beta/DeskBetaMetrics";
+import { DeskBetaMetrics, FinkaLink, useFinkaShown } from "@/components/table/beta/DeskBetaMetrics";
 import { DeskBetaGreeting } from "@/components/table/beta/DeskBetaGreeting";
 import "@/components/table/beta/deskBeta.css";
 import { PaymentChip } from "@/components/cashbox/PaymentChip";
@@ -233,6 +236,17 @@ function initialSubPageId(
   if (def && visible.some((s) => s.id === def)) return def;
   if (page.hideMainTab) return visible[0]?.id ?? null;
   return null;
+}
+
+/** «Прошлые месяцы»: вкладка последнего месяца, который вели в Nova. */
+function lastOwnSubPageId(
+  page: WorkspacePage,
+  subPages: SubPage[],
+  key: string,
+): string | null {
+  if (!page.hideMainTab && page.mainTabMonthKey === key) return null;
+  const tab = findMonthTab(subPages, key);
+  return tab && !tab.isArchived ? tab.id : initialSubPageId(page, subPages);
 }
 
 /**
@@ -428,6 +442,7 @@ export default function DynamicTablePage() {
   // «Новый вид (бета)»: только оформление шапки и итогов (классы desk-beta-*,
   // стили — deskBeta.css под html[data-ui-beta]). Логика стола та же.
   const beta = useUiBeta();
+  const finkaShown = useFinkaShown();
   const [actions, setActions] = useState<DeskTableActions | null>(null);
   const [activeSubPageId, setActiveSubPageId] = useState<string | null>(null);
   // Пока грузится другой стол или вкладка, DataTable ещё не смонтирован и
@@ -523,18 +538,33 @@ export default function DynamicTablePage() {
   // работают в обоих видах.
   const isLead = permissions.isResolved && hasFullAccess(permissions.role);
   const amountsHidden = useAmountsHidden();
+  const monthKey = useCurrentPeriodKey();
+  const periods = usePeriodSettings();
+  /** Стол технаря или ОС: у него месяцы и «Финстол». */
+  const monthDesk = Boolean(
+    page && (page.osDesk || isMonthlyDesk(page, members)),
+  );
+  // Этот месяц ведут только по Google-таблице: открыт «Финстол», а «Своя» —
+  // это «Прошлые месяцы». `null` — стол или люди ещё грузятся.
+  const finOnly = useAfterTyping(
+    hasAccess && members.length > 0
+      ? monthDesk && isFinPeriod(monthKey, periods)
+      : null,
+  );
+  /** Месяц, с которого открывается «Своя»: нынешний, а у «Прошлых месяцев» — последний свой. */
+  const ownKey = finOnly ? lastOwnPeriod(monthKey, periods) : monthKey;
   const original = useDeskOriginalMode({
     uid: permissions.uid,
     ws: page?.workspaceId,
     page: pageId,
+    // Другого вида у стола нет — кому он закрыт, скажет сам «Финстол».
     enabled:
       hasAccess &&
-      Boolean(page) &&
-      (isOwnDesk || isLead) &&
-      (Boolean(page?.osDesk) || Boolean(page && isMonthlyDesk(page, members))) &&
-      (isLead || !amountsHidden),
+      monthDesk &&
+      (finOnly || ((isOwnDesk || isLead) && (isLead || !amountsHidden))),
     canConnect: permissions.actsAsOwner,
     revoked: permissions.isResolved && !isLead && Boolean(activeWorkspace?.hideAmounts),
+    only: finOnly,
   });
   /** Открыт «Финстол»: таблица стола, её кнопки, итоги и плашки спрятаны. */
   const originalOpen = original.open && !personalSpaceOpen;
@@ -551,11 +581,13 @@ export default function DynamicTablePage() {
   // а не на клике по пункту меню: стол открывают и с обложки, и по ссылке из
   // уведомления, и метка повисла бы навсегда. Пока права и люди не
   // загрузились, «Финстол закрыт» ещё ничего не значит — F5 погасил бы метку,
-  // которую человек не видел.
-  const ownDeskSeen = hasAccess && members.length > 0 && !original.open;
+  // которую человек не видел. Ведут по таблице — наоборот: выданный заказ
+  // показан над «Финстолом», а в «Прошлых месяцах» его нет.
+  const newOrdersSeen =
+    hasAccess && members.length > 0 && original.open === finOnly;
   useEffect(() => {
-    if (pageId && ownDeskSeen) clearDeskAlert(pageId);
-  }, [pageId, ownDeskSeen, clearDeskAlert]);
+    if (pageId && newOrdersSeen) clearDeskAlert(pageId);
+  }, [pageId, newOrdersSeen, clearDeskAlert]);
   const { subPages, isLoading: subPagesLoading } = useSubPages(
     activeWorkspaceId,
     hasAccess && page ? page.id : null,
@@ -565,11 +597,11 @@ export default function DynamicTablePage() {
   // choice until the page doc says it's done, so the desk opens on the new
   // month instead of last month's tab — capped, so a failed write can't
   // leave the desk loading forever.
-  const monthKey = useCurrentPeriodKey();
-  const periods = usePeriodSettings();
   const awaitingMonthTab = Boolean(
     page &&
     hasAccess &&
+    // Месяц ведут по таблице — вкладки у него не будет.
+    !finOnly &&
     page.autoMonthKey !== monthKey &&
     (hasFullDeskAccess || isOwnDesk) &&
     isMonthlyDesk(page, members),
@@ -584,11 +616,14 @@ export default function DynamicTablePage() {
   const activeSubPage = subPages.find((s) => s.id === activeSubPageId) ?? null;
   const tabScopeReady =
     tabsReady && appliedDefaultForPageRef.current === pageId;
+  // Ведут по таблице — строки прошлых месяцев читаем, только когда их открыли.
+  // Нет строк — молчат и выдача, и «Итого», и передача ОС ниже.
+  const ownIdle = finOnly && original.open;
   const listenMainRows = Boolean(
-    hasAccess && page && tabScopeReady && !activeSubPageId,
+    hasAccess && page && tabScopeReady && !activeSubPageId && !ownIdle,
   );
   const listenSubRows = Boolean(
-    hasAccess && page && tabScopeReady && activeSubPageId,
+    hasAccess && page && tabScopeReady && activeSubPageId && !ownIdle,
   );
   const {
     rows: pageRows,
@@ -645,6 +680,7 @@ export default function DynamicTablePage() {
       tabParam !== null &&
       !focusRowId &&
       fromUrl !== undefined &&
+      !finOnly &&
       isMonthlyDesk(page, members) &&
       (awaitingMonthTab || (Boolean(urlTabMonth) && urlTabMonth !== monthKey));
     // Вкладка из адреса — это выбор человека (ссылка на строку прошлого
@@ -660,12 +696,16 @@ export default function DynamicTablePage() {
     appliedDefaultForPageRef.current = pageId;
     // Память последней вкладки (только этот месяц) — потом умолчание стола.
     const remembered = resolveTabRef(
-      readStoredDeskTab(pageId, monthKey),
+      readStoredDeskTab(pageId, ownKey),
       page,
       subPages,
     );
     const chosen =
-      remembered !== undefined ? remembered : initialSubPageId(page, subPages);
+      remembered !== undefined
+        ? remembered
+        : finOnly
+          ? lastOwnSubPageId(page, subPages, ownKey)
+          : initialSubPageId(page, subPages);
     setActiveSubPageId(chosen);
     setTabsReady(true);
     // Устаревшую вкладку в адресе переписываем актуальной: иначе F5 и
@@ -696,6 +736,8 @@ export default function DynamicTablePage() {
     focusRowId,
     members,
     monthKey,
+    finOnly,
+    ownKey,
     location.key,
     setSearchParams,
   ]);
@@ -706,7 +748,7 @@ export default function DynamicTablePage() {
       pageId ?? appliedDefaultForPageRef.current;
     setActiveSubPageId(subPageId);
     setTabsReady(true);
-    if (pageId) storeDeskTab(pageId, subPageId, monthKey);
+    if (pageId) storeDeskTab(pageId, subPageId, ownKey);
     // Человек выбрал вкладку сам — недоделанный поиск строки по `?row` не
     // должен перекинуть его обратно, когда ответ базы придёт.
     rowLookupTargetRef.current = null;
@@ -801,11 +843,15 @@ export default function DynamicTablePage() {
 
   // В «недавние» — только стол, который открылся: строки пришли с сервера.
   // Недоступный стол (экран «Нужно разрешение», отказ политики Supabase —
-  // там строки «с сервера» не бывают) в список не попадает.
+  // там строки «с сервера» не бывают) в список не попадает. Под «Финстолом»
+  // вместо строк — ответ базы, что он этому человеку открыт.
+  const deskOpened = ownIdle
+    ? original.state.status === "ready" && original.state.allowed
+    : rowsFromServer;
   useEffect(() => {
-    if (!pageId || !profile?.uid || !hasAccess || !rowsFromServer) return;
+    if (!pageId || !profile?.uid || !hasAccess || !deskOpened) return;
     recordRecentPage(profile.uid, pageId);
-  }, [pageId, profile?.uid, hasAccess, rowsFromServer]);
+  }, [pageId, profile?.uid, hasAccess, deskOpened]);
 
   // `?row` без `?tab`: строки нет на открытой вкладке — спрашиваем базу, где
   // она, и дописываем вкладку в адрес (дальше сработает эффект смены `?tab`,
@@ -1285,7 +1331,7 @@ export default function DynamicTablePage() {
   }
   const osDispatch = useOsDeskDispatch({
     workspaceId: activeWorkspaceId,
-    enabled: runsOsDispatch && hasAccess,
+    enabled: runsOsDispatch && hasAccess && !ownIdle,
     pageId: page?.id ?? "",
     subPageId: activeSubPageId,
     rows,
@@ -1401,6 +1447,7 @@ export default function DynamicTablePage() {
             )
           : null,
       issuedAt: slotShown(osSlotsOf(row).issued),
+      finOnly,
       now: Date.now(),
     });
   }
@@ -1947,6 +1994,8 @@ export default function DynamicTablePage() {
     if (row.osUid) {
       return row.osUid !== permissions.uid && row.srcPageId && row.srcRowId ? row.osUid : null;
     }
+    // Столы ведут по таблице: заказ, который ОС не забрал, на его стол уже не взять.
+    if (finOnly) return null;
     if (!activeWorkspaceId || !usesSupabaseRows(activeWorkspaceId) || isBlankRow(row)) return null;
     const options = activeWorkspace?.responsibleOptions ?? [];
     for (const key of askOsKeys) {
@@ -2209,6 +2258,8 @@ export default function DynamicTablePage() {
   }
 
   const canEditData = permissions.canEditPageData(page);
+  // В «Прошлых месяцах» новых заказов не заводят — правят прежние.
+  const deskActions = finOnly ? null : actions;
   const isResponsible = permissions.isResponsibleForPage(page);
   const handleDeskView = (view: "own" | "fin") => {
     original.setOpen(view === "fin");
@@ -2225,10 +2276,34 @@ export default function DynamicTablePage() {
       { replace: true, state: locationStateRef.current },
     );
   };
+  // Новому столу показывать в «Прошлых месяцах» нечего.
+  const hasPastMonths =
+    finOnly && (subPages.length > 0 || Boolean(page.mainTabMonthKey));
+  const openPastMonths = () => {
+    original.setOpen(false);
+    handleSelectTab(lastOwnSubPageId(page, subPages, ownKey));
+  };
+  const closePastMonths = () => {
+    original.setOpen(true);
+    // Вкладка в адресе — это ссылка на прошлый месяц: ею поделились бы вместо стола.
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const key of ["row", "card", "tab"]) next.delete(key);
+        return next;
+      },
+      { replace: true, state: locationStateRef.current },
+    );
+  };
+  /** Месяц, с которого столы ведут по таблице: «января». */
+  const finSince = monthWordOf(Number(periods.finFrom.slice(5)));
   /** «Своя | Финстол» есть у этого стола. Нет его — шапка и ряд карточек прежние до последнего класса. */
   const switchShown = original.available && !personalSpaceOpen;
   // Большие кнопки — в ряду карточек рядом с «ФИНКА» (просьба 24.12.2026).
   const bigSwitch = switchShown && beta && roomForTiles;
+  // Переключателя нет — в том же ряду остаётся «ФИНКА», на телефоне она в шапке.
+  const finkaAlone = finOnly && originalOpen && beta && finkaShown;
+  const finLane = bigSwitch || (finkaAlone && roomForTiles);
   const headSwitch = switchShown && !bigSwitch;
   // До 768 px от имени рядом с переключателем оставалось «С…», а целиком оно стоит
   // в верхней панели. В обоих видах: имя выше кнопок, и шапка прыгала бы при
@@ -2281,10 +2356,23 @@ export default function DynamicTablePage() {
   // Выдача и счётчики идут по ОТКРЫТОЙ вкладке, а месяцев под «Финстолом» не видно.
   const staleTabUnderFin =
     originalOpen &&
+    !finOnly &&
     canEditData &&
     tabScopeReady &&
     currentTab !== undefined &&
     currentTab !== activeSubPageId;
+  // Стол ОС: запросы технарей «удалить заказ» / «поставить статус».
+  const osRequestsPanel =
+    (isMyOsDesk || leaderSeesOsRequests) && osRequestsUid ? (
+      <OsOrderRequestsPanel
+        osUid={osRequestsUid}
+        requests={osRequests.requests}
+        statusKey={osKeys.status}
+        mirrors={requestMirrors}
+        sourceRows={rows}
+        onChanged={refreshRequestMirrors}
+      />
+    ) : null;
   // Счётчик у «Доступ к столу» в меню ⋯: сколько запросов на просмотр ждут
   // именно меня по этому столу.
   const pendingDeskRequests = requests.filter(
@@ -2589,6 +2677,7 @@ export default function DynamicTablePage() {
               canSetDefault={permissions.canManagePage(page)}
               userId={profile?.uid ?? ""}
               monthKey={monthKey}
+              currentKey={ownKey}
               periods={periods}
               isMonthly={isMonthlyDesk(page, members)}
             />
@@ -2596,11 +2685,13 @@ export default function DynamicTablePage() {
         )}
         {/* На телефоне в «Финстоле» чужого стола на месте месяцев — имя: чей он. */}
         {originalOpen && !isOwnDesk ? <p className="min-w-0 truncate text-[15px] font-semibold sm:hidden">{page.name}</p> : null}
+        {/* На своём имя стоит в верхней панели, а пустую шапку приняли бы за сбой. */}
+        {originalOpen && isOwnDesk && finOnly ? <p className="min-w-0 truncate text-[15px] font-semibold sm:hidden">Финстол</p> : null}
         {/* Перенос на вторую строку: сами по себе месяцы ужались бы в первую. */}
         {headSwitch && !(originalOpen && isOwnDesk) ? (
           <div aria-hidden className="h-0 basis-full max-sm:-order-1 sm:hidden" />
         ) : null}
-        <div className={cn("flex-1", !personalSpaceOpen && "max-sm:hidden")} />
+        <div className={cn("flex-1", !personalSpaceOpen && !(finOnly && originalOpen) && "max-sm:hidden")} />
         {/* Итоги по видимым строкам — свой маленький компонент на сторе:
             правка в таблице перерисовывает только его, а не всю страницу. */}
         {!beta && !originalOpen ? <DeskSummaryInline store={summaryStore} /> : null}
@@ -2632,22 +2723,25 @@ export default function DynamicTablePage() {
           </Button>
         ) : null}
         {/* На телефоне эти кнопки заменяет плавающая «+ Заказ» над списком. */}
-        {actions?.canQuickOrder ? (
+        {deskActions?.canQuickOrder ? (
           <Button
             size="sm"
             className="h-9 shrink-0 gap-1 rounded-lg bg-primary px-3 text-[12.5px] font-semibold text-primary-foreground max-sm:hidden sm:h-8"
-            onClick={actions.quickOrder}
+            onClick={deskActions.quickOrder}
           >
             <Plus className="h-3.5 w-3.5" /> Заказ
           </Button>
-        ) : actions?.canAddRow ? (
+        ) : deskActions?.canAddRow ? (
           <Button
             size="sm"
             className="h-9 shrink-0 gap-1 rounded-lg bg-primary px-3 text-[12.5px] font-semibold text-primary-foreground max-sm:hidden sm:h-8"
-            onClick={actions.addRow}
+            onClick={deskActions.addRow}
           >
             <Plus className="h-3.5 w-3.5" /> Строка
           </Button>
+        ) : null}
+        {finkaAlone && !roomForTiles ? (
+          <FinkaLink className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-primary/45 px-3 text-[12.5px] font-semibold text-primary [@media(pointer:coarse)]:h-11" />
         ) : null}
         {/* Последним перед «⋯»: «Статистика» и «+ Заказ» под «Финстолом»
             пропадают слева от него, и под пальцем он не ездит. */}
@@ -2675,6 +2769,11 @@ export default function DynamicTablePage() {
             <DropdownMenuItem onClick={() => setChatOpen(true)}>
               <MessageSquare className="h-4 w-4" /> Чат страницы
             </DropdownMenuItem>
+            {originalOpen && hasPastMonths ? (
+              <DropdownMenuItem onClick={openPastMonths} data-past-months>
+                <CalendarDays className="h-4 w-4" /> Прошлые месяцы
+              </DropdownMenuItem>
+            ) : null}
             {/* Статистика и «На весь экран» — про таблицу стола; в «Финстоле» её на экране нет. */}
             {!originalOpen ? (
               <>
@@ -2692,7 +2791,7 @@ export default function DynamicTablePage() {
                 </DropdownMenuItem>
               </>
             ) : null}
-            {isMyOsDesk && !originalOpen && !personalSpaceOpen && (
+            {isMyOsDesk && !originalOpen && !personalSpaceOpen && !finOnly && (
               <DropdownMenuItem
                 onClick={() => {
                   setOsDeskGuideDismissed(false);
@@ -2791,12 +2890,36 @@ export default function DynamicTablePage() {
         </DropdownMenu>
       </div>
 
+      {finOnly && !originalOpen && !personalSpaceOpen && !chromeHidden ? (
+        <div
+          data-past-months-note
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/60 bg-primary/[0.05] px-4 py-2 text-sm"
+        >
+          <CalendarDays className="h-4 w-4 shrink-0 text-primary" />
+          <span className="min-w-[14rem] flex-1">
+            <span className="font-medium">Это прошлые месяцы.</span>{" "}
+            <span className="text-muted-foreground">
+              С {finSince} заказы — в Финстоле.
+            </span>
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="min-h-9 [@media(pointer:coarse)]:min-h-11"
+            onClick={closePastMonths}
+          >
+            Вернуться в Финстол
+          </Button>
+        </div>
+      ) : null}
+
       {/* Бета: итоги «Общий · Готово · В работе · Ждём» крупными карточками
           под шапкой (без беты они строкой моно в шапке — DeskSummaryInline),
           за ними «ФИНКА» и большие «Своя | Финстол». */}
       {/* Бета, только на СВОЁМ столе: «Добрый день, <ник> · 2 горят · 1 ждёт оплату». */}
       {/* Янтарная «N новых · снять» — одна, в тулбаре (в шапке была дублем). */}
-      {beta && !chromeHidden && !personalSpaceOpen && (!originalOpen || bigSwitch) && isOwnDesk ? (
+      {/* В «Прошлых месяцах» не здороваемся: «горит» там — про старые заказы. */}
+      {beta && !chromeHidden && !personalSpaceOpen && (originalOpen ? finLane : !finOnly) && isOwnDesk ? (
         <div className="desk-beta-lead">
           <DeskBetaGreeting
             store={summaryStore}
@@ -2806,7 +2929,7 @@ export default function DynamicTablePage() {
           />
         </div>
       ) : null}
-      {beta && !chromeHidden && !personalSpaceOpen && (!originalOpen || bigSwitch) ? (
+      {beta && !chromeHidden && !personalSpaceOpen && (!originalOpen || finLane) ? (
         <DeskBetaMetrics
           store={summaryStore}
           switcher={bigSwitch ? deskSwitch : null}
@@ -2814,7 +2937,7 @@ export default function DynamicTablePage() {
         />
       ) : null}
 
-      {isMyOsDesk && !osGuideHidden && !chromeHidden && !personalSpaceOpen && !originalOpen ? (
+      {isMyOsDesk && !osGuideHidden && !chromeHidden && !personalSpaceOpen && !originalOpen && !finOnly ? (
         <OsDeskGuide
           approvalColor={osStatusOptions.find(isApprovalOption)?.color}
           onDismiss={() => {
@@ -2957,6 +3080,7 @@ export default function DynamicTablePage() {
               </Button>
             </div>
           ) : null}
+          {finOnly ? osRequestsPanel : null}
           <DeskOriginalView
             key={page.id}
             page={page}
@@ -2966,14 +3090,20 @@ export default function DynamicTablePage() {
             onView={original.setView}
             tab={original.tab}
             onTab={original.setTab}
-            deskTabName={activeSubPage?.name ?? page.mainTabName ?? null}
+            deskTabName={
+              finOnly
+                ? periodLabel(monthKey, periods)
+                : (activeSubPage?.name ?? page.mainTabName ?? null)
+            }
+            only={finOnly}
+            pastSince={hasPastMonths ? finSince : null}
             isOwnDesk={isOwnDesk}
             isLead={isLead}
             isOwner={permissions.actsAsOwner}
             ownerInDisguise={permissions.realRole === "owner" && !permissions.actsAsOwner}
             amountsHidden={Boolean(activeWorkspace?.hideAmounts)}
             members={members}
-            barSlot={bigSwitch ? finBarSlot : null}
+            barSlot={finLane ? finBarSlot : null}
           />
         </>
       ) : (
@@ -3024,30 +3154,20 @@ export default function DynamicTablePage() {
             })()
           ) : null}
 
-          {/* Стол ОС: запросы технарей «удалить заказ» / «поставить статус». */}
-          {(isMyOsDesk || leaderSeesOsRequests) && osRequestsUid ? (
-            <OsOrderRequestsPanel
-              osUid={osRequestsUid}
-              requests={osRequests.requests}
-              statusKey={osKeys.status}
-              mirrors={requestMirrors}
-              sourceRows={rows}
-              onChanged={refreshRequestMirrors}
-            />
-          ) : null}
+          {osRequestsPanel}
 
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
             {/* Телефон: «+ Заказ» под большим пальцем — над списком, выше полосы
                 итогов. Скрыта на весь экран (там свой чип в тулбаре), в личном
                 пространстве и пока открыта клавиатура (`.desk-fab` в index.css). */}
-            {!rowsLoading && !chromeHidden && !personalSpaceOpen && (actions?.canQuickOrder || actions?.canAddRow) ? (
+            {!rowsLoading && !chromeHidden && !personalSpaceOpen && (deskActions?.canQuickOrder || deskActions?.canAddRow) ? (
               <Button
                 type="button"
                 data-desk-fab
                 className="desk-fab absolute bottom-12 right-4 z-20 h-12 gap-1.5 rounded-full bg-primary px-5 text-[15px] font-semibold text-primary-foreground shadow-[0_6px_20px_rgba(0,0,0,0.45)] sm:hidden"
-                onClick={actions.canQuickOrder ? actions.quickOrder : actions.addRow}
+                onClick={deskActions.canQuickOrder ? deskActions.quickOrder : deskActions.addRow}
               >
-                <Plus className="h-5 w-5" /> {actions.canQuickOrder ? "Заказ" : "Строка"}
+                <Plus className="h-5 w-5" /> {deskActions.canQuickOrder ? "Заказ" : "Строка"}
               </Button>
             ) : null}
             {rowsLoading ? (
@@ -3211,14 +3331,17 @@ export default function DynamicTablePage() {
                 // «Готово» — только выданному заказу.
                 canMarkRowDone={isOsDeskPage ? rowIssued : undefined}
                 groupHint={isOsDeskPage ? osGroupHint : undefined}
+                noNewRows={finOnly}
                 emptyState={
-                  isMyOsDesk
-                    ? {
-                        title: "Здесь ваши заказы",
-                        description:
-                          "Впишите имя клиента в первую строку — заказ встанет на «Утверждение». Потом «Выдать…» в столбце «Технарь».",
-                      }
-                    : undefined
+                  finOnly
+                    ? { title: "В этом месяце заказов не было" }
+                    : isMyOsDesk
+                      ? {
+                          title: "Здесь ваши заказы",
+                          description:
+                            "Впишите имя клиента в первую строку — заказ встанет на «Утверждение». Потом «Выдать…» в столбце «Технарь».",
+                        }
+                      : undefined
                 }
                 renderRowPanel={(row) => {
                   // Стол ОС — панель выдачи; стол технаря — его поля по заказу,

@@ -35,6 +35,22 @@ function percent(share: number | null): string | null {
   return share === null ? null : `${Math.round(share * 100)}%`;
 }
 
+/** Есть ли у стола «ФИНКА»: нет раздела или скрыты суммы — нет и кнопки. */
+export function useFinkaShown(): boolean {
+  const studio = useStudioMode();
+  const site = useSiteConfig();
+  return !studio && !AMOUNTS_HIDDEN && isModuleEnabled(site, "dashboard");
+}
+
+export function FinkaLink({ className }: { className: string }) {
+  return (
+    <Link to="/abs?v=sheet" className={className} title="Открыть фин. отчёт" data-desk-finka>
+      <FileSpreadsheet className="desk-beta-finka-ico" aria-hidden />
+      ФИНКА
+    </Link>
+  );
+}
+
 /**
  * «Новый вид (бета)» стола: итоги по видимым строкам крупными карточками —
  * «Общий · Готово · В работе · Ждём». Числа те же, что у DeskSummaryInline
@@ -49,7 +65,8 @@ function percent(share: number | null): string | null {
  * `switcher` — большие «Своя | Финстол» рядом с «ФИНКА» (просьба 24.12.2026).
  * С ним ряд стоит всегда, даже без карточек: в «Финстоле» (`side` — строка
  * управления на месте карточек) и пока строки грузятся, — и кнопки не ездят
- * под рукой. Без него разметка прежняя.
+ * под рукой. `side` без переключателя — столы ведут только по таблице: ряд
+ * низкий, в нём одна «ФИНКА». Без обоих разметка прежняя.
  */
 export function DeskBetaMetrics({
   store,
@@ -62,24 +79,17 @@ export function DeskBetaMetrics({
   side?: ReactNode;
 }) {
   const summary = useSyncExternalStore(store.subscribe, store.get, store.get);
-  const studio = useStudioMode();
-  const site = useSiteConfig();
+  const finkaShown = useFinkaShown();
   const shown = summary?.hasCurrency && !AMOUNTS_HIDDEN && !side ? summary : null;
-  if (!shown && !switcher) return null;
+  if (!shown && !switcher && !side) return null;
 
-  const finka =
-    !studio && !AMOUNTS_HIDDEN && isModuleEnabled(site, "dashboard") ? (
-      <Link to="/abs?v=sheet" className="desk-beta-metric desk-beta-finka" title="Открыть фин. отчёт" data-desk-finka>
-        <FileSpreadsheet className="desk-beta-finka-ico" aria-hidden />
-        ФИНКА
-      </Link>
-    ) : null;
+  const finka = finkaShown ? <FinkaLink className="desk-beta-metric desk-beta-finka" /> : null;
   const cards = shown ? metricsOf(shown).map((m) => <MetricCard key={m.key} metric={m} />) : null;
 
-  if (switcher) {
+  if (switcher || side) {
     return (
       <div className="desk-beta-lane-box">
-        <div className="desk-beta-lane">
+        <div className="desk-beta-lane" data-solo={switcher ? undefined : ""}>
           {/* Кнопки раньше карточек: Tab идёт «какой стол» → «что на нём» → список. */}
           <div className="desk-beta-modes">
             {finka}

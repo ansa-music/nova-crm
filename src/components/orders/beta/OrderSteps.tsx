@@ -9,6 +9,8 @@ const ICONS: Record<string, typeof Inbox> = { open: Inbox, assigned: Send, taken
 interface OrderStepsProps {
   tab: WorkOrderStatus;
   counts: Record<WorkOrderStatus, number | null>;
+  /** Столы ведут в Google-таблице: выданный заказ у технаря, но строки в столе нет. */
+  finOnly: boolean;
   onPick: (status: WorkOrderStatus) => void;
 }
 
@@ -16,7 +18,7 @@ interface OrderStepsProps {
  * Шаги-счётчики вверху: Открыт → Выдан → В столе. Нажатие — карточки этого шага.
  * Число выросло — короткая вспышка (во «Живой» теме ещё и конфетти, только CSS).
  */
-export function OrderSteps({ tab, counts, onPick }: OrderStepsProps) {
+export function OrderSteps({ tab, counts, finOnly, onPick }: OrderStepsProps) {
   const prev = useRef<Record<string, number | null> | null>(null);
   const [burst, setBurst] = useState<Record<string, number>>({});
 
@@ -64,7 +66,7 @@ export function OrderSteps({ tab, counts, onPick }: OrderStepsProps) {
                 {n ?? "—"}
               </span>
             </span>
-            <span className={cn("max-w-full truncate text-xs font-medium", active ? "text-foreground" : "text-muted-foreground")}>{step.label}</span>
+            <span className={cn("max-w-full truncate text-xs font-medium", active ? "text-foreground" : "text-muted-foreground")}>{finOnly && step.status === "taken" ? "У технаря" : step.label}</span>
             {pulse > 0 && (
               <span key={`c${pulse}`} className="ob-confetti" aria-hidden>
                 {Array.from({ length: 10 }, (_, i) => (
