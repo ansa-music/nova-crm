@@ -9,6 +9,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileSearch,
   HardHat,
   Home,
   Keyboard,
@@ -69,6 +70,7 @@ import { subscribeTgInbox, tgInboxPulse, tgUnreadTotal } from "@/services/telegr
 import { useWeeklyRating, weeklyLeftToRate } from "@/services/weeklyRatingService";
 import { canManageBigQueue, shortMoney, useBigOrderQueue } from "@/services/bigOrderQueueService";
 import { useInternNav } from "@/services/internService";
+import { finViewShown, useFinView } from "@/services/finViewService";
 
 /** Пути разделов страницы «Ещё» — на них в меню горит сам пункт «Ещё». */
 const MORE_PAGE_PATHS = [
@@ -177,6 +179,8 @@ export interface NavInputs {
   site: SiteConfig;
   /** Столы ведутся по таблице ОС: новых заказов в «Общей таблице» нет. */
   finOnly: boolean;
+  /** Мне открыт раздел «Финстолы» (Owner — всегда). */
+  finView: boolean;
 }
 
 /**
@@ -448,6 +452,8 @@ function buildDefaultSections(inp: NavInputs, g: NavGates, sig: NavSignals, desk
         },
         { key: "os-desks", to: "/os-desks", label: term("osDesk", "many", site), icon: ScanEye, show: g.showOsDesksNav },
         { key: "os-sheet", to: "/os-sheet", label: `Таблица ${term("os", "one", site)}`, icon: FileSpreadsheet, show: g.showOsSheetNav },
+        // Пункта нет — нет и заголовка: о разделе знает только тот, кому он открыт.
+        ...(inp.finView ? [{ key: "fin-desks", to: "/fin-desks", label: "Финстолы", icon: FileSearch }] : []),
         // «Telegram» — рабочий аккаунт прямо в Nova (26.09.2026): у тех, кому
         // Owner открыл раздел (любая роль), и у самого Owner — он там выдаёт
         // доступ и ключи (просьба Nurba: «сделай слева как главное»).
@@ -777,9 +783,12 @@ export function NavModelProvider({ children }: { children: ReactNode }) {
     [internCan, internMentor, internHasMentor, internWaiting]
   );
 
+  // Один запрос на вкладку: раздел «Финстолы» — у Owner и у кого он открыт.
+  const finView = finViewShown(useFinView(uid, activeWorkspaceId, permissions.isResolved && isModuleEnabled(site, "osDesk")), permissions);
+
   const inputs = useMemo<NavInputs>(
-    () => ({ uid, members, allPages, pages, permissions, myDesk, recentIds, pinnedIds, platformAdmin, site, finOnly }),
-    [uid, members, allPages, pages, permissions, myDesk, recentIds, pinnedIds, platformAdmin, site, finOnly]
+    () => ({ uid, members, allPages, pages, permissions, myDesk, recentIds, pinnedIds, platformAdmin, site, finOnly, finView }),
+    [uid, members, allPages, pages, permissions, myDesk, recentIds, pinnedIds, platformAdmin, site, finOnly, finView]
   );
   const signals = useMemo<NavSignals>(
     () => ({ privateUnreadTotal, workspaceChatUnread, osDispatchUnseen, osRequestsPending, ordersAlert, openOrdersCount, deskAlerts, grokPool, telegramGranted, telegramTech, telegramUnread, weeklyToRate, bigQueue, interns }),

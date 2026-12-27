@@ -57,16 +57,16 @@ const VIEWS: { value: FinDeskView; label: string; attrs: { "data-fin-view-btn": 
   { value: "sheets", label: "Листы", attrs: { "data-fin-view-btn": "sheets" } },
 ];
 
-const HINT_START = "Одна строка — один клиент. «Новый» — заказ этого месяца, «Остаток» — заказ прошлых месяцев, «Апсейл» — допродажа. Нажмите на клиента — увидите, из чего сложилась сумма. Это Google-таблица, здесь только смотрим: ";
+const HINT_START = "Одна строка — один клиент. «Новый» — заказ этого месяца, «Остаток» — заказ прошлых месяцев, «Апсейл» — допродажа. Нажмите на клиента — увидите, из чего сложилась сумма. Это Google-таблица, здесь только смотрим";
 const HINTS: Record<DeskOriginalKind, string> = {
-  tech: `${HINT_START}работаем в «Своей». Статусы там и здесь отдельные.`,
-  os: `${HINT_START}исправить можно в «Таблице ОС». Статусы в «Своей» отдельные.`,
+  tech: `${HINT_START}: работаем в «Своей». Статусы там и здесь отдельные.`,
+  os: `${HINT_START}: исправить можно в «Таблице ОС». Статусы в «Своей» отдельные.`,
 };
 
 /** Стол ведут только по таблице: «Своей» рядом нет. */
 const ONLY_HINTS: Record<DeskOriginalKind, string> = {
-  tech: `${HINT_START}ведёт её ОС. Что-то не так — скажите ему.`,
-  os: `${HINT_START}исправить можно в «Таблице ОС».`,
+  tech: `${HINT_START}: ведёт её ОС. Что-то не так — скажите ему.`,
+  os: `${HINT_START}: исправить можно в «Таблице ОС».`,
 };
 
 // У стола, который ведут только по таблице, подсказка другая — показываем и тем, кто прежнюю закрыл.
@@ -154,6 +154,7 @@ export function DeskOriginalView({
   ownerInDisguise,
   amountsHidden,
   members,
+  guest = false,
   barSlot = null,
 }: {
   page: WorkspacePage;
@@ -176,6 +177,8 @@ export function DeskOriginalView({
   /** В компании включено «Скрыть суммы» — тогда «Финстол» только у руководства. */
   amountsHidden: boolean;
   members: WorkspaceMember[];
+  /** Раздел «Финстолы»: стол чужой, и кроме просмотра тут ничего нет — ни выдачи, ни советов, где исправить. */
+  guest?: boolean;
   /** Место слева от больших «Своя | Финстол»: туда встаёт строка управления, чтобы не занимать свою. */
   barSlot?: HTMLElement | null;
 }) {
@@ -220,7 +223,7 @@ export function DeskOriginalView({
   // Таблица не прочиталась (и пока пробуем снова) или ещё не подключена: сделок не видно, а выданный заказ показать надо.
   const unseen = Boolean(closed) || (!state.tabs && (state.status === "ready" ? !state.connected : state.checkedAt > 0));
   // Выставить на «Заказы» — свою сделку ОС, а руководство — и чужую.
-  const canIssue = only && Boolean(page.osDesk) && (isOwnDesk || isLead);
+  const canIssue = only && !guest && Boolean(page.osDesk) && (isOwnDesk || isLead);
   const live = useLiveSources(ws, canIssue);
   const issue = useMemo(
     () =>
@@ -278,6 +281,7 @@ export function DeskOriginalView({
         why={closed}
         foreignOs={Boolean(page.osDesk) && !isOwnDesk}
         own={isOwnDesk}
+        guest={guest}
         ownerInDisguise={ownerInDisguise}
         action={
           closed === "denied" || closed === "missing" ? (
@@ -377,7 +381,7 @@ export function DeskOriginalView({
             ? "У стола нет ответственного — непонятно, чьи заказы показывать."
             : lead
               ? `Ни одно имя в ${columnWord} не совпало с ником. Выберите имя один раз — заказы появятся сразу.`
-              : `Ваш ник в Nova не совпал с именем в ${columnWord}. Попросите руководство связать их: «Финстол» → «Кто есть кто».`
+              : `${isOwnDesk ? "Ваш ник" : "Ник"} в Nova не совпал с именем в ${columnWord}.${guest ? "" : " Попросите руководство связать их: «Финстол» → «Кто есть кто»."}`
         }
         action={
           lead && state.person ? (
@@ -595,7 +599,7 @@ export function DeskOriginalView({
           }
           data-fin-hint
         >
-          {(only ? ONLY_HINTS : HINTS)[state.kind]}
+          {guest ? `${HINT_START}.` : (only ? ONLY_HINTS : HINTS)[state.kind]}
           {only && pastSince && ` Заказы до ${pastSince} — «⋯» → «Прошлые месяцы».`}
         </Alert>
       )}
@@ -630,7 +634,7 @@ export function DeskOriginalView({
         </div>
       )}
       {/* Технарю выданный заказ показываем и тогда, когда таблица ему закрыта: другого места у заказа нет. */}
-      {only && closed !== "denied" && (
+      {only && !guest && closed !== "denied" && (
         <FinIssuedPanel
           page={page}
           kind={page.osDesk ? "os" : "tech"}
@@ -704,6 +708,7 @@ function ClosedStub({
   why,
   foreignOs,
   own,
+  guest,
   ownerInDisguise,
   action,
 }: {
@@ -712,13 +717,16 @@ function ClosedStub({
   foreignOs: boolean;
   /** Свой стол: права на него доходят до базы не сразу. */
   own: boolean;
+  guest: boolean;
   ownerInDisguise: boolean;
   action?: ReactNode;
 }) {
   const texts: Record<Closed, string> = {
     hidden: "Пока в компании скрыты суммы, заказы из таблицы видит только руководство. Откроют суммы — появятся здесь сами.",
     missing: "База ещё не обновлена — это делает Owner. Заказы появятся здесь сами.",
-    denied: foreignOs
+    denied: guest
+      ? "Откройте другой Финстол или обновите страницу."
+      : foreignOs
       ? "Стол ОС видят он сам, другие ОС и руководство."
       : own
         ? "Доступ к столу ещё не дошёл до базы. Через пару минут то же самое — напишите Owner или Тимлиду."

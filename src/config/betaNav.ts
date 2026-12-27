@@ -24,6 +24,7 @@ export const BETA_KEYS = {
   interns: "beta-interns",
   motivations: "beta-motivations",
   osQueue: "beta-os-queue",
+  finDesks: "beta-fin-desks",
   team: "beta-team",
   table: "beta-table",
   more: "beta-more",
@@ -43,6 +44,7 @@ export const BETA_NAV_COLORS: Record<string, string> = {
   [BETA_KEYS.interns]: "var(--beta-c-table)",
   [BETA_KEYS.motivations]: "var(--beta-c-orders)",
   [BETA_KEYS.osQueue]: "var(--beta-c-desk)",
+  [BETA_KEYS.finDesks]: "var(--beta-c-table)",
   [BETA_KEYS.team]: "var(--beta-c-team)",
   [BETA_KEYS.table]: "var(--beta-c-table)",
   [BETA_KEYS.more]: "var(--beta-c-more)",
@@ -192,6 +194,13 @@ export function buildBetaNav(
   if (osQueue) {
     used.add(osQueue.key);
     main.push({ ...osQueue, key: BETA_KEYS.osQueue });
+  }
+
+  // «Финстолы» (27.12.2026) — у Owner и у тех, кому он их открыл.
+  const finDesks = sidebarExtras ? byKey.get("fin-desks") : undefined;
+  if (finDesks) {
+    used.add(finDesks.key);
+    main.push({ ...finDesks, key: BETA_KEYS.finDesks });
   }
 
   // «Мотивашки» (12.12.2026) — пункт бокового меню на ПК.

@@ -23,6 +23,7 @@ export const loadOrdersPage = () => import("@/pages/OrdersPage");
 export const loadOsDeskPage = () => import("@/pages/OsDeskPage");
 export const loadOsDesksPage = () => import("@/pages/OsDesksPage");
 export const loadOsSheetPage = () => import("@/pages/OsSheetPage");
+export const loadFinDesksPage = () => import("@/pages/FinDesksPage");
 export const loadAbsPage = () => import("@/pages/AbsPage");
 export const loadWeeklyRatingPage = () => import("@/pages/WeeklyRatingPage");
 export const loadPromptsPage = () => import("@/pages/PromptsPage");
@@ -62,6 +63,7 @@ const ROUTE_LOADERS: Record<string, () => Promise<unknown>> = {
   "os-desk": loadOsDeskPage,
   "os-desks": loadOsDesksPage,
   "os-sheet": loadOsSheetPage,
+  "fin-desks": loadFinDesksPage,
   abs: loadAbsPage,
   "weekly-rating": loadWeeklyRatingPage,
   prompts: loadPromptsPage,

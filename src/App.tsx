@@ -47,6 +47,7 @@ import {
   loadOsDeskPage,
   loadOsDesksPage,
   loadOsDispatchPage,
+  loadFinDesksPage,
   loadOsSheetPage,
   loadDeskEditingPage,
   loadPlatformPage,
@@ -77,6 +78,7 @@ const OrdersPage = lazy(loadOrdersPage);
 const OsDeskPage = lazy(loadOsDeskPage);
 const OsDesksPage = lazy(loadOsDesksPage);
 const OsSheetPage = lazy(loadOsSheetPage);
+const FinDesksPage = lazy(loadFinDesksPage);
 const AbsPage = lazy(loadAbsPage);
 const WeeklyRatingPage = lazy(loadWeeklyRatingPage);
 const PromptsPage = lazy(loadPromptsPage);
@@ -122,6 +124,7 @@ const MENU_PAGE_LOADERS: Array<() => Promise<unknown>> = [
   loadOsDeskPage,
   loadOsDesksPage,
   loadOsDispatchPage,
+  loadFinDesksPage,
   loadOsSheetPage,
   loadTeamPage,
   loadUsersPage,
@@ -349,6 +352,7 @@ function AppShell() {
             <Route path="os-desk" element={<StudioGate><ModuleGate module="osDesk"><OsDeskPage /></ModuleGate></StudioGate>} />
             <Route path="os-desks" element={<StudioGate><ModuleGate module="osDesk"><OsDesksPage /></ModuleGate></StudioGate>} />
             <Route path="os-sheet" element={<StudioGate><ModuleGate module="osDesk"><OsSheetPage /></ModuleGate></StudioGate>} />
+            <Route path="fin-desks" element={<StudioGate><ModuleGate module="osDesk"><FinDesksPage /></ModuleGate></StudioGate>} />
             <Route path="os-dispatch" element={<StudioGate><ModuleGate module="osDesk"><OsDispatchPage /></ModuleGate></StudioGate>} />
             <Route path="desk-editing" element={<StudioGate><DeskEditingPage /></StudioGate>} />
             <Route path="platform" element={<PlatformPage />} />
