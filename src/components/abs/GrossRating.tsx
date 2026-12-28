@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { HardHat, Trophy, UserRound } from "lucide-react";
 import { PlaceMark } from "@/components/abs/PlaceMark";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -8,20 +9,27 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { usePeriodSettings } from "@/hooks/useCurrentPeriodKey";
-import { useFinGross, type GrossKind, type GrossRow } from "@/services/finGrossService";
+import { useFinGross, type GrossKind, type GrossParts, type GrossRow } from "@/services/finGrossService";
 import { memberHasRole, type WorkspaceMember } from "@/types";
 import { cn } from "@/utils/cn";
 import { timeAgo } from "@/utils/date";
-import { currencySymbol, formatNumber } from "@/utils/format";
+import { currencySymbol, formatCount, formatNumber } from "@/utils/format";
 import { personLabel, worksAsTechnician } from "@/utils/peopleDesks";
 import { periodLabel } from "@/utils/periods";
+
+/** Из чего сумма. Один цвет трёх силы: части одного целого, подписаны цифрами в каждой строке. */
+const PARTS: Array<{ key: keyof GrossParts; label: string; bar: string }> = [
+  { key: "orderSum", label: "заказы", bar: "bg-primary" },
+  { key: "upsellSum", label: "апсейлы", bar: "bg-primary/60" },
+  { key: "restSum", label: "остатки", bar: "bg-primary/30" },
+];
 
 const money = (value: number) => `${formatNumber(value)} ${currencySymbol()}`;
 
 /**
  * «Таблица» → «Рейтинг» (просьба Nurba 28.12.2026): кто на каком месте по
- * грязной кассе месяца — технари и ОС. Цифры — из Google-таблицы ОС (лист
- * «оформление»), считает база. Видят все, кроме тех, от кого Owner скрыл суммы.
+ * грязной кассе месяца — технари и ОС: заказы, апсейлы и остатки вместе. Цифры —
+ * из Google-таблицы ОС, считает база. Видят все, кроме тех, от кого Owner скрыл суммы.
  */
 export function GrossRating({
   workspaceId,
@@ -121,6 +129,18 @@ export function GrossRating({
         )}
       </div>
 
+      <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs" data-gross-parts>
+        {PARTS.map((part) => (
+          <div key={part.key} className="flex items-center gap-1.5">
+            <dt className="flex items-center gap-1.5 text-muted-foreground">
+              <span className={cn("h-2.5 w-2.5 rounded-sm", part.bar)} aria-hidden />
+              {part.label}
+            </dt>
+            <dd className="font-medium tabular-nums">{money(rating[part.key])}</dd>
+          </div>
+        ))}
+      </dl>
+
       {ranked.length > 0 && (
         <ol className="flex flex-col gap-2" data-gross-list>
           {ranked.map((row, i) => (
@@ -142,7 +162,8 @@ export function GrossRating({
         </Alert>
       )}
       <p className="text-[11px] leading-4 text-muted-foreground">
-        Место — по столбцу «Грязная касса» листа «оформление»: все заказы месяца, отказы тоже. Апсейлы и остатки в место не входят. Заказ на двоих засчитан каждому целиком.
+        Место — по сумме за месяц: заказы («Грязная касса», отказы тоже), апсейлы («Сумма апсейла», без отказов) и остатки — сколько по старым заказам заплатили в этом
+        месяце. Заказ на двоих засчитан каждому целиком.
       </p>
     </>
   );
@@ -150,6 +171,21 @@ export function GrossRating({
 
 function GrossLine({ row, place, member, me, top }: { row: GrossRow; place: number; member: WorkspaceMember | undefined; me: boolean; top: number }) {
   const name = personLabel(member) || "Не в команде";
+  const orders = `${formatNumber(row.orders)} ${ordersWord(row.orders)}`;
+  const parts = [
+    row.orderSum > 0 && `${orders} на ${formatMoneyCompact(row.orderSum)}`,
+    row.upsellSum > 0 && `${formatCount(row.upsells, ["апсейл", "апсейла", "апсейлов"])} на ${formatMoneyCompact(row.upsellSum)}`,
+    row.restSum > 0 && `остатки ${formatMoneyCompact(row.restSum)}`,
+  ].filter((x): x is string => Boolean(x));
+  const made =
+    row.sum === row.orderSum
+      ? orders
+      : parts.map((part, i) => (
+          <Fragment key={part}>
+            {i > 0 && " + "}
+            <span className="whitespace-nowrap">{part}</span>
+          </Fragment>
+        ));
   return (
     <li
       className={cn(
@@ -166,15 +202,20 @@ function GrossLine({ row, place, member, me, top }: { row: GrossRow; place: numb
             <span className="truncate">{name}</span>
             {me && <span className="shrink-0 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">вы</span>}
           </p>
-          <p className="text-[11px] leading-4 text-muted-foreground">
-            {formatNumber(row.orders)} {ordersWord(row.orders)}
-            {row.upsells > 0 && <span className="whitespace-nowrap">, апсейлы {formatMoneyCompact(row.upsellSum)}</span>}
-          </p>
+          <p className="text-[11px] leading-4 text-muted-foreground max-sm:hidden">{made}</p>
         </div>
       </div>
       <p className="whitespace-nowrap text-right text-base font-semibold tabular-nums sm:text-lg">{money(row.sum)}</p>
-      <div className="col-span-3 h-1.5 overflow-hidden rounded-full bg-primary/10" aria-hidden>
-        <div className="h-full rounded-full bg-primary transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${top > 0 ? Math.max(1, (row.sum / top) * 100) : 0}%` }} />
+      {/* На телефоне рядом с суммой не помещается — своей строкой. */}
+      <p className="col-span-3 text-[11px] leading-4 text-muted-foreground sm:hidden">{made}</p>
+      <div className="col-span-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-muted/60" aria-hidden>
+        {PARTS.filter((part) => row[part.key] > 0).map((part) => (
+          <div
+            key={part.key}
+            className={cn("h-full transition-[width] duration-500 motion-reduce:transition-none", part.bar)}
+            style={{ width: `${top > 0 ? Math.max(0.5, (row[part.key] / top) * 100) : 0}%` }}
+          />
+        ))}
       </div>
     </li>
   );

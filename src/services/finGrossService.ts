@@ -3,21 +3,31 @@ import { supabaseRows } from "@/lib/supabaseRows";
 import { isSbMissingError } from "@/services/sb/sbCollections";
 
 /**
- * Рейтинг по грязной кассе из Google-таблицы (SQL 20261082, `fin_gross`): лист
- * «оформление» последнего месяца, что есть в копии. Считает база; сюда приходят
+ * Рейтинг по грязной кассе из Google-таблицы (SQL 20261082, `fin_gross`): заказы,
+ * апсейлы и остатки последнего месяца, что есть в копии. Считает база; сюда приходят
  * только люди и суммы, без клиентов. Таблица не менялась — ответ в пару байт.
  */
 export type GrossKind = "tech" | "os";
 
-export interface GrossRow {
-  uid: string;
-  orders: number;
-  sum: number;
-  upsells: number;
+export interface GrossParts {
+  /** «Грязная касса» листа «оформление». */
+  orderSum: number;
+  /** «Сумма апсейла». */
   upsellSum: number;
+  /** «Оплаты в …» листа остатков: сколько по старым заказам заплатили в этом месяце. */
+  restSum: number;
 }
 
-export interface GrossRating {
+export interface GrossRow extends GrossParts {
+  uid: string;
+  /** Всё вместе — по нему место. */
+  sum: number;
+  orders: number;
+  upsells: number;
+  rests: number;
+}
+
+export interface GrossRating extends GrossParts {
   /** Месяц листа, «2026-12». */
   month: string;
   /** Когда таблица прислала последнюю правку. */
@@ -36,6 +46,7 @@ const REFRESH_MS = 60_000;
 const cache = new Map<string, { stamp: string; rating: GrossRating }>();
 
 const num = (v: unknown) => Number(v) || 0;
+const partsOf = (r: Record<string, unknown>): GrossParts => ({ orderSum: num(r.orderSum), upsellSum: num(r.upsellSum), restSum: num(r.restSum) });
 
 export function parseGross(raw: unknown): GrossRating {
   const row = (raw ?? {}) as Record<string, unknown>;
@@ -45,10 +56,11 @@ export function parseGross(raw: unknown): GrossRating {
     pushedAt: row.pushedAt ? num(row.pushedAt) : null,
     rows: (Array.isArray(row.rows) ? (row.rows as Array<Record<string, unknown> | null>) : []).flatMap((r) =>
       typeof r?.uid === "string"
-        ? [{ uid: r.uid, orders: num(r.orders), sum: num(r.sum), upsells: num(r.upsells), upsellSum: num(r.upsellSum) }]
+        ? [{ uid: r.uid, sum: num(r.sum), orders: num(r.orders), upsells: num(r.upsells), rests: num(r.rests), ...partsOf(r) }]
         : []
     ),
     total: num(row.total),
+    ...partsOf(row),
     unnamed: un ? { orders: num(un.orders), sum: num(un.sum), names: Array.isArray(un.names) ? un.names.map(String) : [] } : null,
   };
 }
