@@ -93,7 +93,7 @@ export default function FinViewersDialog({
           <DialogTitle>Кто смотрит чужие Финстолы</DialogTitle>
           <DialogDescription>
             Этот список видите только вы. У отмеченного в меню появится раздел «Финстолы» — когда он обновит страницу. Там
-            Финстолы всех технарей и ОС, кроме столов «только для Owner». Только просмотр.
+            Финстолы всех технарей и ОС, кроме столов «только для Owner». Только просмотр. Вас и других Owner здесь нет: вам открыто и так.
           </DialogDescription>
         </DialogHeader>
         {error && chosen === null ? (

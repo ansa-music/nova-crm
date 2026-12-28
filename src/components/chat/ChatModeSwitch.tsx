@@ -27,22 +27,26 @@ export function ChatModeSwitch({ className }: { className?: string }) {
 /**
  * «Дашборд / ABS система» — один пункт меню «Дашборд · ABS» (просьба Nurba
  * 25.09.2026: «объедини так же Дашборд и ABS систему в одну вкладку»).
+ * С 28.12.2026 на самой ABS его нет: она — раздел меню «Таблица», и у кого он
+ * есть, здесь только «Дашборд / Оценки». У ОС «Таблица» — своя, «Таблица ОС»:
+ * в ABS они по-прежнему приходят отсюда.
  */
 export function StatsModeSwitch({ className }: { className?: string }) {
   // Третья вкладка — «Оценки» (оценка недели, 27.09.2026: «рядом с ABS»);
   // счётчик — сколько мне ещё оценить на этой неделе.
-  const { weeklyToRate } = useNavModel();
+  const { weeklyToRate, isOs, items } = useNavModel();
+  const absHere = isOs && items.some((i) => i.key === "os-sheet");
   // «NOVA Studio»: ни ABS, ни оценок — переключателю нечего переключать
   // (их адреса закрывает StudioGate). Только вид — флаг с черновиком.
   const studio = useStudioMode();
   if (studio) return null;
   return (
     <PageModeSwitch
-      label="Дашборд и ABS"
+      label="Дашборд и оценки"
       className={className}
       tabs={[
         { to: "/dashboard", label: "Дашборд", icon: LayoutDashboard },
-        { to: "/abs", label: "ABS система", icon: Trophy },
+        ...(absHere ? [{ to: "/abs", label: "ABS система", icon: Trophy }] : []),
         { to: "/weekly-rating", label: "Оценки", icon: CalendarCheck2, count: weeklyToRate },
       ]}
     />

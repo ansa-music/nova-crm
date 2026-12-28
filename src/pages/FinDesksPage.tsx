@@ -32,7 +32,7 @@ interface Row extends FinViewDesk {
 }
 
 /**
- * «Финстолы» — чужие заказы из Google-таблицы, только просмотр. Раздел есть у
+ * «Финстолы» — заказы всех технарей и ОС из Google-таблицы (и свои), только просмотр. Раздел есть у
  * Owner и у тех, кому он его открыл; остальным страница отвечает так же, как
  * несуществующая. Сами столы Nova отсюда не открываются, и человеку, чей
  * Финстол смотрят, об этом ничто не говорит.
@@ -58,11 +58,18 @@ export default function FinDesksPage() {
         const member = byUid.get(d.uid);
         return member ? [{ ...d, member, name: displayNameOf(member) }] : [];
       })
-      .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, "ru", { numeric: true }) : a.kind === "tech" ? -1 : 1));
-  }, [access.desks, members]);
+      .sort((a, b) =>
+        a.kind !== b.kind
+          ? a.kind === "tech"
+            ? -1
+            : 1
+          : // Себя ищут первым делом.
+            Number(b.uid === uid) - Number(a.uid === uid) || a.name.localeCompare(b.name, "ru", { numeric: true })
+      );
+  }, [access.desks, members, uid]);
   const asked = params.get("desk");
   // На телефоне сначала список; на широком экране пустой половины не оставляем.
-  const current = rows.find((r) => r.page === asked) ?? (phone ? null : (rows[0] ?? null));
+  const current = rows.find((r) => r.page === asked) ?? (phone ? null : (rows.find((r) => r.uid !== uid) ?? rows[0] ?? null));
 
   if (!permissions.isResolved || (access.status === "loading" && !access.on)) {
     return (
@@ -136,6 +143,7 @@ export default function FinDesksPage() {
                 >
                   <MemberAvatar id={r.uid} name={r.member.name} photoURL={r.member.photoURL} className="h-7 w-7 shrink-0" />
                   <span className="min-w-0 truncate">{r.name}</span>
+                  {r.uid === uid && <span className="shrink-0 text-xs font-normal text-muted-foreground">вы</span>}
                 </button>
               );
             })}
@@ -242,7 +250,7 @@ function OneDesk({
       tab={tab}
       onTab={onTab}
       deskTabName={periodLabel(monthKey, periods)}
-      isOwnDesk={false}
+      isOwnDesk={desk.uid === uid}
       isLead={isLead}
       isOwner={false}
       ownerInDisguise={false}

@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { CalendarCheck2, Crown, Eye, EyeOff, FileChartColumn, FileSpreadsheet, Gift, HardHat, Medal, Settings2, Target, TrendingUp, UserRound } from "lucide-react";
+import { Eye, EyeOff, FileChartColumn, FileSpreadsheet, Gift, HardHat, Settings2, Target, TrendingUp, Trophy, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { AbsSheetSetupDialog } from "@/components/abs/AbsSheetSetupDialog";
 import { AbsSheetView } from "@/components/abs/AbsSheetView";
+import { GrossRating } from "@/components/abs/GrossRating";
+import { PlaceMark } from "@/components/abs/PlaceMark";
 import { EmptyState } from "@/components/common/EmptyState";
 import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
-import { StatsModeSwitch } from "@/components/chat/ChatModeSwitch";
 import { BonusChip, formatMoneyCompact, ordersWord, Panel, StatTile } from "@/components/overview/OverviewParts";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,7 @@ import { useFinOsStats } from "@/hooks/useFinOsStats";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useAbsSheet } from "@/services/absSheetService";
+import type { GrossKind } from "@/services/finGrossService";
 import { updateAbsSheetOnly } from "@/services/workspaceService";
 import { currentLoadTabId } from "@/services/monthTabService";
 import { fetchOsDeskMonthStats, type OsDeskMonthStats } from "@/services/osDeskStatsService";
@@ -39,7 +41,7 @@ import { publicWeeklyResults, useWeeklyRating, weeklyScoreOf, type WeeklyResults
 import type { StatusOption } from "@/types";
 
 const NO_OPTIONS: StatusOption[] = [];
-type View = "tech" | "os" | "sheet";
+type View = "tech" | "os" | "sheet" | "gross";
 
 /**
  * «ABS система» (просьба Nurba 23.09.2026) — зарплатные рейтинги месяца.
@@ -59,6 +61,10 @@ type View = "tech" | "os" | "sheet";
  * «Только таблица» (`workspace.absSheetOnly`, переключатель Owner в шапке,
  * 18.10.2026): у всех одна таблица, вкладки и кнопки рейтингов скрыты, цифры
  * столов для рейтингов не читаются.
+ *
+ * «Рейтинг» (`?v=gross`, 28.12.2026) — места по грязной кассе из Google-таблицы
+ * ОС (GrossRating.tsx); есть и при «Только таблица», и до января, и после.
+ * Переключателя «Дашборд / Оценки» здесь больше нет: это раздел меню «Таблица».
  */
 export default function AbsPage() {
   const t = useTerms();
@@ -85,11 +91,17 @@ export default function AbsPage() {
   // Ответа ещё нет — держим «Таблицу» (скелет), чтобы ABS не прыгал с рейтинга на неё.
   const sheetPending = sheet.status === "idle" || sheet.status === "loading";
   const sheetDefault = !amountsHidden && (sheetPending || (sheetChip && (!isOwner || sheet.status !== "missing")));
-  const view: View = sheetOnly
+  const view: View = rawView === "gross"
+    ? "gross"
+    : sheetOnly
     ? "sheet"
     : rawView === "os" ? "os" : rawView === "tech" ? "tech" : rawView === "sheet" || sheetDefault ? "sheet" : "tech";
   useAbsSheet(activeWorkspaceId, enabled && !amountsHidden && view === "sheet", true);
   const [sheetSetup, setSheetSetup] = useState(false);
+  // Кто сам только ОС — сначала рейтинг ОС.
+  const pureOs = permissions.roles.length > 0 && permissions.roles.every((role) => role === "os");
+  const grossKind: GrossKind = params.get("k") === "os" || (params.get("k") !== "tech" && pureOs) ? "os" : "tech";
+  const onDesks = view === "tech" || view === "os";
 
   const { loads, failed, synced } = useDeskLoads(activeWorkspaceId, enabled && !sheetOnly);
   // Оценка недели (анонимная, средний балл прошлой недели) — рядом с местом в ABS.
@@ -190,7 +202,7 @@ export default function AbsPage() {
     setSheetOnlyBusy(true);
     try {
       await updateAbsSheetOnly(activeWorkspaceId, next);
-      if (next) setParams({}, { replace: true });
+      if (next && onDesks) setParams({}, { replace: true });
       toast.success(next ? "ABS: только таблица — у всех" : "Рейтинги ABS снова видны");
     } catch (error) {
       toast.error(firestoreErrorText(error, "Не удалось переключить"));
@@ -204,7 +216,7 @@ export default function AbsPage() {
       onClick={() => void toggleSheetOnly()}
       disabled={sheetOnlyBusy}
       aria-pressed={sheetOnly}
-      title={sheetOnly ? "Вернуть вкладки «Технари» и «ОС» и кнопки рейтингов" : "Скрыть у всех вкладки «Технари» и «ОС» и кнопки рейтингов — оставить только таблицу"}
+      title={sheetOnly ? "Вернуть вкладки «Премии технарей» и «KPI ОС» и кнопки рейтингов" : "Скрыть у всех вкладки «Премии технарей» и «KPI ОС» и кнопки рейтингов — оставить только таблицу"}
       className={cn(
         "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border px-3 text-sm disabled:opacity-60 sm:min-h-9",
         sheetOnly ? "border-primary/40 bg-primary/12 text-primary hover:bg-primary/20" : "border-border hover:bg-accent"
@@ -216,11 +228,10 @@ export default function AbsPage() {
     </button>
   ) : null;
 
-  if (!permissions.isResolved || (view !== "sheet" && loads === null && !failed)) {
+  if (!permissions.isResolved || (onDesks && loads === null && !failed)) {
     return (
       <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-5 sm:p-8">
-        <StatsModeSwitch />
-        <Skeleton className="h-8 w-60" />
+          <Skeleton className="h-8 w-60" />
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-24 rounded-2xl" />
@@ -233,13 +244,14 @@ export default function AbsPage() {
 
   return (
     <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-5 sm:p-8">
-      <StatsModeSwitch />
       <PageHeader
         className="mb-0"
-        eyebrow={`ABS · ${monthName}`}
+        eyebrow={view === "gross" ? "ABS" : `ABS · ${monthName}`}
         title={t("abs", "one")}
         description={
-          sheetOnly
+          view === "gross"
+            ? "Кто на каком месте по грязной кассе — цифры из Google-таблицы, обновляются сами."
+            : sheetOnly
             ? "Фин. отчёт из Google-таблицы — обновляется сам, через секунды после правки."
             : `Касса и доплаты за ${noun}: технари — по «Готово», ОС — по KPI и апсейлам. Суммы и проценты задаёт Owner.`
         }
@@ -249,13 +261,6 @@ export default function AbsPage() {
           ) : (
             <>
               {sheetOnlyButton}
-              <Link
-                to="/weekly-rating"
-                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-border px-3 text-sm hover:bg-accent sm:min-h-9"
-              >
-                <CalendarCheck2 className="h-4 w-4" />
-                Оценка недели
-              </Link>
               <Link
                 to="/reports"
                 className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-border px-3 text-sm hover:bg-accent sm:min-h-9"
@@ -276,7 +281,7 @@ export default function AbsPage() {
           )
         }
         filters={
-          sheetOnly ? undefined : (
+          sheetOnly && amountsHidden ? undefined : (
             <>
               {sheetChip && (
                 <button type="button" className={pageChipClass(view === "sheet")} onClick={() => setView("sheet")} data-abs-sheet-chip>
@@ -284,20 +289,30 @@ export default function AbsPage() {
                   Таблица
                 </button>
               )}
-              <button type="button" className={pageChipClass(view === "tech")} onClick={() => setView("tech")}>
-                <HardHat className="h-3.5 w-3.5" />
-                Технари
-              </button>
-              <button type="button" className={pageChipClass(view === "os")} onClick={() => setView("os")}>
-                <UserRound className="h-3.5 w-3.5" />
-                ОС
-              </button>
+              {!amountsHidden && (
+                <button type="button" className={pageChipClass(view === "gross")} onClick={() => setView("gross")} data-abs-gross-chip>
+                  <Trophy className="h-3.5 w-3.5" />
+                  Рейтинг
+                </button>
+              )}
+              {!sheetOnly && (
+                <>
+                  <button type="button" className={pageChipClass(view === "tech")} onClick={() => setView("tech")}>
+                    <HardHat className="h-3.5 w-3.5" />
+                    Премии технарей
+                  </button>
+                  <button type="button" className={pageChipClass(view === "os")} onClick={() => setView("os")}>
+                    <UserRound className="h-3.5 w-3.5" />
+                    KPI ОС
+                  </button>
+                </>
+              )}
             </>
           )
         }
       />
 
-      {failed && view !== "sheet" && (
+      {failed && onDesks && (
         <p className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           Не удалось загрузить цифры столов. Обновите страницу.
         </p>
@@ -317,7 +332,20 @@ export default function AbsPage() {
         </Alert>
       )}
 
-      {view === "sheet" ? (
+      {view === "gross" ? (
+        amountsHidden ? (
+          <EmptyState bordered icon={<Trophy />} title="Суммы скрыты" description="Owner скрыл суммы — рейтинг по кассе видит только руководство." />
+        ) : (
+          <GrossRating
+            workspaceId={activeWorkspaceId}
+            members={members}
+            uid={uid}
+            isLead={permissions.canManageUsers}
+            kind={grossKind}
+            onKind={(k) => setParams({ v: "gross", k }, { replace: true })}
+          />
+        )
+      ) : view === "sheet" ? (
         amountsHidden ? (
           <EmptyState bordered icon={<FileSpreadsheet />} title="Суммы скрыты" description="Owner скрыл суммы — таблица фин. отчёта видна только руководству." />
         ) : (
@@ -350,25 +378,6 @@ export default function AbsPage() {
         <AbsSheetSetupDialog workspaceId={activeWorkspaceId} open={sheetSetup} onOpenChange={setSheetSetup} />
       )}
     </div>
-  );
-}
-
-function PlaceMark({ place }: { place: number | null }) {
-  if (!place) return <span className="flex h-7 w-7 shrink-0 items-center justify-center text-xs text-muted-foreground">—</span>;
-  const Icon = place === 1 ? Crown : Medal;
-  return (
-    <span
-      className={cn(
-        "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold tabular-nums",
-        place === 1 && "border-amber-300/60 bg-amber-300/15 text-amber-200",
-        place === 2 && "border-slate-300/50 bg-slate-300/10 text-slate-200",
-        place === 3 && "border-orange-400/50 bg-orange-400/10 text-orange-200",
-        place > 3 && "border-border text-muted-foreground"
-      )}
-      aria-label={`${place} место`}
-    >
-      {place <= 3 ? <Icon className="h-3.5 w-3.5" /> : place}
-    </span>
   );
 }
 

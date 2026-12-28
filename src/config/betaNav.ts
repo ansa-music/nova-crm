@@ -2,6 +2,7 @@ import { ClipboardList, FileSpreadsheet, KeyRound, LayoutDashboard, LayoutGrid, 
 import { DESKS_ITEM_KEY, MORE_ITEM_KEY, isNavItemActive, pathMatches, pathOnly, type NavItem, type NavSection } from "@/config/nav";
 import { isHomeActive, type NavModel } from "@/hooks/useNavModel";
 import { isStudioBlockedPath } from "@/components/common/StudioGate";
+import { term } from "@/config/siteTerms";
 
 /**
  * Меню «Нового вида (бета)» — пять главных пунктов, как в утверждённом
@@ -174,12 +175,14 @@ export function buildBetaNav(
   // Таблица: у ОС — «Таблица ОС»; иначе ABS (открывается на Google-таблице
   // фин. отчёта) — он вкладка пункта «Дашборд · ABS», и раз тот пункт есть у
   // роли, «/abs» ей открыт; нет и его — «Таблица ОС», если есть.
+  let absIsTable = false;
   const osSheet = byKey.get("os-sheet");
   const dashboard = byKey.get("dashboard");
   if (osSheet && (nav.isOs || !dashboard)) {
     used.add(osSheet.key);
     main.push({ ...osSheet, key: BETA_KEYS.table, label: "Таблица", icon: FileSpreadsheet });
   } else if (dashboard && !(studio && isStudioBlockedPath("/abs"))) {
+    absIsTable = true;
     main.push({
       key: BETA_KEYS.table,
       to: "/abs",
@@ -214,8 +217,18 @@ export function buildBetaNav(
   // Конструктора, «Общая таблица» у Тимлид+), остаётся в «Ещё».
   if (home && !used.has(home.key) && main.some((m) => pathOnly(m.to) === pathOnly(home.to))) used.add(home.key);
 
+  // ABS уже отдельный пункт «Таблица» — здесь остаются «Дашборд» и «Оценки» (28.12.2026).
+  const withoutAbs = (item: NavItem): NavItem =>
+    item === dashboard && absIsTable
+      ? {
+          ...item,
+          label: `${term("dashboard", "one")} · Оценки`,
+          activeOn: (pathname) => pathMatches(pathname, "/dashboard") || pathMatches(pathname, "/weekly-rating"),
+        }
+      : item;
+
   const rest: NavSection[] = nav.sections
-    .map((s) => ({ ...s, items: s.items.filter((i) => !used.has(i.key) && allowed(i)) }))
+    .map((s) => ({ ...s, items: s.items.filter((i) => !used.has(i.key) && allowed(i)).map(withoutAbs) }))
     .filter((s) => s.items.length > 0)
     .map((s, idx) => ({ ...s, title: s.title ?? (idx === 0 ? "Частое" : undefined), collapsible: false }));
   const restItems = rest.flatMap((s) => s.items);

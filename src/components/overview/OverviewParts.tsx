@@ -22,7 +22,7 @@ const compactNumber = new Intl.NumberFormat("ru-RU", { notation: "compact", maxi
 export function formatMoneyCompact(value: number): string {
   if (AMOUNTS_HIDDEN) return HIDDEN_AMOUNT;
   if (!value) return `0 ${currencySymbol()}`;
-  return Math.abs(value) < 10_000 ? formatCurrency(value) : `${compactNumber.format(value).replace(/.$/, "")} ${currencySymbol()}`;
+  return Math.abs(value) < 10_000 ? formatCurrency(value) : `${compactNumber.format(value).replace(/\.$/, "")} ${currencySymbol()}`;
 }
 
 function plural(n: number, one: string, few: string, many: string) {

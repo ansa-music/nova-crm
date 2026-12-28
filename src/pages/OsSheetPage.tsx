@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ExternalLink, FileSpreadsheet, Link2, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
+import { Link } from "react-router";
+import { ExternalLink, FileSpreadsheet, Link2, Plus, RefreshCw, RotateCcw, Trophy, X } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/common/EmptyState";
 import { PageHeader, pageChipClass } from "@/components/common/PageHeader";
@@ -12,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAmountsHidden } from "@/hooks/useAmountsHidden";
 import { useAuth } from "@/hooks/useAuth";
+import { useNavModel } from "@/hooks/useNavModel";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import {
@@ -25,6 +27,7 @@ import {
   type CellEditInput,
   type LocalEdit,
 } from "@/services/osSheetService";
+import { useStudioMode } from "@/config/studio";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo } from "@/utils/date";
 import { myDisplayName } from "@/utils/displayName";
@@ -80,6 +83,10 @@ export default function OsSheetPage() {
   const isOwner = permissions.actsAsOwner;
   const isLead = permissions.isResolved && hasFullAccess(permissions.role);
   const hiddenByAmounts = amountsHidden && !isLead;
+  // Рейтинг по грязной кассе живёт в ABS — кнопка только тем, у кого он в меню есть.
+  const { items: navItems } = useNavModel();
+  const studio = useStudioMode();
+  const ratingLink = !hiddenByAmounts && !studio && navItems.some((i) => i.key === "dashboard");
   const ws = activeWorkspaceId ?? "";
   const snap = useOsSheet(activeWorkspaceId, permissions.isResolved && !hiddenByAmounts, true);
   const { state } = snap;
@@ -131,6 +138,16 @@ export default function OsSheetPage() {
       }
       actions={
         <div className="flex flex-wrap items-center gap-1.5">
+          {ratingLink && (
+            <Link
+              to="/abs?v=gross&k=os"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs hover:bg-accent"
+              data-os-sheet-rating
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              Рейтинг
+            </Link>
+          )}
           {state.canEdit && tab && (
             <Button size="sm" onClick={() => setAddOpen(true)} data-os-sheet-add-open>
               <Plus className="h-4 w-4" />

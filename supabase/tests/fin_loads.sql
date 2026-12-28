@@ -410,7 +410,7 @@ select tst.expect('без finFrom браузер снова пишет', tst.fl_
 
 select tst.expect('служебные функции наружу не выданы',
   (select coalesce(string_agg(p.proname, ','), 'нет') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-   where n.nspname = 'public' and p.proname like 'fin\_%' and p.proname not in ('fin_loads_touch', 'fin_os_stats', 'fin_view_desks', 'fin_viewers_get', 'fin_viewers_set')
+   where n.nspname = 'public' and p.proname like 'fin\_%' and p.proname not in ('fin_loads_touch', 'fin_os_stats', 'fin_view_desks', 'fin_viewers_get', 'fin_viewers_set', 'fin_gross')
      and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))), 'нет');
 select tst.expect('когда считали — клиенту не читается', (has_table_privilege('anon', 'public.fin_loads_state', 'select') or has_table_privilege('authenticated', 'public.fin_loads_state', 'select'))::text, 'false');
 

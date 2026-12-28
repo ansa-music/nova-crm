@@ -34,10 +34,22 @@ select tst.expect('стол ОС: прибавился только отмече
 create or replace function tst.fvd(uid text) returns text language sql as $$
   select tst.val(uid, $q$select (j ->> 'on') || coalesce(':' || (select string_agg(d ->> 'uid' || '/' || (d ->> 'kind') || '/' || (d ->> 'page'), ' ' order by d ->> 'uid') from jsonb_array_elements(j -> 'desks') d where d ->> 'uid' in ('FT1', 'FT2', 'FS1', 'FS2')), '') from fin_view_desks('WFO') j$q$)
 $$;
-select tst.expect('список столов: чужие, без своего', tst.fvd('FT2'), 'true:FS1/os/osdesk_FS1 FS2/os/osdesk_FS2 FT1/tech/fp1');
+select tst.expect('список столов: чужие и свой', tst.fvd('FT2'), 'true:FS1/os/osdesk_FS1 FS2/os/osdesk_FS2 FT1/tech/fp1 FT2/tech/fp2');
 select tst.expect('всем остальным ответ один', (select string_agg(distinct tst.val(u, $q$select fin_view_desks('WFO')::text$q$), '|') from unnest(array['FTL', 'FTM', 'FT1', 'FS1', 'FS2', 'FV']) u), '{"on": false}');
 select tst.expect('посторонний — отказ', tst.fvd('FX'), 'error:42501');
 select tst.expect('Owner — все столы', (tst.fvd('FO') like 'true:%fp1%')::text, 'true');
+-- Owner сам работает технарём: его стол есть и у него, и у отмеченного.
+insert into public.core_docs (workspace_id, kind, parent_id, id, data) values
+  ('WFO', 'page', '', 'fpO', '{"id":"fpO","name":"Стол Owner","responsibleUserId":"FO","createdBy":"FO","allowedUsers":["FO"]}');
+create or replace function tst.fvh(uid text, person text) returns text language sql as $$
+  select tst.val(uid, format('select (fin_view_desks(''WFO'') -> ''desks'' @> jsonb_build_array(jsonb_build_object(''uid'', %L)))::text', person))
+$$;
+select tst.expect('стол Owner: видит себя, видит и отмеченный', tst.fvh('FO', 'FO') || tst.fvh('FT2', 'FO'), 'truetrue');
+select tst.expect('стол Owner открывается обоим', (tst.see('FO', 'fpO') <> 'нет')::text || (tst.see('FT2', 'fpO') <> 'нет')::text, 'truetrue');
+update public.core_docs set data = data || '{"ownerOnly":true}' where workspace_id = 'WFO' and kind = 'page' and id = 'fpO';
+select tst.expect('стол Owner закрыт «только для Owner»: у него есть, у отмеченного нет', tst.fvh('FO', 'FO') || tst.fvh('FT2', 'FO') || tst.see('FT2', 'fpO'), 'truefalseнет');
+delete from public.core_docs where workspace_id = 'WFO' and kind = 'page' and id = 'fpO';
+delete from public.rows_page_acl where workspace_id = 'WFO' and page_id = 'fpO';
 select tst.expect('ни ссылки на таблицу, ни комментариев, ни прав руководства',
   tst.val('FT2', $q$select coalesce(j ->> 'source', '-') || coalesce(j -> 'tabs' -> 0 ->> 'gid', '-') || (j ->> 'lead') || (j::text ~ 'личное|Комментарий')::text from os_sheet_mine('WFO', 'osdesk_FS1') j$q$), '--falsefalse');
 -- Сам стол Nova и строки «Своей» ему не открылись.
@@ -50,12 +62,12 @@ select tst.fin('WFO', '');
 
 -- 3. Чего нельзя и отмеченному.
 update public.core_docs set data = data || '{"ownerOnly":true}' where workspace_id = 'WFO' and kind = 'page' and id = 'fp1';
-select tst.expect('«только для Owner» закрыт', tst.see('FT2', 'fp1') || tst.fvd('FT2'), 'нетtrue:FS1/os/osdesk_FS1 FS2/os/osdesk_FS2');
+select tst.expect('«только для Owner» закрыт', tst.see('FT2', 'fp1') || tst.fvd('FT2'), 'нетtrue:FS1/os/osdesk_FS1 FS2/os/osdesk_FS2 FT2/tech/fp2');
 insert into public.core_docs (workspace_id, kind, parent_id, id, data) values
   ('WFO', 'page', '', 'fp1c', '{"id":"fp1c","name":"Второй","responsibleUserId":"FT1","createdBy":"FO","allowedUsers":["FT1"]}');
 select tst.expect('и через второй стол того же человека', tst.see('FT2', 'fp1c'), 'нет');
 update public.core_docs set data = data - 'ownerOnly' where workspace_id = 'WFO' and kind = 'page' and id = 'fp1';
-select tst.expect('два живых стола — в списке один раз', tst.fvd('FT2'), 'true:FS1/os/osdesk_FS1 FS2/os/osdesk_FS2 FT1/tech/fp1');
+select tst.expect('два живых стола — в списке один раз', tst.fvd('FT2'), 'true:FS1/os/osdesk_FS1 FS2/os/osdesk_FS2 FT1/tech/fp1 FT2/tech/fp2');
 update public.core_docs set data = data || '{"inactive":true}' where workspace_id = 'WFO' and kind = 'page' and id = 'fp1c';
 select tst.expect('«Неактуальный» не открывается', tst.see('FT2', 'fp1c'), 'нет');
 delete from public.core_docs where workspace_id = 'WFO' and kind = 'page' and id = 'fp1c';

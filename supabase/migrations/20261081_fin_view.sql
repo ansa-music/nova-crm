@@ -94,7 +94,7 @@ end;
 $$;
 revoke all on function public.os_sheet_desk(text, text) from public, anon, authenticated;
 
--- Что открыто МНЕ. Кому не открыто — ответ один на всех, без причины.
+-- Что открыто МНЕ, свой стол тоже. Кому не открыто — ответ один на всех, без причины.
 create or replace function public.fin_view_desks(p_workspace text) returns jsonb
 language plpgsql stable security definer
 set search_path = public, pg_temp
@@ -112,7 +112,7 @@ begin
   return jsonb_build_object('on', true, 'desks', coalesce((
     select jsonb_agg(jsonb_build_object('page', d.page, 'uid', d.person, 'kind', d.kind) order by d.kind desc, d.page)
     from (select distinct on (v.person, v.kind) v.page, v.person, v.kind
-          from public.fin_view_pages(p_workspace) v where v.person <> me order by v.person, v.kind, v.page) d), '[]'::jsonb));
+          from public.fin_view_pages(p_workspace) v order by v.person, v.kind, v.page) d), '[]'::jsonb));
 end;
 $$;
 revoke all on function public.fin_view_desks(text) from public;
