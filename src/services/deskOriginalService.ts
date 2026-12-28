@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { supabaseRows } from "@/lib/supabaseRows";
-import { osSheetTopic } from "@/services/osSheetService";
+import { osSheetTopic } from "@/services/osSheetRing";
 import { isSbMissingError } from "@/services/sb/sbCollections";
 import { listenTopic, ringTopic } from "@/services/sb/topicDoorbell";
 import {

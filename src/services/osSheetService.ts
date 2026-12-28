@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/supabase";
 import { supabaseRows } from "@/lib/supabaseRows";
 import { isSbMissingError } from "@/services/sb/sbCollections";
+import { osSheetTopic } from "@/services/osSheetRing";
 import { listenTopic, ringTopic } from "@/services/sb/topicDoorbell";
 import {
   OS_SHEET_IDLE as IDLE,
@@ -44,8 +45,6 @@ const FAST_POLL_MS = 2_500;
 const STALE_MS = 20_000;
 /** Будить скрипт не чаще (серия правок — одна побудка). */
 const HOOK_COALESCE_MS = 1_200;
-export const osSheetTopic = (ws: string) => `nova:${ws}:ossheet`;
-
 export type LocalEditStatus = "sending" | "queued" | "failed";
 
 /**

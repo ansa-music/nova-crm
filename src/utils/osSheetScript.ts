@@ -8,7 +8,9 @@
  *    оформление, апсейлы, остатки) — значения как на экране, стили, ширины,
  *    объединения, скрытое, типы столбцов, варианты выпадающих списков, ячейки
  *    с формулами — уходят в `os_sheet_push` после правки таблицы (сразу или со
- *    следующим тиком) и по сверке раз в 20 минут;
+ *    следующим тиком) и по сверке раз в 20 минут. Правка ячеек (28.12.2026) сначала
+ *    уходит отдельно — `novaOnEdit` → `os_sheet_patch`: только изменённые строки,
+ *    через секунду-две они на экране, а цвета и пересчитанное догоняет полная передача;
  *  - Nova → таблица: раз в минуту (и сразу, если Nova будит веб-приложение
  *    скрипта) — `os_sheet_pull`: правки ОС из Nova вписываются в ячейки, отчёт
  *    по каждой (`p_done`) уходит со следующей передачей. Пустая минута — один
@@ -109,7 +111,7 @@ var NOVA_START_MS = 700;
 // Ключ отключён в Nova — неделю ждать, что код заменят (без запросов в сеть), потом убрать триггеры.
 var NOVA_DEAD_MS = 7 * 24 * 60 * 60 * 1000;
 var NOVA_KIND_ROWS = 100;
-var NOVA_TRIGGERS = ['novaOnChange', 'novaTick'];
+var NOVA_TRIGGERS = ['novaOnChange', 'novaTick', 'novaOnEdit'];
 var NOVA_RUN_AT = 0;
 var NOVA_T = null;
 var NOVA_KEY = '';
@@ -117,6 +119,10 @@ var NOVA_KEY = '';
 var NOVA_MONTHS = ['январ', 'феврал', 'март', 'апрел', 'ма[йя](?![а-яё])', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр'];
 // Столбец с названием, которое Google дал сам: человек его не заводил.
 var NOVA_AUTO_HEADER = /^(column|столбец)\s*\d+$/i;
+
+// Правка ячеек уходит сразу и отдельно — не больше стольких строк; потрачено больше стольких минут — ждёт тика.
+var NOVA_FAST_ROWS = 30;
+var NOVA_FAST_SPENT = 23;
 
 /** Подключить: первая передача, потом триггеры. Запускать вручную один раз (и в каждой новой копии таблицы). */
 function novaSetup() {
@@ -130,6 +136,7 @@ function novaSetup() {
   // Триггеры — только после удачной первой передачи.
   ScriptApp.newTrigger('novaOnChange').forSpreadsheet(ss).onChange().create();
   ScriptApp.newTrigger('novaTick').timeBased().everyMinutes(1).create();
+  novaFastTrigger_(props);
   Logger.log('Nova: подключено — ' + result);
   try {
     ss.toast('Таблица подключена к Nova: ' + result, 'Nova', 8);
@@ -153,6 +160,22 @@ function novaStop() {
 /** Любая правка таблицы: передать листы, если они изменились; недавно читали — отметить, передаст тик. */
 function novaOnChange(e) {
   novaRun_('change', e || null);
+}
+
+/** Правка ячеек: передать только эти строки — сразу. Не получилось — передать листы целиком. */
+function novaOnEdit(e) {
+  NOVA_RUN_AT = Date.now();
+  var props = PropertiesService.getScriptProperties();
+  try {
+    if (!e || !e.range || novaDead_(props) || !novaSameKey_(props)) return;
+    // Отметка — до чтения: цвета, формулы и другие листы передаст ближайший тик.
+    novaMarkDirty_(props, false);
+    var sent = novaSpent_(props, 0) > NOVA_FAST_SPENT * 60000 ? 'later' : novaFast_(props, e.range);
+    if (sent === 'done' || sent === 'later') return;
+    novaLocked_(props, 'change', { changeType: 'EDIT', cells: true, whole: sent === 'whole' });
+  } finally {
+    novaSpent_(props, Date.now() - NOVA_RUN_AT + NOVA_START_MS);
+  }
 }
 
 /** Раз в минуту: забрать правки из Nova (один короткий запрос), передать отмеченное, раз в 20 минут — сверить листы. */
@@ -195,6 +218,109 @@ function novaDropTriggers_() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (NOVA_TRIGGERS.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   });
+  PropertiesService.getScriptProperties().deleteProperty('novaFast');
+}
+
+/** Триггер мгновенной передачи: код заменили поверх старого — скрипт добавляет его сам. Не вышло — снова через 6 часов. */
+function novaFastTrigger_(props) {
+  var was = props.getProperty('novaFast');
+  if (was === '1' || (was && Date.now() - Number(was) < 6 * 60 * 60 * 1000)) return;
+  try {
+    var there = ScriptApp.getProjectTriggers().some(function (t) {
+      return t.getHandlerFunction() === 'novaOnEdit';
+    });
+    if (!there) ScriptApp.newTrigger('novaOnEdit').forSpreadsheet(novaSs_(props)).onEdit().create();
+    props.setProperty('novaFast', '1');
+    // Где лежат листы, прежний код не запоминал: передать их ещё раз, даже если ничего не менялось.
+    if (!props.getProperty('novaTabs')) {
+      props.deleteProperty('novaVals');
+      props.deleteProperty('novaHash');
+      novaMarkDirty_(props, false);
+    }
+  } catch (err) {
+    props.setProperty('novaFast', String(Date.now()));
+    Logger.log('Nova: мгновенная передача не включилась — правки придут со следующим тиком / ' + novaErr_(err));
+  }
+}
+
+/**
+ * Изменённые строки — одним маленьким запросом. Ответ: done — на сайте; later — отметка стоит, передаст тик;
+ * other — лист не из тех, что в Nova (на нём могут лежать варианты списков); whole — передать листы целиком и
+ * сейчас: шапка, новый столбец, большая вставка, строки сдвинулись.
+ */
+function novaFast_(props, range) {
+  var lock = null;
+  try {
+    var sh = range.getSheet();
+    var gid = sh.getSheetId();
+    var find = function () {
+      return novaJson_(props.getProperty('novaTabs'), []).filter(function (t) {
+        return t[0] === gid;
+      })[0];
+    };
+    var tab = find();
+    if (!tab) return 'other';
+    var top = range.getRow();
+    var last = top + range.getNumRows() - 1;
+    var cols = tab[3];
+    if (tab[1] !== sh.getName() || top <= tab[2] || range.getColumn() + range.getNumColumns() - 1 > cols) return 'whole';
+    // Две правки подряд — по очереди: иначе старое значение могло бы прийти позже нового.
+    lock = LockService.getDocumentLock();
+    if (lock && !lock.tryLock(5000)) {
+      lock = null;
+      return 'later';
+    }
+    tab = find() || tab;
+    // Новая строка ниже последней переданной — вместе с пустыми между ними.
+    var from = Math.min(top, Math.max(tab[4], tab[2]) + 1);
+    if (last - from + 1 > NOVA_FAST_ROWS) return 'whole';
+    var below = last < sh.getMaxRows() ? 1 : 0;
+    var shown = sh.getRange(from - 1, 1, last - from + 2 + below, cols).getDisplayValues().map(function (line, i) {
+      return {
+        r: from - 2 + i,
+        c: line.map(function (x) {
+          return x == null ? '' : String(x).slice(0, 1000);
+        })
+      };
+    });
+    var near = [shown[0]].concat(below ? [shown[shown.length - 1]] : []).map(function (row) {
+      return { r: row.r, c: row.c.slice(0, 4) };
+    });
+    var rid = novaRid_();
+    var out = novaCall_('os_sheet_patch', {
+      p_workspace: NOVA.workspace,
+      p_token: NOVA.token,
+      p_source: novaSs_(props).getId(),
+      p_tab: tab[1],
+      p_rows: shown.slice(1, shown.length - below),
+      p_near: near,
+      p_rid: rid
+    });
+    if (out.full || !out.ok) return 'whole';
+    novaVer_(props, out.ver);
+    if (out.n > tab[4]) {
+      props.setProperty('novaTabs', JSON.stringify(novaJson_(props.getProperty('novaTabs'), []).map(function (t) {
+        return t[0] === gid ? [t[0], t[1], t[2], t[3], out.n] : t;
+      })));
+    }
+    if (out.changed) novaRing_(rid);
+    return 'done';
+  } catch (err) {
+    Logger.log('Nova: правка сразу не передалась — ' + novaErr_(err));
+    return 'whole';
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
+/** Номер звонка: база звонит о той же передаче сама, и экран не перечитает дважды. */
+function novaRid_() {
+  return 'sheet.' + Date.now() + '.' + Math.floor(Math.random() * 1e6);
+}
+
+/** Версия копии в Nova только растёт: ответ, пришедший позже, не возвращает прежнюю. */
+function novaVer_(props, ver) {
+  if (typeof ver === 'number' && !(Number(props.getProperty('novaVer') || 0) > ver)) props.setProperty('novaVer', String(ver));
 }
 
 /** Все входы: тик и «при изменении» тратят квоту триггеров — их время считаем. */
@@ -214,7 +340,17 @@ function novaLocked_(props, mode, e) {
   var manual = mode === 'setup' || mode === 'now';
   if (!manual && novaDead_(props)) return { dead: true };
   // Вставили или убрали столбец — передать сразу: по старой копии люди правят не те столбцы.
-  var shift = !!(e && /^(INSERT|REMOVE)_COLUMN$/.test(String(e.changeType)));
+  var kind = e ? String(e.changeType) : '';
+  var shift = /^(INSERT|REMOVE)_COLUMN$/.test(kind);
+  // Правку ячеек передаёт novaOnEdit; здесь — только отметка для тика.
+  if (mode === 'change' && kind === 'EDIT' && !e.cells && novaSameKey_(props) && props.getProperty('novaFast') === '1') {
+    novaMarkDirty_(props, false);
+    return { slow: true };
+  }
+  // Сдвинулись строки или правка не прошла быстрой передачей — тоже сразу, пока квоты вдоволь.
+  if (mode === 'change' && (e && e.whole || /^(INSERT|REMOVE)_ROW$/.test(kind))) {
+    shift = novaSpent_(props, 0) < 16 * 60000 && !(Number(props.getProperty('novaSlowUntil') || 0) > Date.now());
+  }
   // Листы только что читали (или квота на исходе): правку передаст тик — замок и чтение не нужны.
   if (mode === 'change' && !shift && novaSameKey_(props) && novaHold_(props)) {
     novaMarkDirty_(props, fresh);
@@ -222,7 +358,7 @@ function novaLocked_(props, mode, e) {
   }
   var lock = LockService.getScriptLock();
   // Ожидание замка тоже съедает квоту триггеров: тик и правка не ждут (догонит следующий тик).
-  var wait = manual ? 60000 : mode === 'hook' ? 1000 : 200;
+  var wait = manual ? 60000 : e && e.whole && shift ? 10000 : mode === 'hook' ? 1000 : 200;
   if (!lock.tryLock(wait)) {
     // Правку таблицы, которую не успели передать, передаст ближайший тик.
     if (mode === 'change') novaMarkDirty_(props, fresh);
@@ -239,6 +375,7 @@ function novaLocked_(props, mode, e) {
       props.setProperty('novaKey', novaKey_());
       novaMarkDirty_(props, true);
     }
+    if (mode === 'tick') novaFastTrigger_(props);
     var dirty = novaDirty_(props);
     if (dirty.fresh) fresh = true;
     if (mode === 'setup') return novaSetupPush_(props);
@@ -262,7 +399,7 @@ function novaSameKey_(props) {
 /** Забыть прошлые передачи — следующая пойдёт целиком. Отчёт по правкам (novaDone) и расход квоты остаются. */
 function novaForget_(props) {
   ['novaHash', 'novaVals', 'novaVer', 'novaAt', 'novaFull', 'novaDirtyAt', 'novaFreshAt', 'novaClean', 'novaSlowUntil', 'novaPullAt',
-    'novaPick'].forEach(function (k) {
+    'novaPick', 'novaTabs'].forEach(function (k) {
     props.deleteProperty(k);
   });
 }
@@ -291,6 +428,8 @@ function novaSpent_(props, add) {
 /** Не чаще чем раз в сколько мс читать листы: чем ближе квота, тем реже. */
 function novaGap_(props) {
   var spent = novaSpent_(props, 0) / 60000;
+  // Правки ячеек уже на сайте (novaOnEdit), полная передача везёт цвета: уступает раньше, квота — правкам.
+  if (spent >= 3 && props.getProperty('novaFast') === '1') return (spent < 6 ? 3 : spent < 9 ? 10 : 30) * 60 * 1000;
   if (spent < 6) return 45 * 1000;
   if (spent < 12) return 3 * 60 * 1000;
   if (spent < 18) return 10 * 60 * 1000;
@@ -327,7 +466,7 @@ function novaSetupPush_(props) {
     p_token: NOVA.token,
     p_source: ss.getId(),
     p_payload: {
-      v: 2,
+      v: 3,
       id: ss.getId(),
       title: ss.getName(),
       sheets: ss.getSheets().slice(0, 60).map(function (sh) {
@@ -439,7 +578,13 @@ function novaSync_(props, opts) {
     var due = !hold && Date.now() - Number(props.getProperty('novaFull') || 0) >= NOVA_FULL_MS;
     if (!done.length && !pickChanged && !((opts.dirty || foreign) && !hold) && !due && !opts.force) return res;
     if (applied.length) SpreadsheetApp.flush();
-    var pushed = novaPush_(props, { force: opts.force || pickChanged || foreign || done.length > 0, fresh: opts.fresh, done: done, ss: ss });
+    var pushed = novaPush_(props, {
+      force: opts.force || pickChanged || foreign || done.length > 0,
+      fresh: opts.fresh,
+      done: done,
+      ss: ss,
+      base: out.ver
+    });
     res.pushed = res.pushed || pushed.pushed;
     res.changed = res.changed || pushed.changed;
     res.acked += pushed.acked;
@@ -466,6 +611,8 @@ function novaPush_(props, opts) {
   var clock = novaClock_();
   try {
     for (var round = 0; round < 2; round++) {
+      // Версия копии ДО чтения: строки, которые novaOnEdit передаст, пока листы читаются, эта передача не затрёт.
+      var base = round === 0 && typeof opts.base === 'number' ? opts.base : Number(props.getProperty('novaVer') || 0);
       var pick = novaJson_(props.getProperty('novaPick'), []);
       var read = novaContents_(ss, pick, fresh);
       clock.sizes = read.parts.map(function (part) {
@@ -491,6 +638,10 @@ function novaPush_(props, opts) {
         break;
       }
       var t1 = Date.now();
+      // После отпечатка: номера у каждой передачи свои, а сравниваем содержимое.
+      if (base > 0 && !claim) payload.base = base;
+      payload.rid = novaRid_();
+      res.rid = payload.rid;
       var out = novaCall_('os_sheet_push', {
         p_workspace: NOVA.workspace,
         p_token: NOVA.token,
@@ -502,6 +653,10 @@ function novaPush_(props, opts) {
       clock.push += Date.now() - t1;
       novaPushed_(props, hash, done, res, payload, out);
       novaRemember_(props, read);
+      if (res.skipped) {
+        props.deleteProperty('novaVals');
+        props.deleteProperty('novaHash');
+      }
       done = [];
       claim = false;
       fresh = false;
@@ -515,8 +670,9 @@ function novaPush_(props, opts) {
   } finally {
     novaLogTiming_();
   }
-  props.setProperty('novaClean', String(started));
-  if (res.changed || res.acked) novaRing_();
+  // Пока читали, правили ещё — эти строки в Nova новее; отметка остаётся, тик сверит.
+  if (!res.skipped) props.setProperty('novaClean', String(started));
+  if (res.changed || res.acked) novaRing_(res.rid);
   return res;
 }
 
@@ -530,8 +686,13 @@ function novaRemember_(props, read) {
 /** Передача принята: запомнить отпечаток и версию копии, снять сохранённый отчёт, сложить итог. */
 function novaPushed_(props, hash, done, res, payload, out) {
   props.setProperty('novaHash', hash);
-  if (typeof out.ver === 'number') props.setProperty('novaVer', String(out.ver));
+  novaVer_(props, out.ver);
   props.setProperty('novaAt', String(Date.now()));
+  // Что где лежит — для быстрой передачи: [лист, имя, строк шапки, столбцов, строк].
+  props.setProperty('novaTabs', JSON.stringify(payload.tabs.map(function (t) {
+    return [t.gid, t.name, t.hdr, t.cols.length, t.rows.length];
+  })));
+  res.skipped = Number(out.skipped) || 0;
   if (done.length) props.deleteProperty('novaDone');
   res.pushed = true;
   res.tabs = payload.tabs.length;
@@ -637,7 +798,7 @@ function novaPayload_(ss, read, fresh) {
     clock.build += Date.now() - t1;
     return tab;
   });
-  return { v: 2, id: ss.getId(), title: ss.getName(), sheets: read.names, tabs: tabs };
+  return { v: 3, id: ss.getId(), title: ss.getName(), sheets: read.names, tabs: tabs };
 }
 
 /**
@@ -2072,7 +2233,7 @@ function novaCall_(fn, args) {
 }
 
 /** Позвонить открытым вкладкам Nova: «таблица обновилась» (без данных). */
-function novaRing_() {
+function novaRing_(rid) {
   if (!NOVA.topic) return;
   try {
     UrlFetchApp.fetch(NOVA.url + '/realtime/v1/api/broadcast', {
@@ -2080,7 +2241,7 @@ function novaRing_() {
       contentType: 'application/json',
       headers: { apikey: NOVA.key, Authorization: 'Bearer ' + NOVA.key },
       payload: JSON.stringify({
-        messages: [{ topic: NOVA.topic, event: 'ring', payload: { from: 'sheet', rid: 'sheet.' + Date.now() }, private: false }]
+        messages: [{ topic: NOVA.topic, event: 'ring', payload: { from: 'sheet', rid: rid || novaRid_() }, private: false }]
       }),
       muteHttpExceptions: true
     });

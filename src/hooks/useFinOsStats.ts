@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchFinOsStats, type FinOsStats } from "@/services/osDeskStatsService";
+import { onSheetChange } from "@/services/osSheetRing";
 
 const REFRESH_MS = 5 * 60_000;
+/** Сводка тяжелее рейтинга: в серии правок — не чаще. */
+const RING_GAP_MS = 4_000;
+/** Вернулись на вкладку, а цифры старше — перечитать. */
+const BACK_MS = 60_000;
 
 /** `none` — данных нет (листов месяца или SQL), `error` — не прочиталось: на экране это разные слова. */
 export type FinOsStatsStatus = "loading" | "ok" | "none" | "error";
@@ -37,14 +42,26 @@ export function useFinOsStats(workspaceId: string | null, periodKey: string, ena
     };
   }, [enabled, load]);
 
-  // Правка одной суммы апсейла счётчики столов не меняет — звонка о ней не будет.
+  // Таблицу поправили — сразу; раз в пять минут — на случай, если звонок не дошёл.
   useEffect(() => {
-    if (!enabled) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load(true, true);
-    }, REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [enabled, load]);
+    if (!enabled || !workspaceId) return;
+    let at = Date.now();
+    const read = () => {
+      at = Date.now();
+      void load(true, true);
+    };
+    const onBack = () => {
+      if (document.visibilityState === "visible" && Date.now() - at > BACK_MS) read();
+    };
+    const stopRing = onSheetChange(workspaceId, read, RING_GAP_MS);
+    const timer = window.setInterval(onBack, REFRESH_MS);
+    document.addEventListener("visibilitychange", onBack);
+    return () => {
+      stopRing();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onBack);
+    };
+  }, [enabled, load, workspaceId]);
 
   const byUid = useMemo(() => new Map(state.rows.map((r) => [r.uid, r])), [state.rows]);
   /** Перечитать мимо кэша («Обновить», «Повторить»). */

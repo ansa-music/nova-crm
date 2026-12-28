@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabaseRows } from "@/lib/supabaseRows";
+import { onSheetChange } from "@/services/osSheetRing";
 import { isSbMissingError } from "@/services/sb/sbCollections";
 
 /**
@@ -42,7 +43,8 @@ export interface GrossRating extends GrossParts {
 /** `none` — листа «оформление» в копии нет (или SQL не вставлен), `hidden` — Owner скрыл суммы. */
 export type GrossStatus = "loading" | "ok" | "none" | "hidden" | "error";
 
-const REFRESH_MS = 60_000;
+/** Правка таблицы приходит звонком; опрос — если канал не поднялся. */
+const REFRESH_MS = 20_000;
 const cache = new Map<string, { stamp: string; rating: GrossRating }>();
 
 const num = (v: unknown) => Number(v) || 0;
@@ -65,7 +67,7 @@ export function parseGross(raw: unknown): GrossRating {
   };
 }
 
-/** Рейтинг, пока он на экране: раз в минуту и при возврате на вкладку спрашиваем, не сменился ли. `uid` — в ключе: другому вошедшему чужой ответ не достанется. */
+/** Рейтинг, пока он на экране: перечитываем, как только поправили таблицу, раз в 20 секунд и при возврате на вкладку. `uid` — в ключе: другому вошедшему чужой ответ не достанется. */
 export function useFinGross(ws: string | null, uid: string, kind: GrossKind, enabled: boolean) {
   const key = `${uid}|${ws}|${kind}`;
   const [state, setState] = useState<{ key: string; status: GrossStatus; rating: GrossRating | null }>({ key: "", status: "loading", rating: null });
@@ -106,14 +108,16 @@ export function useFinGross(ws: string | null, uid: string, kind: GrossKind, ena
     const tick = () => {
       if (document.visibilityState === "visible") void load();
     };
+    const stopRing = ws ? onSheetChange(ws, tick) : null;
     const timer = window.setInterval(tick, REFRESH_MS);
     document.addEventListener("visibilitychange", tick);
     return () => {
       request.current += 1;
+      stopRing?.();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [enabled, load]);
+  }, [enabled, load, ws]);
 
   if (state.key === key) return { status: state.status, rating: state.rating, reload: load };
   const known = cache.get(key);
