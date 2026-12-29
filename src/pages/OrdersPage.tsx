@@ -7,10 +7,11 @@ import { MemberAvatar } from "@/components/common/MemberAvatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { IssueOrderDialog, type IssueOrderForm } from "@/components/orders/IssueOrderDialog";
 import { OsDeskIssueDialog } from "@/components/orders/OsDeskIssueDialog";
-import { FinIssueDialog } from "@/components/orders/FinIssueDialog";
+import { FinIssueDialog, type FinOrderExtra } from "@/components/orders/FinIssueDialog";
 import { finTaken, orderStatusLabel, sheetTag } from "@/components/orders/beta/orderBits";
 import { useSendOsRowToExchange } from "@/hooks/useSendOsRowToExchange";
 import { osNickLabel } from "@/services/memberService";
+import { issueFinDealFromDesk } from "@/services/rows/finDeskIssue";
 import { settleDeskRowOrder } from "@/services/rows/osExchange";
 import { addOsDeskOrderRow, fetchOsDeskTabRows, openOsDeskCurrentTab } from "@/services/rows/osDeskIssue";
 import { deskOrderExtraCells } from "@/utils/osDeskOrder";
@@ -26,7 +27,7 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { bigOrderRowKey, noteBigQueuePick, useBigOrderQueue } from "@/services/bigOrderQueueService";
 import { useUrlState } from "@/hooks/useUrlState";
 import { deskFromLocation, deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
-import { useCurrentPeriodKey, useFinOnly } from "@/hooks/useCurrentPeriodKey";
+import { useCurrentPeriodKey, useFinIssue, useFinOnly } from "@/hooks/useCurrentPeriodKey";
 import { useOrderAssignment, type RandomRequest } from "@/hooks/useOrderAssignment";
 import { RandomModeChooser } from "@/components/orders/RandomModeChooser";
 import { OrdersBeta } from "@/components/orders/beta/OrdersBeta";
@@ -269,10 +270,11 @@ export default function OrdersPage() {
   const deskIssuer = canIssue && permissions.hasRole("os");
   const [deskIssueOpen, setDeskIssueOpen] = useState(false);
   const [deskNewOpen, setDeskNewOpen] = useState(false);
-  // Столы ведут в Google-таблице — заказ выбирают из неё, а не со стола Nova.
   const finOnly = useFinOnly();
-  // Форму «Новый заказ», открытую до полуночи, не закрываем: вписанное пропало бы.
-  const finIssue = finOnly && !studio && canIssue && !deskNewOpen;
+  // Заказ выбирают из Google-таблицы — и до месяца, с которого столы ведут только по ней.
+  const finIssue = useFinIssue() && !studio && canIssue;
+  // Своя «Своя» у ОС ещё есть. Форму «Новый заказ», открытую до полуночи, не закрываем: вписанное пропало бы.
+  const deskWindows = deskIssuer && (!finOnly || !finIssue || deskNewOpen);
   const [finIssueOpen, setFinIssueOpen] = useState(false);
   /** Сделка, на которой в Финстоле нажали «На „Заказы“». */
   const [finKey, setFinKey] = useState<string | null>(null);
@@ -734,6 +736,39 @@ export default function OrdersPage() {
     onExchange();
   }
 
+  /** Сделка из финки (или вписанная там вручную) — на «Заказы». */
+  async function createFromFin(form: IssueOrderForm, { forQueue, ownNew, os, sheetSource, id }: FinOrderExtra): Promise<WorkOrder> {
+    if (!ownNew || !sheetSource || !activeWorkspaceId || !profile || finOnlyOf(activeWorkspaceId)) {
+      return createFromForm(form, {
+        id,
+        sheetSource,
+        ...(os ? { osValue: os.value, osLabel: os.label } : {}),
+        ...(forQueue ? { technicianUids: [] } : {}),
+      });
+    }
+    return issueFinDealFromDesk({
+      workspaceId: activeWorkspaceId,
+      uid: profile.uid,
+      name: osNickLabel(myMembership ?? undefined, osOptions) ?? myName,
+      osDesks,
+      statusOptions: ensureApprovalStatus(ensureDoneStatus(activeWorkspace?.statusOptions ?? DEFAULT_STATUS_OPTIONS)),
+      live: { orderIds: liveOrderIds, rowIds: liveRowIds },
+      id,
+      source: sheetSource,
+      order: {
+        client: form.client,
+        phone: form.phone,
+        price: form.price,
+        link: form.link,
+        note: form.note,
+        persons: parseOptionalNumber(form.persons),
+        minutes: parseOptionalNumber(form.minutes),
+        deadline: deadlineMillis(form.deadline),
+      },
+      send: (row) => sendOsRowToExchange({ ...row, urgency: form.urgency, sheetSource, id, silent: forQueue }),
+    });
+  }
+
   async function handleAssign(order: WorkOrder, candidate: Pick<OrderCandidate, "uid" | "name">, opts: { silent?: boolean } = {}) {
     if (!activeWorkspaceId || !profile) return;
     let delivery: Awaited<ReturnType<typeof assignOrder>> = null;
@@ -758,7 +793,12 @@ export default function OrdersPage() {
       toast.success(`Заказ выдан: ${candidate.name}`, {
         description: `Впишите ${order.sheetSource ? "технаря" : "заказ и технаря"} в Google-таблицу — сама она не узнает.`,
       });
-    } else toast.success(delivery?.state === "delivered" || delivery?.state === "already" ? `${candidate.name}: заказ уже в столе` : `Заказ выдан: ${candidate.name}`);
+    } else {
+      toast.success(
+        delivery?.state === "delivered" || delivery?.state === "already" ? `${candidate.name}: заказ уже в столе` : `Заказ выдан: ${candidate.name}`,
+        order.sheetSource ? { description: "Впишите технаря в Google-таблицу — сама она не узнает." } : undefined
+      );
+    }
   }
 
   /** `fromDialog` — ошибка уходит в окно выдачи, иначе (карточка) — тостом. */
@@ -1228,12 +1268,20 @@ export default function OrdersPage() {
           osOptions={osOptions}
           techs={technicians}
           hasDesk={(techUid) => deskByUid.has(techUid)}
-          onCreate={(form, { forQueue, os, ...extra }) =>
-            createFromForm(form, {
-              ...extra,
-              ...(os ? { osValue: os.value, osLabel: os.label } : {}),
-              ...(forQueue ? { technicianUids: [] } : {}),
-            })
+          onCreate={createFromFin}
+          ownDesk={
+            deskWindows
+              ? {
+                  onPick: () => {
+                    setFinIssueOpen(false);
+                    setDeskIssueOpen(true);
+                  },
+                  onNew: () => {
+                    setFinIssueOpen(false);
+                    setDeskNewOpen(true);
+                  },
+                }
+              : null
           }
           onAssign={async (order, tech) => {
             if (activeWorkspaceId && !deskByUid.has(tech.uid)) await ensureTechDesk(activeWorkspaceId, tech.uid);
@@ -1241,7 +1289,8 @@ export default function OrdersPage() {
           }}
           onIssued={() => setTab("open")}
         />
-      ) : deskIssuer ? (
+      ) : null}
+      {deskWindows ? (
         <>
           <OsDeskIssueDialog
             open={deskIssueOpen}
@@ -1295,6 +1344,7 @@ export default function OrdersPage() {
         winnerUid={wheel?.winner.uid ?? null}
         orderClient={wheel?.order.client ?? ""}
         modeLabel={wheel?.among ?? null}
+        fromSheet={Boolean(wheel?.order.sheetSource)}
         onAssign={async () => {
           if (!wheel) return;
           try {

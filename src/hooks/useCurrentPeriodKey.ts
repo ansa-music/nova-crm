@@ -42,3 +42,12 @@ export function useFinOnly(): boolean {
   const settings = usePeriodSettings();
   return isFinPeriod(useCurrentPeriodKey(), settings);
 }
+
+/**
+ * Заказ на «Заказы» можно выбрать из Google-таблицы. Раньше `useFinOnly` на
+ * целый месяц не ждём (просьба Nurba 29.12.2026): хватает того, что переход на
+ * таблицу назначен.
+ */
+export function useFinIssue(): boolean {
+  return usePeriodSettings().finFrom !== "";
+}

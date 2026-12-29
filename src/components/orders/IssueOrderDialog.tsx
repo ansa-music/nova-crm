@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Archive, Banknote, BookOpen, CalendarDays, Clock3, Link2, Loader2, Phone, Shapes, Users } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -7,8 +8,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formChanged, useDirtyClose } from "@/hooks/useDirtyClose";
+import { useRecentOrders } from "@/hooks/useRecentOrders";
 import { parseOptionalNumber } from "@/utils/quickOrder";
 import { isHttpUrl } from "@/utils/httpUrl";
+import { repeatOf, repeatText } from "@/utils/orderRepeat";
 import { splitOptionsByActivity } from "@/utils/columnOptions";
 import { cn } from "@/utils/cn";
 import { term } from "@/config/siteTerms";
@@ -90,7 +93,9 @@ export interface IssueOrderPreset {
   /** Чей заказ — уже выбрано в списке; null — выбирают на форме. */
   osLabel: string | null;
   /** Подпись кнопки по тому, что вписано: крупный чек уходит не на «Заказы», а технарю из очереди. */
-  submitLabel?: (form: IssueOrderForm) => string;
+  submitLabel?: (form: IssueOrderForm) => string | null;
+  /** О чём предупредить у номера, если такого же заказа в Nova нет. */
+  warning?: (form: IssueOrderForm) => string | null;
 }
 
 /** «Выдать заказ» — те же поля, что попадут в строку стола технаря. */
@@ -185,6 +190,11 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
       setSaving(false);
     }
   }
+
+  // Проверяем только новый заказ: у правки такой же номер — это он сам.
+  const recent = useRecentOrders(open && !edit && !studio);
+  const repeated = repeatOf(recent, form);
+  const warning = repeated ? `${repeatText(repeated)}. Проверьте, не тот же ли это заказ.` : (preset?.warning?.(form) ?? null);
 
   const clientMissing = attempted && !form.client.trim();
   const osMissing = attempted && needsOs && !form.osValue;
@@ -380,6 +390,11 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
                   <Phone className="h-3.5 w-3.5 text-muted-foreground" /> Номер
                 </Label>
                 <Input id="io-phone" data-io-field="" enterKeyHint="next" value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="+7 701 000 00 00" inputMode="tel" autoComplete="off" />
+                {warning ? (
+                  <Alert tone="warning" data-order-repeat>
+                    {warning}
+                  </Alert>
+                ) : null}
               </div>
             </>
           )}
@@ -556,7 +571,7 @@ export function IssueOrderDialog({ open, onOpenChange, myOs, osOptions, onSubmit
           <DialogFooter className="flex-col gap-1.5 sm:flex-col sm:items-stretch sm:justify-start">
             <Button type="submit" className="min-h-11 w-full sm:min-h-10" disabled={!canSave}>
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-              {edit ? "Сохранить" : fromDesk ? "Выдать с моего стола" : (preset?.submitLabel?.(form) ?? "Выдать заказ")}
+              {edit ? "Сохранить" : (preset?.submitLabel?.(form) ?? (repeated ? "Всё равно выдать" : fromDesk ? "Выдать с моего стола" : "Выдать заказ"))}
             </Button>
             {missing.length > 0 || badCount > 0 ? (
               <p className="text-center text-[11px] text-muted-foreground" aria-live="polite">

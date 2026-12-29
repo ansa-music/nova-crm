@@ -480,7 +480,7 @@ function LeadBoard({ workspaceId, viewerIsOwner }: { workspaceId: string; viewer
           bordered
           icon={<FileSpreadsheet aria-hidden />}
           title={`С ${formatDate(Date.parse(`${periods.finFrom}-01T12:00:00+05:00`), "MMMM")} заказы ведутся в таблице ОС`}
-          description="Новых клиентов вписывают прямо в неё, ОС и технаря меняют там же."
+          description="Новых клиентов вписывают в неё в Google, ОС и технаря меняют там же."
           action={
             <div className="flex flex-wrap justify-center gap-2">
               {osSheetOn ? (

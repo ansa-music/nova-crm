@@ -56,11 +56,7 @@ export function OsQueueReceived({
     <section aria-label="Ваши заказы из очереди" className="flex flex-col gap-2">
       {issues.some((i) => !phoneKnown(phones, i.payload!.phone)) ? (
         <Alert tone="info" title="Впишите заказ в таблицу ОС">
-          Строка на столе сама не появится. Впишите заказ в{" "}
-          <Link to="/os-sheet" className={linkCls}>
-            таблицу ОС
-          </Link>{" "}
-          — и он будет в вашем{" "}
+          Строка на столе сама не появится. Впишите заказ в Google-таблицу ОС — и он будет в вашем{" "}
           <Link to="/os-desk" className={linkCls}>
             Финстоле
           </Link>

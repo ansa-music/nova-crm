@@ -17,6 +17,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { useFinIssue } from "@/hooks/useCurrentPeriodKey";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { refreshDeskOriginal, setDeskOriginalOn, sheetNameErrorText } from "@/services/deskOriginalService";
 import { currentMonthKey } from "@/services/monthTabService";
@@ -60,13 +61,13 @@ const VIEWS: { value: FinDeskView; label: string; attrs: { "data-fin-view-btn": 
 const HINT_START = "Одна строка — один клиент. «Новый» — заказ этого месяца, «Остаток» — заказ прошлых месяцев, «Апсейл» — допродажа. Нажмите на клиента — увидите, из чего сложилась сумма. Это Google-таблица, здесь только смотрим";
 const HINTS: Record<DeskOriginalKind, string> = {
   tech: `${HINT_START}: работаем в «Своей». Статусы там и здесь отдельные.`,
-  os: `${HINT_START}: исправить можно в «Таблице ОС». Статусы в «Своей» отдельные.`,
+  os: `${HINT_START}: исправить можно в ней самой, в Google. Статусы в «Своей» отдельные.`,
 };
 
 /** Стол ведут только по таблице: «Своей» рядом нет. */
 const ONLY_HINTS: Record<DeskOriginalKind, string> = {
   tech: `${HINT_START}: ведёт её ОС. Что-то не так — скажите ему.`,
-  os: `${HINT_START}: исправить можно в «Таблице ОС».`,
+  os: `${HINT_START}: исправить можно в ней самой, в Google.`,
 };
 
 // У стола, который ведут только по таблице, подсказка другая — показываем и тем, кто прежнюю закрыл.
@@ -219,11 +220,13 @@ export function DeskOriginalView({
     rememberHint(uid, only);
     setHint(false);
   };
-  const items = useMemo(() => (only ? finIssueItems(desk) : NO_ITEMS), [only, desk]);
+  // Заказы выбирают отсюда и до месяца «только Финстол».
+  const issuing = useFinIssue() && Boolean(page.osDesk) && !guest;
+  const items = useMemo(() => (only || issuing ? finIssueItems(desk) : NO_ITEMS), [only, issuing, desk]);
   // Таблица не прочиталась (и пока пробуем снова) или ещё не подключена: сделок не видно, а выданный заказ показать надо.
   const unseen = Boolean(closed) || (!state.tabs && (state.status === "ready" ? !state.connected : state.checkedAt > 0));
   // Выставить на «Заказы» — свою сделку ОС, а руководство — и чужую.
-  const canIssue = only && !guest && Boolean(page.osDesk) && (isOwnDesk || isLead);
+  const canIssue = issuing && (isOwnDesk || isLead);
   const live = useLiveSources(ws, canIssue);
   const issue = useMemo(
     () =>
@@ -634,7 +637,7 @@ export function DeskOriginalView({
         </div>
       )}
       {/* Технарю выданный заказ показываем и тогда, когда таблица ему закрыта: другого места у заказа нет. */}
-      {only && !guest && closed !== "denied" && (
+      {((only && !guest) || issuing) && closed !== "denied" && (
         <FinIssuedPanel
           page={page}
           kind={page.osDesk ? "os" : "tech"}

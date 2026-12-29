@@ -65,7 +65,7 @@ function MissingHelp({ kind, only, pastSince }: { kind: DeskOriginalKind; only: 
       </Button>
       {open && (
         <ol ref={listRef} id={id} className="list-decimal space-y-1 pb-1 pl-7 pr-2 pt-1 text-[13px] leading-5 text-muted-foreground">
-          <li>Ник не вписан в строку таблицы — {kind === "os" ? "впишите его в «Таблице ОС»" : "попросите ОС"}.</li>
+          <li>Ник не вписан в строку таблицы — {kind === "os" ? "впишите его туда, в Google" : "попросите ОС"}.</li>
           <li>Только что вписали — появится сам, до минуты.</li>
           {!only && <li>Заказ старый и закрыт или выдан только в Nova — он в «Своей».</li>}
           {only && pastSince && <li>Заказ был до {pastSince} и закрыт — он в «⋯» → «Прошлые месяцы».</li>}

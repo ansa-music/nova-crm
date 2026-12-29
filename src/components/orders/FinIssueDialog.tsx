@@ -45,6 +45,8 @@ export interface FinOrderExtra {
   os: { value: string; label: string } | null;
   /** Крупный чек сразу уходит технарю из очереди: «Новый заказ» всем не шлём. */
   forQueue: boolean;
+  /** Своя новая сделка ОС: пока ведут и «Свою», заказ должен стоять и на его столе. */
+  ownNew: boolean;
 }
 
 const SECTIONS: Array<{ kind: FinIssueItem["kind"]; title: string }> = [
@@ -91,6 +93,9 @@ function dueDay(due: string, day: string | null): string {
  * без технаря, дописывает пожелания и срок — и заказ на «Заказах». Строк на
  * столах Nova не заводим, в таблицу ничего не пишем. Нет сделки в таблице или
  * таблица не читается — та же форма, вписанная вручную.
+ *
+ * До месяца, с которого столы ведут только по таблице, окно то же, но у ОС есть
+ * ещё и «Своя» (`ownDesk`): выдать можно с неё, а вписанное вручную ляжет туда.
  */
 export function FinIssueDialog({
   open,
@@ -104,6 +109,7 @@ export function FinIssueDialog({
   onCreate,
   onAssign,
   onIssued,
+  ownDesk = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -120,6 +126,8 @@ export function FinIssueDialog({
   onAssign: (order: WorkOrder, tech: { uid: string; name: string }) => Promise<void>;
   /** Заказ открыт на «Заказах» — показать эту вкладку. */
   onIssued: () => void;
+  /** ОС ведёт и «Свою»: выдать с неё или завести там новый заказ. null — только таблица. */
+  ownDesk?: { onPick: () => void; onNew: () => void } | null;
 }) {
   const { profile } = useAuth();
   const { activeWorkspaceId, activeWorkspace, members, osDesks } = useWorkspace();
@@ -285,11 +293,22 @@ export function FinIssueDialog({
       sheetSource: form.item?.source ?? null,
       os: form.item && owner ? { value: owner.osNickValue ?? "", label: labelOf(owner) } : null,
       forQueue,
+      ownNew: form.item?.kind === "new" && ownerUid === ownUid,
     });
   }
 
+  /** Свой заказ, пока ведут и «Свою», вписывают через неё: иначе в кассе ОС его не будет. */
+  const writeByHand = () => (ownDesk && ownerUid === ownUid ? ownDesk.onNew() : openForm(null));
+
   /** Повтор после обрыва связи отдаёт заказ, который уже лёг: правки, внесённые между попытками, в него не попали. */
   function warnIfOld(order: WorkOrder, values: IssueOrderForm) {
+    if (order.osSource) {
+      // Ушла строка своего стола, и сумма у заказа — с неё (там мог быть вычет комиссии).
+      if ((order.price ?? null) !== (parseOptionalNumber(values.price) ?? null)) {
+        toast.info(`${order.client || "Заказ"}: сумма взята с вашего стола — ${order.price ? formatCurrencyAlways(order.price) : "там её нет"}`, { duration: 8_000 });
+      }
+      return;
+    }
     if (order.client === values.client.trim() && (order.price ?? null) === (parseOptionalNumber(values.price) ?? null)) return;
     toast.warning(`${order.client || "Заказ"}: на «Заказах» — то, что было вписано в первый раз`, {
       description: "Последние исправления не попали. Нажмите «Изменить» на карточке заказа.",
@@ -320,7 +339,7 @@ export function FinIssueDialog({
     try {
       const order = await create(values, false);
       toast.success(`${order.client || "Заказ"} — на «Заказах»`, {
-        description: order.sheetSource ? "Технари получили уведомление." : "Технари получили уведомление. Не забудьте внести заказ в Google-таблицу.",
+        description: `Технари получили уведомление.${order.osSource ? " Заказ стоит и на вашем столе ОС." : order.sheetSource ? "" : " Не забудьте внести заказ в Google-таблицу."}`,
       });
       warnIfOld(order, values);
       onIssued();
@@ -446,7 +465,7 @@ export function FinIssueDialog({
                 >
                   {reason.text}
                 </Alert>
-                <Button className="min-h-11 w-full gap-1.5 sm:min-h-10" onClick={() => openForm(null)}>
+                <Button className="min-h-11 w-full gap-1.5 sm:min-h-10" onClick={writeByHand}>
                   <PencilLine className="h-4 w-4" /> Вписать заказ вручную
                 </Button>
               </div>
@@ -536,11 +555,15 @@ export function FinIssueDialog({
 
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
             {reason ? null : (
-              <Button variant="outline" className="h-auto min-h-11 gap-1.5 whitespace-normal text-left sm:min-h-9" onClick={() => openForm(null)}>
+              <Button variant="outline" className="h-auto min-h-11 gap-1.5 whitespace-normal text-left sm:min-h-9" onClick={writeByHand}>
                 <PencilLine className="h-4 w-4 shrink-0" /> Заказа ещё нет в таблице — вписать вручную
               </Button>
             )}
-            {ownUid ? (
+            {ownDesk ? (
+              <Button variant="ghost" className="min-h-11 gap-1.5 sm:min-h-0" onClick={ownDesk.onPick}>
+                <ClipboardList className="h-4 w-4" /> Со своего стола
+              </Button>
+            ) : ownUid ? (
               <Button variant="ghost" className="min-h-11 gap-1.5 sm:min-h-0" asChild>
                 <Link to="/os-desk" onClick={() => onOpenChange(false)}>
                   <ClipboardList className="h-4 w-4" /> Мой стол ОС
@@ -573,7 +596,7 @@ export function FinIssueDialog({
         preset={{
           title: form?.item ? "Заказ из таблицы" : "Заказ вручную",
           description: form?.item
-            ? `${formWarning ? `Проверьте, не тот же ли это заказ: ${formWarning}. ` : ""}Имя, номер и цена — из Google-таблицы, поправить можно. Допишите пожелания и срок.`
+            ? "Имя, номер и цена — из Google-таблицы, поправить можно. Допишите пожелания и срок."
             : "Когда заказа ещё нет в Google-таблице. Он уйдёт на «Заказы», а в таблицу внесите его сами — тогда он попадёт и в Финстол.",
           initial: form?.item
             ? {
@@ -588,7 +611,12 @@ export function FinIssueDialog({
               : {},
           osLabel: form?.item && owner ? labelOf(owner) : null,
           submitLabel: (values) =>
-            bigView && goesToQueue(parseOptionalNumber(values.price)) ? `Выбрать технаря из очереди ${shortMoney(bigView.threshold)}+` : "Выдать заказ",
+            bigView && goesToQueue(parseOptionalNumber(values.price)) ? `Выбрать технаря из очереди ${shortMoney(bigView.threshold)}+` : null,
+          warning: (values) => {
+            if (form?.item) return formWarning ? `Проверьте, не тот же ли это заказ: ${formWarning}.` : null;
+            const listed = findFinItemByPhone(free, values.phone, ymdInTimeZone(Date.now()));
+            return listed ? `Этот клиент уже есть в таблице: ${listed.client || "без имени"}. Закройте форму и выберите его из списка — тогда заказ не раздвоится.` : null;
+          },
         }}
       />
 

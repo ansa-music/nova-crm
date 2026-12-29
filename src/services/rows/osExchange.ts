@@ -15,7 +15,7 @@ import { OS_DESK_KEYS, resolveOsDeskKeys, type OsDeskKeys } from "@/services/osD
 import { findInProgressStatusOption, isApprovalStatusValue } from "@/utils/columnOptions";
 import { osRowTotal } from "@/utils/payment";
 import { OS_ISSUED_ON_KEY } from "@/utils/reservedCellKeys";
-import type { PageRow, StatusOption, WorkOrder, WorkOrderOsSource, WorkOrderUrgency, WorkspaceMember, WorkspacePage } from "@/types";
+import type { PageRow, StatusOption, WorkOrder, WorkOrderOsSource, WorkOrderSheetSource, WorkOrderUrgency, WorkspaceMember, WorkspacePage } from "@/types";
 
 /**
  * «Общий» заказ со стола ОС — через биржу «Заказы».
@@ -59,6 +59,9 @@ export interface SendToExchangeInput {
   keys?: OsDeskKeys;
   /** Срочность на «Заказах» (выдача со страницы «Заказы»); нет — «Нейтральный». */
   urgency?: WorkOrderUrgency;
+  /** Сделка финки, если заказ выбрали из неё, и номер заказа — см. `CreateOrderInput`. */
+  sheetSource?: WorkOrderSheetSource;
+  id?: string;
 }
 
 /** Заказ строки уже висит на бирже — второй выставлять нельзя. */
@@ -104,6 +107,8 @@ export async function sendOsRowToExchange(input: SendToExchangeInput): Promise<W
     createdByName: input.me.name,
     technicianUids: input.technicianUids.filter((uid) => uid !== input.me.uid),
     osSource: { pageId: input.pageId, tabId: input.tabId, rowId: row.id },
+    sheetSource: input.sheetSource,
+    id: input.id,
   });
   await finishRowOnExchange(input, order.id);
   return order;

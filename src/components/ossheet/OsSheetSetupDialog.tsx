@@ -24,18 +24,18 @@ import { confirmDialog } from "@/utils/appDialog";
 import { cn } from "@/utils/cn";
 import { formatDate, timeAgo } from "@/utils/date";
 import { autoMonthSheets, hasSheet, missedMonthSheets } from "@/utils/deskOriginal";
-import { OS_SHEET_HOOK_RE, osSheetAliveAt, osSheetLink } from "@/utils/osSheet";
+import { osSheetAliveAt, osSheetLink } from "@/utils/osSheet";
 
 const MAX_PICK = 4;
 /** Пока окно открыто, человек вставляет скрипт в соседней вкладке — статус перечитывается сам. */
 const REFRESH_MS = 15_000;
 /** Настройки, которые правят в окне, — одной строкой, чтобы сравнить. */
-const optionsKey = (c: { audience: string; pick: string[]; hook: string | null }) => JSON.stringify([c.audience, c.pick, c.hook ?? ""]);
+const optionsKey = (c: { audience: string; pick: string[] }) => JSON.stringify([c.audience, c.pick]);
 
 /**
- * Подключение Google-таблицы ОС (только Owner): секрет → текст скрипта →
- * шаги установки, адрес веб-приложения скрипта (правки доезжают за секунды),
- * какие листы показывать и кому. Как `AbsSheetSetupDialog`, плюс обратный путь.
+ * Подключение Google-таблицы ОС (только Owner): секрет → текст скрипта → шаги
+ * установки, какие листы показывать и кому. Как `AbsSheetSetupDialog`; обратного
+ * пути нет — в таблицу Nova не пишет.
  */
 export function OsSheetSetupDialog({
   workspaceId,
@@ -57,7 +57,6 @@ export function OsSheetSetupDialog({
   const [pick, setPick] = useState<string[]>([]);
   /** Листы выбирают руками; иначе скрипт сам берёт листы текущего месяца (в базе — пустой список). */
   const [manual, setManual] = useState(false);
-  const [hook, setHook] = useState("");
   const [sheetName, setSheetName] = useState("");
 
   /** Только прочитанное: несохранённые правки в окне остаются. */
@@ -72,7 +71,6 @@ export function OsSheetSetupDialog({
     setAudience(next.audience);
     setPick(next.pick);
     setManual(next.pick.length > 0);
-    setHook(next.hook ?? "");
     setSheetName("");
   };
 
@@ -145,13 +143,11 @@ export function OsSheetSetupDialog({
     if (ok) await run("off", () => disconnectOsSheet(workspaceId), "Таблица отключена");
   };
 
-  const hookValue = hook.trim();
-  const hookBad = hookValue !== "" && !OS_SHEET_HOOK_RE.test(hookValue);
   // Название вписали, а «Добавить» не нажали — «Сохранить» берёт и его.
   const typed = sheetName.trim();
   const wantedPick = !manual ? [] : typed && !pick.includes(typed) && pick.length < MAX_PICK ? [...pick, typed] : pick;
   const dirty =
-    cfg !== null && (audience !== cfg.audience || wantedPick.join("\u0001") !== cfg.pick.join("\u0001") || hookValue !== (cfg.hook ?? ""));
+    cfg !== null && (audience !== cfg.audience || wantedPick.join("\u0001") !== cfg.pick.join("\u0001"));
 
   const asking = useRef(false);
   const close = async (next: boolean) => {
@@ -218,8 +214,8 @@ export function OsSheetSetupDialog({
         <DialogHeader>
           <DialogTitle>Google-таблица ОС</DialogTitle>
           <DialogDescription>
-            Листы приходят сюда сами. В саму таблицу скрипт пишет только то, что ОС правит на странице «Таблица ОС».
-            Таблица остаётся закрытой: работает скрипт внутри неё, по секретному ключу.
+            Листы приходят сюда сами, а обратно Nova ничего не пишет: правят таблицу в Google. Она остаётся закрытой — скрипт работает
+            внутри неё, по секретному ключу.
           </DialogDescription>
         </DialogHeader>
 
@@ -259,11 +255,6 @@ export function OsSheetSetupDialog({
                   код, вставьте новый и сохраните (Ctrl+S). Листы придут за 2–3 минуты. Не пришли — выберите вверху{" "}
                   <code className="text-foreground">novaSetup</code> и нажмите <b className="text-foreground">Выполнить</b>.
                 </p>
-                <p className="text-muted-foreground">
-                  Есть веб-приложение — ещё <b className="text-foreground">Развернуть</b> →{" "}
-                  <b className="text-foreground">Управление развертываниями</b> → карандаш →{" "}
-                  <b className="text-foreground">Новая версия</b>, адрес останется прежним.
-                </p>
               </div>
               <p className="text-sm font-medium">Ставите впервые — с компьютера, один раз</p>
               <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-sm text-muted-foreground marker:text-foreground">
@@ -273,33 +264,14 @@ export function OsSheetSetupDialog({
                 </li>
                 <li>
                   Слева <b className="text-foreground">Сервисы</b> (+) → <b className="text-foreground">Google Sheets API</b> →{" "}
-                  <b className="text-foreground">Добавить</b> — тогда придут цвета условного форматирования, а новые строки
-                  будут вставать внутрь «умной таблицы».
+                  <b className="text-foreground">Добавить</b> — тогда придут и цвета условного форматирования.
                 </li>
                 <li>
                   Сохраните (значок дискеты), вверху выберите функцию <code className="text-foreground">novaSetup</code> и
                   нажмите <b className="text-foreground">Выполнить</b>. Google попросит разрешение: если покажет
                   «Приложение не проверено» — «Дополнительно» → «Перейти к проекту».
                 </li>
-                <li>
-                  Чтобы правки из Nova ложились в таблицу за секунды: <b className="text-foreground">Развернуть</b> →{" "}
-                  <b className="text-foreground">Новое развертывание</b> → тип «Веб-приложение», запуск от имени «Я», доступ
-                  «Все» → <b className="text-foreground">Развернуть</b>. Скопируйте адрес (оканчивается на /exec) в поле ниже.
-                  Без этого шага правки тоже доходят — в течение минуты.
-                </li>
               </ol>
-            </section>
-
-            <section className="flex flex-col gap-2">
-              <h3 className="text-sm font-medium">Адрес веб-приложения скрипта</h3>
-              <Input
-                value={hook}
-                onChange={(e) => setHook(e.target.value)}
-                placeholder="https://script.google.com/macros/s/…/exec"
-                aria-invalid={hookBad}
-                data-os-sheet-hook
-              />
-              {hookBad && <p className="text-xs text-destructive">Нужен адрес вида https://script.google.com/macros/s/…/exec</p>}
             </section>
 
             <section className="flex flex-col gap-2">
@@ -413,21 +385,21 @@ export function OsSheetSetupDialog({
                   on={audience === "os"}
                   onClick={() => setAudience("os")}
                   label="ОС и руководство"
-                  hint="Видят и правят ОС, Owner, Тимлиды и Тимлид+."
+                  hint="ОС, Owner, Тимлиды и Тимлид+."
                 />
                 <ChoiceCard
                   on={audience === "all"}
                   onClick={() => setAudience("all")}
                   label="Все участники"
-                  hint="Остальные видят таблицу без правки."
+                  hint="Ещё и технари, и остальные."
                 />
               </div>
             </section>
 
             <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
               <Button
-                onClick={() => void run("save", () => saveOsSheetOptions(workspaceId, audience, wantedPick, hookValue || null), "Сохранено")}
-                disabled={!dirty || hookBad || busy !== null}
+                onClick={() => void run("save", () => saveOsSheetOptions(workspaceId, audience, wantedPick, cfg.hook), "Сохранено")}
+                disabled={!dirty || busy !== null}
               >
                 Сохранить
               </Button>
@@ -534,7 +506,6 @@ function ConnectionStatus({ cfg, now, oldScript }: { cfg: OsSheetConfig; now: nu
       На связи {timeAgo(aliveAt)}
       {` · таблица менялась ${formatDate(cfg.pushedAt, "d MMM, HH:mm")}`}
       {cfg.pending > 0 ? ` · в очереди правок: ${cfg.pending}` : ""}
-      {!cfg.hook ? " · без веб-приложения правки доходят в течение минуты" : ""}
     </Alert>
   );
 }

@@ -62,8 +62,8 @@ insert into oss_p select 'p3', jsonb_set(jsonb_set(jsonb_set(v, '{tabs,0,rows}',
 -- Не подключено.
 select tst.expect('до подключения — connected false',
   tst.val('OS1', $q$select os_sheet_get('WOS')->>'connected'$q$), 'false');
-select tst.expect('до подключения ОС — правщик',
-  tst.val('OS1', $q$select os_sheet_get('WOS')->>'canEdit'$q$), 'true');
+select tst.expect('до подключения ОС — не правщик',
+  tst.val('OS1', $q$select os_sheet_get('WOS')->>'canEdit'$q$), 'false');
 select tst.expect('до подключения технарь — не правщик',
   tst.val('OT1', $q$select os_sheet_get('WOS')->>'canEdit'$q$), 'false');
 select tst.expect('посторонний не читает', tst.try('X', $q$select os_sheet_get('WOS')$q$), 'deny:42501');
@@ -82,6 +82,9 @@ select tst.expect('Тимлид не выдаёт секрет', tst.try('OTL', 
 select tst.expect('Owner другой компании не выдаёт секрет', tst.try('PO2', $q$select os_sheet_new_token('WOS')$q$), 'deny:42501');
 select tst.expect('настройку читает только Owner', tst.try('OTL', $q$select os_sheet_config('WOS')$q$), 'deny:42501');
 insert into oss_tok values ('t1', tst.val('OO', $q$select os_sheet_new_token('WOS')->>'token'$q$));
+-- 20261084: правка по умолчанию закрыта (проверки — в конце). Здесь открываем: прежний путь должен работать, если её вернут.
+select tst.expect('новая таблица — только просмотр', (select can_edit::text from public.os_sheet where workspace_id = 'WOS'), 'false');
+update public.os_sheet set can_edit = true where workspace_id = 'WOS';
 select tst.expect('секрет — 64 hex', (tst.os_tok('t1') ~ '^[0-9a-f]{64}$')::text, 'true');
 select tst.expect('настройка отдаёт соль звонков', tst.val('OO', $q$select os_sheet_config('WOS')->>'salt'$q$), 'b1c2d3e4f5061728');
 select tst.expect('по умолчанию — только ОС и руководство', tst.val('OO', $q$select os_sheet_config('WOS')->>'audience'$q$), 'os');
@@ -444,6 +447,18 @@ select tst.expect('после переподключения версия выш
 select tst.expect('старая версия читателя — все строки и описание',
   tst.val('OS1', format($q$select jsonb_array_length(os_sheet_get('WOS', %s)->'rows') || ':' || (os_sheet_get('WOS', %s)->'meta'->'tabs'->0->>'n')$q$,
     tst.os_tok('v9'), tst.os_tok('v9'))), '3:3');
+
+-- 20261084. «Таблица ОС» — только просмотр: правку не принимаем ни от кого.
+update public.os_sheet set can_edit = false, audience = 'os' where workspace_id = 'WOS';
+select tst.expect('просмотр: ' || u || ' видит листы без правки',
+  tst.val(u, $q$select concat_ws(' ', os_sheet_get('WOS') ->> 'allowed', os_sheet_get('WOS') ->> 'canEdit', jsonb_array_length(os_sheet_get('WOS') -> 'rows'), os_sheet_get('WOS') -> 'hook')$q$), 'true false 3 null')
+from unnest(array['OO', 'OTL', 'OLP', 'OS1', 'OMX']) u;
+select tst.expect('просмотр: ' || u || ' ячейку не правит',
+  tst.try(u, $q$select os_sheet_edit('WOS', '[{"tab":"Октябрь оформление","r":1,"c":0,"v":"Иначе"}]')$q$), 'deny:42501')
+from unnest(array['OO', 'OTL', 'OLP', 'OS1', 'OMX', 'OT1']) u;
+select tst.expect('просмотр: в очереди к таблице ничего нет', (select count(*)::text from public.os_sheet_edits where workspace_id = 'WOS'), '0');
+select tst.expect('просмотр: технарю таблица закрыта, как и была', tst.val('OT1', $q$select os_sheet_get('WOS')->>'allowed'$q$), 'false');
+select tst.expect('просмотр: настройка Owner работает', tst.val('OO', $q$select os_sheet_config('WOS')->>'audience'$q$), 'os');
 
 -- ---------------------------------------------------------------------
 select case when ok then '  OK  ' else 'FAIL  ' end || label || case when ok then '' else '  → ' || got end

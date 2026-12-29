@@ -5,11 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TechPickerSheet } from "@/components/os/TechPickerSheet";
 import { useFinOnly } from "@/hooks/useCurrentPeriodKey";
+import { useRecentOrders } from "@/hooks/useRecentOrders";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useSendOsRowToExchange } from "@/hooks/useSendOsRowToExchange";
 import { OS_DESK_KEYS, type OsDeskKeys } from "@/services/osDeskService";
 import { sbPatchRow } from "@/services/rows/supabaseRowStore";
 import { bigOrderRowKey, bigQueueView, isBigCheck, noteBigQueuePick, useBigOrderQueue } from "@/services/bigOrderQueueService";
+import { repeatOf, repeatText } from "@/utils/orderRepeat";
 import { osRowGross } from "@/utils/payment";
 import {
   DEFAULT_STATUS_OPTIONS,
@@ -64,6 +66,8 @@ export function OsDispatchChoiceDialog({
   const [busy, setBusy] = useState(false);
   const statusOptions = ensureApprovalStatus(ensureDoneStatus(activeWorkspace?.statusOptions ?? DEFAULT_STATUS_OPTIONS));
   const client = String(row.cells[keys.client] ?? "").trim() || "Заказ";
+  // Тот же заказ могли уже выдать мимо стола — из Google-таблицы или без стола.
+  const repeated = repeatOf(useRecentOrders(true), { phone: String(row.cells[keys.phone] ?? ""), client, rowId: row.id });
   // «Заказ от 300к+»: не на биржу, а сразу очередь ответственного.
   const bigView = bigQueueView(useBigOrderQueue(activeWorkspaceId));
   const checkTotal = osRowGross(row, keys);
@@ -131,6 +135,12 @@ export function OsDispatchChoiceDialog({
               : "Вы сменили статус — заказ пора выдать."}
           </DialogDescription>
         </DialogHeader>
+
+        {repeated ? (
+          <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-warning" data-order-repeat>
+            {repeatText(repeated)}. Проверьте, не тот же ли это заказ.
+          </p>
+        ) : null}
 
         {checkTotal <= 0 ? (
           <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-warning">

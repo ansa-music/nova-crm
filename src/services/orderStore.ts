@@ -27,6 +27,7 @@ import {
 } from "@/services/sb/sbCollections";
 import { listenTopic, ringTopic } from "@/services/sb/topicDoorbell";
 import { normalizeTimestamp } from "@/utils/date";
+import { REPEAT_DAYS, type RecentOrder } from "@/utils/orderRepeat";
 import type { WorkOrder, WorkOrderStatus } from "@/types";
 
 /**
@@ -631,6 +632,49 @@ export async function fetchOrderAnywhere(workspaceId: string, id: string, fresh:
   return snap.exists() ? { ...mapFirestoreOrder(snap.data(), snap.id), source: "fs" } : null;
 }
 
+/** Живой или взятый заказ этой сделки финки — то же, на что смотрит `order_sheet_guard` в базе. */
+export async function fetchSheetOrder(workspaceId: string, key: string): Promise<WorkOrder | null> {
+  if (ordersBackendFor(workspaceId) !== "supabase") return null;
+  const { data, error } = await supabaseRows
+    .from(ORDERS_TABLE)
+    .select(ORDER_COLUMNS)
+    .eq("workspace_id", workspaceId)
+    .eq("deleted", false)
+    .neq("status", "cancelled")
+    .eq("data->sheetSource->>key", key)
+    .limit(1);
+  if (error) throw sbError(error);
+  const row = ((data ?? []) as OrderRow[])[0];
+  return row ? rowToOrder(row, workspaceId) : null;
+}
+
+const RECENT_LIMIT = 500;
+
+/** Заказы последнего месяца, новые сверху: только то, по чему узнают повтор. */
+export async function fetchRecentOrders(workspaceId: string): Promise<RecentOrder[]> {
+  if (ordersBackendFor(workspaceId) !== "supabase") return [];
+  const { data, error } = await supabaseRows
+    .from(ORDERS_TABLE)
+    .select("id,status,created_at,client:data->>client,phone:data->>phone,tech:data->>assignedName,row:data->osSource->>rowId")
+    .eq("workspace_id", workspaceId)
+    .eq("deleted", false)
+    .neq("status", "cancelled")
+    .gte("created_at", Date.now() - REPEAT_DAYS * 86_400_000)
+    .order("created_at", { ascending: false })
+    .limit(RECENT_LIMIT);
+  if (error) throw sbError(error);
+  const rows = (data ?? []) as unknown as Array<Record<"id" | "status" | "client" | "phone" | "tech" | "row", string | null> & { created_at: number | string }>;
+  return rows.map((r) => ({
+    id: r.id ?? "",
+    client: r.client ?? "",
+    phone: r.phone ?? "",
+    open: r.status === "open",
+    tech: r.tech ?? "",
+    createdAt: Number(r.created_at) || 0,
+    rowId: r.row,
+  }));
+}
+
 // ---------------------------------------------------------------------
 // Выданные без строки в столе: столы ведутся по Google-таблице.
 // ---------------------------------------------------------------------
@@ -647,7 +691,8 @@ const FIN_TAKEN_POLL_MS = 60_000;
 const orValue = (value: string) => `"${value.replace(/["\\]/g, "\\$&")}"`;
 
 /**
- * Недавно взятые заказы одного человека (`takenVia: "fin"`), новые сверху.
+ * Недавно взятые заказы одного человека, новые сверху: взятые без строки
+ * (`takenVia: "fin"`) и выбранные из финки, пока столы ещё вели и в «Своей».
  * Живой поток держит только открытые и выданные, а эти нужны столу, пока имя
  * технаря не впишут в таблицу.
  *
@@ -676,7 +721,7 @@ export function subscribeFinTakenOrders(
       .eq("workspace_id", workspaceId)
       .eq("deleted", false)
       .eq("status", "taken")
-      .eq("data->>takenVia", "fin")
+      .or("data->>takenVia.eq.fin,data->sheetSource->>key.not.is.null")
       // Взят не позже последней правки: отбор по ней лишнего не отрежет.
       .gte("updated_at", Date.now() - periodMs);
     const mine =

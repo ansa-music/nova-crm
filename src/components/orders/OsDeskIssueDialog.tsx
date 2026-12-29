@@ -10,6 +10,7 @@ import { toast } from "@/components/ui/sonner";
 import { StatusBadge } from "@/components/table/StatusBadge";
 import { useAuth } from "@/hooks/useAuth";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { useRecentOrders } from "@/hooks/useRecentOrders";
 import { useSendOsRowToExchange } from "@/hooks/useSendOsRowToExchange";
 import { osNickLabel } from "@/services/memberService";
 import { AlreadyOnExchangeError, settleDeskRowOrder } from "@/services/rows/osExchange";
@@ -25,6 +26,7 @@ import { DEFAULT_STATUS_OPTIONS, ensureApprovalStatus, ensureDoneStatus } from "
 import { firestoreErrorText } from "@/utils/dbError";
 import { formatCurrencyAlways } from "@/utils/format";
 import { formatDayMonth, formatFullDate, osDateSlots, slotShown } from "@/utils/osDates";
+import { repeatOf, repeatText } from "@/utils/orderRepeat";
 import { osRowGross, osRowTotal } from "@/utils/payment";
 import { bigQueueView, isBigCheck, shortMoney, useBigOrderQueue } from "@/services/bigOrderQueueService";
 import { deskFromLocation, deskHref, deskNavState, deskRowHref } from "@/utils/deskLinks";
@@ -177,6 +179,9 @@ export function OsDeskIssueDialog({
     [prev, liveOrderIds, liveRowIds, statusOptions]
   );
 
+  // Тот же заказ могли уже выдать мимо стола — из Google-таблицы или без стола.
+  const recent = useRecentOrders(open);
+
   const q = query.trim().toLowerCase();
   const visible = q && tab
     ? grouped.issuable.filter((r) =>
@@ -285,6 +290,7 @@ export function OsDeskIssueDialog({
                 const receivedSlot = osDateSlots(row, { upsellKey: k.upsell }).received;
                 const received = slotShown(receivedSlot);
                 const busy = busyRowId === row.id;
+                const repeated = repeatOf(recent, { phone, client, rowId: row.id });
                 // «Заказ от 300к+» на биржу не идёт — выдаётся из очереди на столе.
                 const big = Boolean(bigView && bigView.queue.length > 0 && isBigCheck(osRowGross(row, k), bigView.threshold));
                 return (
@@ -312,6 +318,11 @@ export function OsDeskIssueDialog({
                         {phone ? <span className="font-mono tabular-nums">{phone}</span> : null}
                         {status ? <StatusBadge value={status} options={statusOptions} variant="plain" /> : null}
                       </div>
+                      {repeated ? (
+                        <p className="mt-0.5 text-[11px] text-warning" data-order-repeat>
+                          {repeatText(repeated)}
+                        </p>
+                      ) : null}
                     </div>
                     {big && bigView ? (
                       <Button

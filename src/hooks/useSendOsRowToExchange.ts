@@ -7,7 +7,7 @@ import { sendOsRowToExchange } from "@/services/rows/osExchange";
 import { DEFAULT_STATUS_OPTIONS, ensureApprovalStatus, ensureDoneStatus } from "@/utils/columnOptions";
 import { myDisplayName } from "@/utils/displayName";
 import { worksAsTechnician } from "@/utils/peopleDesks";
-import type { PageRow, WorkOrder, WorkOrderUrgency } from "@/types";
+import type { PageRow, WorkOrder, WorkOrderSheetSource, WorkOrderUrgency } from "@/types";
 
 /**
  * «Отдать в работу» со стола ОС: заказ уходит на «Заказы» сразу со всеми
@@ -20,7 +20,17 @@ export function useSendOsRowToExchange() {
   const { activeWorkspaceId, activeWorkspace, members } = useWorkspace();
 
   return useCallback(
-    async (input: { row: PageRow; pageId: string; tabId: string | null; keys?: OsDeskKeys; urgency?: WorkOrderUrgency }): Promise<WorkOrder> => {
+    async (input: {
+      row: PageRow;
+      pageId: string;
+      tabId: string | null;
+      keys?: OsDeskKeys;
+      urgency?: WorkOrderUrgency;
+      /** Сделка финки, свой номер заказа и «технарей не звать» — выдача из Google-таблицы (`finDeskIssue`). */
+      sheetSource?: WorkOrderSheetSource;
+      id?: string;
+      silent?: boolean;
+    }): Promise<WorkOrder> => {
       if (!activeWorkspaceId || !profile) throw new Error("Нет входа в workspace");
       const me = members.find((m) => m.uid === profile.uid);
       const osValue = me?.osNickValue ?? "";
@@ -34,7 +44,9 @@ export function useSendOsRowToExchange() {
         me: { uid: profile.uid, name: myDisplayName(profile, members) },
         osValue,
         osLabel: osNickLabel(me, activeWorkspace?.responsibleOptions) ?? osValue,
-        technicianUids: members.filter((m) => m.status === "active" && m.uid && worksAsTechnician(m)).map((m) => m.uid),
+        sheetSource: input.sheetSource,
+        id: input.id,
+        technicianUids: input.silent ? [] : members.filter((m) => m.status === "active" && m.uid && worksAsTechnician(m)).map((m) => m.uid),
         statusOptions: ensureApprovalStatus(ensureDoneStatus(activeWorkspace?.statusOptions ?? DEFAULT_STATUS_OPTIONS)),
       });
     },

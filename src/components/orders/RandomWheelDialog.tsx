@@ -38,6 +38,8 @@ interface RandomWheelDialogProps {
   watch?: { byName: string } | null;
   /** «среди откликнувшихся» / «среди свободных» / «своя рулетка» — в подписи. */
   modeLabel?: string | null;
+  /** Заказ выбран из Google-таблицы: технаря туда вписывают руками. */
+  fromSheet?: boolean;
 }
 
 /** Сколько ждём базу после остановки колеса, прежде чем дать закрыть окно. */
@@ -187,7 +189,7 @@ const WheelRim = memo(function WheelRim({ cosmos }: { cosmos: boolean }) {
  * длительность и остановку анимации браузер не гарантирует — вкладку могут
  * свернуть, — и выдача зависела бы от кадров.
  */
-export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onClose, watch, modeLabel = null }: RandomWheelDialogProps) {
+export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onClose, watch, modeLabel = null, fromSheet = false }: RandomWheelDialogProps) {
   const open = pool.length > 0 && Boolean(winnerUid);
   const winnerIndex = pool.findIndex((c) => c.uid === winnerUid);
   const winner = winnerIndex >= 0 ? pool[winnerIndex] : null;
@@ -360,7 +362,7 @@ export function RandomWheelDialog({ pool, winnerUid, orderClient, onAssign, onCl
                 ? `${orderClient} — ждём ответ базы.`
                 : finOnly
                 ? `${orderClient} — заказ уходит технарю.${watch ? "" : " Впишите его имя в Google-таблицу."}`
-                : `${orderClient} — заказ уходит в стол.`
+                : `${orderClient} — заказ уходит в стол.${fromSheet ? " Впишите имя технаря в Google-таблицу." : ""}`
               : `${orderClient} · ${pool.length} чел.${modeLabel ? ` · ${modeLabel}` : ""}`}
           </DialogDescription>
         </DialogHeader>

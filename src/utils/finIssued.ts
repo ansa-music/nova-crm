@@ -16,7 +16,7 @@ export const FIN_ISSUED_DAYS = 21;
 const DEAL_BEFORE_DAYS = 7;
 
 const isRecent = (order: WorkOrder, now: number) =>
-  order.status === "taken" && order.takenVia === "fin" && (order.takenAt ?? 0) >= now - FIN_ISSUED_DAYS * DAY_MS;
+  order.status === "taken" && (order.takenVia === "fin" || Boolean(order.sheetSource)) && (order.takenAt ?? 0) >= now - FIN_ISSUED_DAYS * DAY_MS;
 
 /** Сумма заказа и сделки сходится; не вписана у одного из них — не спорим. */
 const samePrice = (order: WorkOrder, item: FinIssueItem) => order.price === null || item.price === null || item.price === order.price;
