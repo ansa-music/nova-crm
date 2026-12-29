@@ -53,6 +53,8 @@ export function OsSheetSetupDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  /** Браузер не дал скопировать — показываем текст скрипта, чтобы выделить руками. */
+  const [byHand, setByHand] = useState(false);
   const [audience, setAudience] = useState<"os" | "all">("os");
   const [pick, setPick] = useState<string[]>([]);
   /** Листы выбирают руками; иначе скрипт сам берёт листы текущего месяца (в базе — пустой список). */
@@ -62,7 +64,10 @@ export function OsSheetSetupDialog({
   /** Только прочитанное: несохранённые правки в окне остаются. */
   const put = (next: OsSheetConfig) => {
     // Ключ сменился — скопированный раньше скрипт уже не тот.
-    if (next.token !== cfg?.token) setCopied(false);
+    if (next.token !== cfg?.token) {
+      setCopied(false);
+      setByHand(false);
+    }
     setCfg(next);
     setReadAt(Date.now());
   };
@@ -83,6 +88,7 @@ export function OsSheetSetupDialog({
     setCfg(null);
     setError(null);
     setCopied(false);
+    setByHand(false);
     fetchOsSheetConfig(workspaceId)
       .then((next) => !cancelled && apply(next))
       .catch((e) => {
@@ -118,9 +124,12 @@ export function OsSheetSetupDialog({
     if (!script) return;
     if (await copyText(script)) {
       setCopied(true);
+      setByHand(false);
       toast.success("Скрипт скопирован");
     } else {
-      toast.error("Не удалось скопировать — выделите текст скрипта вручную");
+      setCopied(false);
+      setByHand(true);
+      toast.error("Браузер не дал скопировать", { description: "Нажмите на текст скрипта и скопируйте его: Ctrl+C." });
     }
   };
 
@@ -248,6 +257,17 @@ export function OsSheetSetupDialog({
                   {copied ? "Скопировано" : "Скопировать скрипт"}
                 </Button>
               </div>
+              {byHand && script ? (
+                <textarea
+                  readOnly
+                  rows={4}
+                  value={script}
+                  aria-label="Текст скрипта"
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-full resize-none rounded-lg border border-warning/40 bg-muted/40 px-3 py-2 font-mono text-[11px] text-muted-foreground"
+                  data-os-sheet-script
+                />
+              ) : null}
               <div className="flex flex-col gap-1.5 rounded-lg border border-border px-3 py-2.5 text-sm" data-os-sheet-replace>
                 <p className="font-medium">Скрипт уже стоит — замените код</p>
                 <p className="text-muted-foreground">

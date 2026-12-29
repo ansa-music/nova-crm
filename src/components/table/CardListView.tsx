@@ -1,3 +1,4 @@
+import { copyText } from "@/utils/copyText";
 import { carriedLabel } from "@/utils/carryOver";
 import { useMemo, useState, type ReactNode, type Ref, type SyntheticEvent } from "react";
 import { CalendarClock, CalendarDays, ChevronRight, Copy, Phone, Plus } from "lucide-react";
@@ -67,27 +68,6 @@ interface CardListViewProps {
  * На телефоне карточки идут одной колонкой, на широком экране — сеткой:
  * иначе на десктопе это была бы одна колонка во всю ширину стола.
  */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      const area = document.createElement("textarea");
-      area.value = text;
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand("copy");
-      area.remove();
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-}
-
 /**
  * «Новый вид (бета)»: копировать номер клиента в одно касание, не открывая
  * карточку. Карточка — <button>, поэтому здесь span с role=button (кнопка в

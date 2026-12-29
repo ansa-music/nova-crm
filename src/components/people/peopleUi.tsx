@@ -4,6 +4,7 @@ import { Check, Copy, GraduationCap, Headset, Loader2, User, Wrench, X, type Luc
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/sonner";
 import { checkNick, peopleErrorText } from "@/services/peopleService";
+import { copyText } from "@/utils/copyText";
 import { cn } from "@/utils/cn";
 import {
   NICK_MAX,
@@ -248,27 +249,6 @@ export function RoleToggles({
 
 // ---------------------------------------------------------------------------
 // Ссылка-приглашение: QR + копировать.
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      const area = document.createElement("textarea");
-      area.value = text;
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand("copy");
-      area.remove();
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-}
 
 export function InviteLinkBlock({ url, nick, expiresAt }: { url: string; nick: string; expiresAt?: number | null }) {
   const [qr, setQr] = useState<string | null>(null);

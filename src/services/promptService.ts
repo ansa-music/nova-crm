@@ -476,31 +476,7 @@ export function discardPromptPhoto(path: string | null) {
 
 // ---------------------------------------------------------------------
 
-/** Скопировать текст: буфер обмена, иначе — выделенное поле и `execCommand`. */
-export async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // ниже — запасной путь
-  }
-  try {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.setAttribute("readonly", "");
-    area.style.position = "fixed";
-    area.style.top = "-1000px";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
+export { copyText } from "@/utils/copyText";
 
 /** Поиск по названию, «для чего» и тексту (текст — только открытых). */
 export function matchesPrompt(p: { title: string; purpose?: string; body?: string }, query: string): boolean {

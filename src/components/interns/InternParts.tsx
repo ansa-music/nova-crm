@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Check, Copy } from "lucide-react";
+import { copyText } from "@/utils/copyText";
 import { INTERN_STAGES, stageScore, type InternStage, type InternTask } from "@/services/internService";
 import { cn } from "@/utils/cn";
 
@@ -22,30 +23,6 @@ function linkify(line: string) {
   );
 }
 
-async function copyToClipboard(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    /* ниже — запасной путь */
-  }
-  try {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
 /** Готовый промпт: рамка моноширинным шрифтом и одна кнопка «Копировать». */
 function PromptBlock({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -60,7 +37,7 @@ function PromptBlock({ text }: { text: string }) {
             copied ? "text-success" : "text-primary hover:bg-primary/10"
           )}
           onClick={async () => {
-            if (await copyToClipboard(text)) {
+            if (await copyText(text)) {
               setCopied(true);
               toast.success("Промпт скопирован");
               window.setTimeout(() => setCopied(false), 1800);
